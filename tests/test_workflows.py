@@ -252,3 +252,10 @@ def test_routine_update_limits():
             group.get('applies-to', 'version-updates') == 'version-updates' and group.get('patterns') == ['*']
             for group in item['groups'].values()
         )
+
+
+def test_npm_publish_uses_an_explicit_local_archive():
+    # npm can parse assets/name.tgz as a GitHub owner/repository shorthand.
+    jobs = FILES['release.yml']['jobs']
+    upload = jobs['npm']['steps'][-1]['run']
+    assert 'npm publish --access public --provenance --ignore-scripts ./assets/*.tgz' in upload
