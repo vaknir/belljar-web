@@ -5,7 +5,7 @@
   "dependencies": {
     "acorn": "8.19.0",
     "patchright": "1.64.3",
-    "playwright": "1.65.1",
+    "playwright": "1.65.2",
     "retire": "6.1.1"
   }
 }
