@@ -1365,7 +1365,7 @@ def test_large_uploads_pass_a_guard_that_is_already_armed_only_with_routes_appro
     a dedicated worker, and the same run with each approval's last byte changed must send none of them. Nothing here is timed:
     the guard never changes, and the run ends when every upload has reported."""
     armed = run_h2_harness(tmp_path, mode='armed')
-    assert armed['settled'], armed['pageSays']
+    assert armed['settled'], (armed['missing'], armed['pageSays'])
     received = armed['received']
     for who in ROUTED:
         assert_complete(received, who)
@@ -1379,7 +1379,7 @@ def test_large_uploads_pass_a_guard_that_is_already_armed_only_with_routes_appro
 
     # Negative control: the same run without route()'s approval. Nothing arrives; every upload is a counted refusal.
     unapproved = run_h2_harness(tmp_path, mode='armed-unapproved')
-    assert unapproved['settled'], unapproved['pageSays']
+    assert unapproved['settled'], (unapproved['missing'], unapproved['pageSays'])
     everything = sorted([f'{who}-{kind}' for who in UPLOADERS for kind in UPLOAD_KINDS] + ['main-bigblob'])
     assert unapproved['received'] == {}, unapproved['received']
     assert sorted(unapproved['refused']) == everything, unapproved['refused']
@@ -1388,7 +1388,7 @@ def test_large_uploads_pass_a_guard_that_is_already_armed_only_with_routes_appro
 
     # The approval is bound to the whole body: the same address and method, with only the last byte different, is refused.
     tampered = run_h2_harness(tmp_path, mode='armed-tampered')
-    assert tampered['settled'], tampered['pageSays']
+    assert tampered['settled'], (tampered['missing'], tampered['pageSays'])
     assert tampered['received'] == {}, tampered['received']
     assert sorted(tampered['refused']) == everything, tampered['refused']
     assert set(tampered['refused'].values()) == {'commit_window'} and tampered['blocked'] == len(everything)
