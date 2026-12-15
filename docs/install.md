@@ -9,7 +9,7 @@ Belljar runs locally on macOS and Linux. Install [uv](https://docs.astral.sh/uv/
 
 ## Choose one distribution
 
-These commands target the upcoming 1.1.0 release. They require the corresponding packages to be published. Until then, use the [source quick start](https://github.com/vaknir/belljar-web#quick-start).
+Install Belljar Web 1.1.0 with uv or npm. For a source checkout, see the [source instructions](https://github.com/vaknir/belljar-web#quick-start). Use one installation method per machine.
 
 ```sh
 uv tool install --python '>=3.13.15,<3.14' belljar-web==1.1.0
@@ -19,10 +19,8 @@ belljar doctor
 
 Other choices use the same wheel and create a private Python environment with uv on first launch.
 
-- For npm, run `npx -y belljar-web@1.1.0 setup` or `npm install -g belljar-web@1.1.0` and then `belljar setup`.
-- For Homebrew, run `brew install vaknir/tap/belljar` and then `belljar setup`.
+- For npm, install the release archive with `npm install -g https://github.com/vaknir/belljar-web/releases/download/v1.1.0/belljar-web-1.1.0.tgz` and then `belljar setup`.
 - For Debian or Ubuntu, verify the downloaded file against the release checksums and run `sudo apt install ./belljar-web_1.1.0_all.deb`. The package expects Node.js 20+ from a package visible to apt.
-- On macOS, verify the package signature and open the notarized `belljar-1.1.0.pkg`. The installer places the launcher in `/usr/local/bin`.
 - For a portable copy, verify and extract `belljar-1.1.0.tar.gz` and run `./belljar-1.1.0/belljar.cjs setup`.
 
 Run setup without sudo. Pick the clients you want to change. Setup downloads the release's browser by digest, checks the protocol in isolation, installs the locked JS helpers with npm lifecycle scripts disabled, then downloads the public Retire.js feed. Run setup again to refresh the feed within seven days. Use `--skip-feed` if offline and accept reduced script analysis. Without a preinstalled image, npm packages and Python dependencies, setup still needs internet access.
@@ -72,4 +70,4 @@ Run `belljar setup --search` to start the optional local SearXNG service on 127.
 
 Belljar refuses unmanaged or edited entries. Review them first, then use `belljar install codex --replace` to take over an entry. `belljar uninstall codex` restores the replaced entry or removes a new one. `belljar uninstall` restores all managed clients. Other client settings are retained. Private backups and receipts under `~/.local/share/belljar-web` can contain credentials. Keep this directory private.
 
-After restoring clients, remove the launcher through its original package manager, for example `uv tool uninstall belljar-web`, `npm uninstall -g belljar-web`, `brew uninstall belljar`, or `sudo apt remove belljar-web`. For the macOS package, inspect `pkgutil --files io.github.vaknir.belljar` and remove only its installed files. Runtime versions, browser images, backups, search state and connected accounts are retained. Disconnect accounts explicitly before removing the server.
+After restoring clients, remove the launcher through its original package manager, for example `uv tool uninstall belljar-web`, `npm uninstall -g belljar-web`, or `sudo apt remove belljar-web`. Runtime versions, browser images, backups, search state and connected accounts are retained. Disconnect accounts explicitly before removing the server.

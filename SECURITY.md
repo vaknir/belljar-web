@@ -8,10 +8,10 @@ the user's credentials and the user's money, so security reports are welcome and
 
 | Version | Supported |
 | ------- | --------- |
-| 1.0.x   | Yes: security fixes |
-| < 1.0   | No |
+| 1.1.x   | Yes |
+| < 1.1   | No |
 
-Only the latest stable release receives fixes. Version 1.1.0 is in preparation. Please reproduce a problem on the
+Only the latest stable release receives fixes. Please reproduce a problem on the
 latest release (or on `main`) before reporting it.
 
 ## Reporting a vulnerability

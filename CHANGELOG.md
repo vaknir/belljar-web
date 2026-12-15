@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-15
+
 ### Security
 
 - Updated FastMCP to 4.2.10 and the development dependency filelock to 4.6.1 to address published advisories.
