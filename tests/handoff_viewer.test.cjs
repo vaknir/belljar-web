@@ -557,3 +557,20 @@ test('both code lines are outside the website frame and the form line is inside 
   const form = HTML.slice(HTML.indexOf('id="private-login"'), HTML.indexOf('</form>'));
   assert.ok(form.includes('id="credential-code"'));
 });
+
+test('malformed login field lists leave the form closed', async () => {
+  const v = makeViewer({ private_credentials: true });
+  v.ready(); v.active(); await v.frame();
+  for (const fields of [[], ['username', 'other'], ['password', 'password'], null]) {
+    v.ws.say({t: 'credentials', status: 'offer', request_id: 'c_test', fields});
+    assert.equal(v.els['private-login'].hidden, true);
+  }
+});
+
+test('invalid arming delays never enable the controls', () => {
+  for (const arming_ms of [-1, 0.25, null, 60001]) {
+    const v = makeViewer();
+    v.ready({arming_ms}); v.advance(70000);
+    assert.equal(v.els.done.disabled, true);
+  }
+});

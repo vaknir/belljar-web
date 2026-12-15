@@ -307,3 +307,24 @@ def test_invalid_release_state_refuses_to_launch(modules):
     (rt.HOME / "active.json").write_text('{"current":"../untrusted"}')
     with pytest.raises(ValueError):
         upgrades.active()
+
+
+def test_npm_ready_marker_must_be_a_regular_file(tmp_path):
+    import hashlib
+    import os
+    import shutil
+
+    script = Path(__file__).resolve().parents[1] / 'packaging/npm/belljar.cjs'
+    shutil.copy(script, tmp_path)
+    digest = hashlib.sha256(b'example').hexdigest()
+    (tmp_path / 'wheel.json').write_text(json.dumps({'wheel': 'wheel.whl', 'sha256': digest}))
+    (tmp_path / 'wheel.whl').write_bytes(b'example')
+    base = tmp_path / '.local/share/belljar-web'
+    base.mkdir(parents=True, mode=0o700)
+    marker = base / 'bootstrap' / digest / 'ready'
+    marker.mkdir(parents=True)
+    result = subprocess.run(
+        ['node', tmp_path / script.name], check=False, text=True, capture_output=True,
+        env={**os.environ, 'HOME': str(tmp_path)},
+    )
+    assert result.returncode and 'Invalid ready marker' in result.stderr

@@ -1180,3 +1180,9 @@ test('after a handoff the page is told it is online again: the handoff detaches 
   assert.deepEqual(events.filter(e => e === 'detach' || e === 'restate').slice(0, 2), ['detach', 'restate']);
   await h.handle.session.shutdown(0);
 });
+
+test('cookie cleanup accepts only literal domain names and labels', () => {
+  assert.throws(() => H.domainRegex(['invalid name']), TypeError);
+  assert.throws(() => H.domainRegex(['example.org'], ['two.labels']), TypeError);
+  assert.ok(H.domainRegex(['example.org']).test('.example.org'));
+});
