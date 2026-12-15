@@ -15,10 +15,6 @@ on:
         description: Publish the tested npm archive after trusted publishing is configured
         type: boolean
         default: false
-      recover_npm_111:
-        description: Retry only the verified 1.1.1 npm upload from the protected recovery tag
-        type: boolean
-        default: false
       macos:
         description: Include the signed and notarized macOS installer in the draft
         type: boolean
@@ -36,7 +32,6 @@ env:
 
 jobs:
   verify:
-    if: ${{ !inputs.recover_npm_111 }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -312,30 +307,3 @@ jobs:
         run: |
           gh run download "$GITHUB_RUN_ID" -n packages -D assets
           npm publish --access public --provenance --ignore-scripts ./assets/*.tgz
-
-  recover-npm-111:
-    if: inputs.recover_npm_111 && !inputs.publish && !inputs.pypi && !inputs.macos && inputs.npm && github.ref == 'refs/tags/v1.1.1-npm.1'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    environment: registries
-    permissions:
-      actions: read
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version: "24"
-          package-manager-cache: false
-      - name: Retry the original checksummed npm archive only
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          test "$GH_REPO" = vaknir/belljar-web
-          for workflow in ci.yml security.yml; do
-            test "$(gh run list --workflow "$workflow" --commit "$GITHUB_SHA" --branch main --event push --limit 1 --json conclusion --jq '.[0].conclusion')" = success
-          done
-          gh run download 49672569065 -n packages -D assets
-          echo '10690abe991aa1d896caab9d926d66d65d6e8381f4892a8abaeb6368bce61b03  ./assets/belljar-web-1.1.1.tgz' | sha256sum -c -
-          npm publish --access public --provenance --ignore-scripts ./assets/belljar-web-1.1.1.tgz
