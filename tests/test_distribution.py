@@ -29,7 +29,7 @@ def test_packaging_is_explicit():
     assert {"belljar", "belljar-web-mcp", "belljar-web"} <= set(
         meta["project"]["scripts"]
     )
-    assert meta["project"]["version"] == "1.1.0"
+    assert meta["project"]["version"] == "1.1.1"
     assert meta["tool"]["hatch"]["build"]["targets"]["sdist"]["include"]
 
 
@@ -205,7 +205,7 @@ def test_cli_runs_from_any_directory(tmp_path):
         capture_output=True,
         cwd=tmp_path,
     )
-    assert result.returncode == 0 and "1.1.0" in result.stdout
+    assert result.returncode == 0 and "1.1.1" in result.stdout
 
 
 def test_uninstall_defaults_to_managed_clients(modules):
@@ -239,7 +239,7 @@ def test_publish_guard_requires_a_pinned_wheel(tmp_path):
     import zipfile
 
     root = Path(__file__).resolve().parents[1]
-    wheel = tmp_path / "belljar_web-1.1.0-py3-none-any.whl"
+    wheel = tmp_path / "belljar_web-1.1.1-py3-none-any.whl"
     with zipfile.ZipFile(wheel, "w") as z:
         z.write(
             root / "packaging/browser.json",
@@ -328,3 +328,20 @@ def test_npm_ready_marker_must_be_a_regular_file(tmp_path):
         env={**os.environ, 'HOME': str(tmp_path)},
     )
     assert result.returncode and 'Invalid ready marker' in result.stderr
+
+
+def test_default_client_configs_enable_only_public_navigation(modules, capsys):
+    cli, clients, _, _ = modules
+    for name, (_, key) in clients.locations().items():
+        assert cli.main(["config", "--client", name]) == 0
+        raw = capsys.readouterr().out
+        doc = tomllib.loads(raw) if name == "codex" else json.loads(raw)
+        env = doc[key][clients.SERVER]["env"]
+        assert env[config.SITE_NAVIGATE] == "1", name
+        assert env[config.COMPACT] == "1"
+        assert not {config.LOGIN, config.CONNECTIONS, config.HANDOFF_PAYMENT}.intersection(env)
+    assert config.SITE_NAVIGATE not in clients.profile("basic")
+    assert config.load(clients.profile("optimized", text_only=True)).site_navigate
+    for option in ("handoff", "connections", "prompt", "payment"):
+        with pytest.raises(ValueError, match="advanced"):
+            clients.profile("optimized", **{option: True})

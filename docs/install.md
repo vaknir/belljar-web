@@ -9,19 +9,19 @@ Belljar runs locally on macOS and Linux. Install [uv](https://docs.astral.sh/uv/
 
 ## Choose one distribution
 
-Install Belljar Web 1.1.0 with uv or npm. For a source checkout, see the [source instructions](https://github.com/vaknir/belljar-web#quick-start). Use one installation method per machine.
+Install Belljar Web 1.1.1 with uv or npm. For a source checkout, see the [source instructions](https://github.com/vaknir/belljar-web#quick-start). Use one installation method per machine.
 
 ```sh
-uv tool install --python '>=3.13.15,<3.14' belljar-web==1.1.0
+uv tool install --python '>=3.13.15,<3.14' belljar-web==1.1.1
 belljar setup
 belljar doctor
 ```
 
 Other choices use the same wheel and create a private Python environment with uv on first launch.
 
-- For npm, run `npm install -g belljar-web@1.1.0` and then `belljar setup`.
-- For Debian or Ubuntu, verify the downloaded file against the release checksums and run `sudo apt install ./belljar-web_1.1.0_all.deb`. The package expects Node.js 20+ from a package visible to apt.
-- For a portable copy, verify and extract `belljar-1.1.0.tar.gz` and run `./belljar-1.1.0/belljar.cjs setup`.
+- For npm, run `npm install -g belljar-web@1.1.1` and then `belljar setup`.
+- For Debian or Ubuntu, verify the downloaded file against the release checksums and run `sudo apt install ./belljar-web_1.1.1_all.deb`. The package expects Node.js 20+ from a package visible to apt.
+- For a portable copy, verify and extract `belljar-1.1.1.tar.gz` and run `./belljar-1.1.1/belljar.cjs setup`.
 
 Run setup without sudo. Pick the clients you want to change. Setup downloads the release's browser by digest, checks the protocol in isolation, installs the locked JS helpers with npm lifecycle scripts disabled, then downloads the public Retire.js feed. Run setup again to refresh the feed within seven days. Use `--skip-feed` if offline and accept reduced script analysis. Without a preinstalled image, npm packages and Python dependencies, setup still needs internet access.
 
@@ -38,8 +38,8 @@ belljar status --json
 
 `claude` means Claude Code. `all` selects detected clients, using their default user paths. VS Code and Cursor require strict JSON for automatic edits. For JSON with comments, nonstandard locations or project settings, paste the entry from `belljar config --client vscode` into the existing server map. Close clients before editing and restart afterwards. Setup with no interactive terminal prepares only unless you supply a client. `install` changes configuration only. Use `setup --prepare-only` before manual installation.
 
-Use `--profile basic` for fetch and search, `--profile optimized` (default) for compact sessions, or
-`--profile advanced` for direct same-site navigation too. To change profiles after setup, run
+Use `--profile basic` for fetch and search, `--profile optimized` (default) for compact sessions and direct same-site navigation, or
+`--profile advanced` to opt into sign-in or human handoff. To change profiles or enable navigation after upgrading the launcher from 1.1.0, run
 `belljar install codex --profile optimized` with your client and profile, then restart the client.
 
 ### Manual session configuration
@@ -52,8 +52,8 @@ client's server environment. Inherited settings also apply. These options are of
 | Interactive sessions with the original response format | `BELLJAR_SESSIONS=1` |
 | Compact replies and targeted reads | Sessions plus `BELLJAR_COMPACT=1` |
 | A single JSON copy in text, without structured output | Compact replies plus `BELLJAR_TEXT_ONLY=1` |
-| Match the optimized profile | Compact replies plus `BELLJAR_SNAPSHOT_V3=1`, `BELLJAR_SITE_TOOLS=1` and `BELLJAR_ADAPTIVE_READY=1` |
-| Match the advanced profile | Optimized settings plus `BELLJAR_SITE_NAVIGATE=1` |
+| Match the optimized profile | Compact replies plus `BELLJAR_SNAPSHOT_V3=1`, `BELLJAR_SITE_TOOLS=1`, `BELLJAR_ADAPTIVE_READY=1` and `BELLJAR_SITE_NAVIGATE=1` |
+| Match the advanced profile | Same settings as optimized until you choose an optional feature |
 
 Text-only output is optional in both compact profiles. Add `--text-only` when installing a profile
 only if the client reads text exclusively. See [response examples](https://github.com/vaknir/belljar-web/blob/main/docs/session-mode.md#compact-responses-and-targeted-reads).
@@ -66,7 +66,7 @@ Run `belljar setup --search` to start the optional local SearXNG service on 127.
 
 ## Update and remove
 
-`belljar update` prepares a PyPI release in a separate environment. Use `belljar update 1.1.0` for a specific release, or `belljar rollback` to switch to the previous one. Restart clients. Keep the original installation and Docker images for rollback. Use a single installation method per account. The managed switch applies to `belljar serve` and generated client entries. The direct `belljar-web-mcp` and `belljar-web` executables continue to run their installed version with sessions off by default.
+`belljar update` prepares a PyPI release in a separate environment. Use `belljar update 1.1.1` for a specific release, or `belljar rollback` to switch to the previous one. Restart clients. Keep the original installation and Docker images for rollback. Use a single installation method per account. The managed switch applies to `belljar serve` and generated client entries. The direct `belljar-web-mcp` and `belljar-web` executables continue to run their installed version with sessions off by default.
 
 Belljar refuses unmanaged or edited entries. Review them first, then use `belljar install codex --replace` to take over an entry. `belljar uninstall codex` restores the replaced entry or removes a new one. `belljar uninstall` restores all managed clients. Other client settings are retained. Private backups and receipts under `~/.local/share/belljar-web` can contain credentials. Keep this directory private.
 

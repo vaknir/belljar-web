@@ -24,7 +24,7 @@ Choose one installer, select your client and keep the default `optimized` profil
 **PyPI**
 
 ```sh
-uv tool install --python '>=3.13.15,<3.14' belljar-web==1.1.0
+uv tool install --python '>=3.13.15,<3.14' belljar-web==1.1.1
 belljar setup
 belljar doctor
 ```
@@ -32,7 +32,7 @@ belljar doctor
 **npm**
 
 ```sh
-npm install -g belljar-web@1.1.0
+npm install -g belljar-web@1.1.1
 belljar setup
 belljar doctor
 ```
@@ -71,8 +71,10 @@ The chart should show **12 calls** across six tasks. [See the benchmark results 
 | Profile | What it enables |
 |---|---|
 | `basic` | Page reading and optional search. Browser sessions are disabled. |
-| `optimized` (default) | Basic plus interactive sessions, compact replies, layout-aware snapshots, site tools and adaptive waits. |
-| `advanced` | Everything in optimized plus direct navigation to another URL on the same site. Sign-in and human handoff are separate options. |
+| `optimized` (default) | Basic plus interactive sessions, compact replies, layout-aware snapshots, site tools, adaptive waits and direct same-site navigation. |
+| `advanced` | Optimized with optional sign-in and human handoff. Each requires explicit opt-in. |
+
+Upgrading from 1.1.0? After installing 1.1.1, rerun `belljar install codex --profile optimized` for your client and restart it to enable same-site navigation. Existing client settings stay unchanged until you reconfigure them.
 
 **Search is optional.** Enable SearXNG with `belljar setup --search` or follow the [source instructions](https://github.com/vaknir/belljar-web/blob/main/docs/development.md#running-from-source).
 Without it, `web_search` returns `unavailable`. Reading and browsing still work.

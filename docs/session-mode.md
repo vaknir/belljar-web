@@ -116,7 +116,9 @@ fails (a timeout, a very large page, the page changing during the capture), the 
 v3 ignores the setting. Before any of this, a page with too many nodes (Blink's own count, text and frames included) is not
 analysed. The setting rides on protocol v5 like everything else; it needs no version of its own.
 
-### Same-site navigate (experimental)
+### Same-site navigate
+
+The Optimized and Advanced installer profiles enable this action starting in 1.1.1. Basic has no browser sessions. For manually configured sessions, omit the navigation flag to keep direct navigation off.
 
 `BELLJAR_SITE_NAVIGATE=1` (needs `BELLJAR_SESSIONS=1`; unset, empty or `0` is off) adds one `browse_act` action:
 `{"type": "navigate", "url": "https://..."}`. It loads another address of the session's own site in the same browser,
