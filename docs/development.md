@@ -111,7 +111,7 @@ either way, each fails its job on a finding before anything is uploaded, and the
 condition applies only when GitHub states that the repository is private; if a run does not say, the check runs (on a
 private repository it would then fail visibly rather than be skipped). Check the Actions job logs to confirm which scanners actually ran.
 
-Actions are pinned by commit SHA. Only the optional macOS signing step reads signing secrets. Dependabot proposes updates weekly.
+Actions are pinned by commit SHA. Only the optional macOS signing step reads signing secrets. Dependabot groups routine updates monthly, with one open version PR per ecosystem. Security updates run independently.
 
 **Running the security scans locally.**
 

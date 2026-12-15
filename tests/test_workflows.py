@@ -197,3 +197,58 @@ def test_a_finding_cannot_write_a_workflow_command(tmp_path, hostile, where):
 
 def test_a_very_long_finding_is_capped(tmp_path):
     assert len(printed(tmp_path, [finding('r' * 100_000, 'u' * 100_000)])) < 1_000
+
+
+def test_docker_selection(tmp_path):
+    step = next(s for s in FILES['ci.yml']['jobs']['changes']['steps'] if s.get('id') == 'filter')
+    assert 'github.event.before' in step['env']['BASE_SHA']
+
+    def git(*args):
+        return subprocess.check_output(['git', *args], cwd=tmp_path, text=True).strip()
+
+    git('init', '-q')
+    git('-c', 'user.name=test', '-c', 'user.email=test@example.org', 'commit', '--allow-empty', '-qm', 'base')
+    for name in ('README.md', 'docs/manual.txt', 'src/example.py', 'compose.yml', 'packaging/browser.json'):
+        builds = name not in {'README.md', 'docs/manual.txt'}
+        base_sha = git('rev-parse', 'HEAD')
+        path = tmp_path / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text('example')
+        git('add', name)
+        git('-c', 'user.name=test', '-c', 'user.email=test@example.org', 'commit', '-qm', name)
+        for event, base, expected in (
+            ('push', base_sha, builds),
+            ('pull_request', base_sha, builds),
+            ('push', '0' * 40, True),
+            ('workflow_dispatch', base_sha, True),
+        ):
+            output = tmp_path / 'result'
+            output.write_text('')
+            subprocess.run(
+                ['bash', '-eo', 'pipefail', '-c', step['run']], cwd=tmp_path, check=True,
+                env={'EVENT': event, 'BASE_SHA': base, 'GITHUB_OUTPUT': str(output)},
+            )
+            assert output.read_text().strip() == f'docker={str(expected).lower()}'
+
+
+@pytest.mark.parametrize(('selection', 'expected'), [('true', 1), ('false', 0), ('', 1)])
+def test_gate_requires_explicit_docker_skip(selection, expected):
+    gate = FILES['ci.yml']['jobs']['ci-ok']['steps'][-1]['run']
+    needs = {
+        'changes': {'result': 'success', 'outputs': {'docker': selection}},
+        'docker': {'result': 'skipped'},
+    }
+    result = subprocess.run(['bash', '-ec', gate], check=False, env={'RESULTS': json.dumps(needs)})
+    assert result.returncode == expected
+
+
+def test_routine_update_limits():
+    updates = yaml.safe_load((FOLDER.parent / 'dependabot.yml').read_text())['updates']
+    assert {item['package-ecosystem'] for item in updates} == {'uv', 'npm', 'docker', 'github-actions'}
+    for item in updates:
+        assert item['schedule']['interval'] == 'monthly'
+        assert item['open-pull-requests-limit'] == 1
+        assert any(
+            group.get('applies-to', 'version-updates') == 'version-updates' and group.get('patterns') == ['*']
+            for group in item['groups'].values()
+        )

@@ -1,4 +1,4 @@
-# Dependabot: weekly version updates, grouped to keep the PR count low, plus security updates (which are raised
+# Dependabot: monthly version updates, grouped to keep the PR count low, plus security updates (which are raised
 # as soon as an advisory exists, outside this schedule and without the cooldown).
 #
 # Every update PR runs the same CI and security workflows as any other PR, including dependency-review. Merge a
@@ -20,16 +20,15 @@ updates:
   - package-ecosystem: uv
     directory: /
     schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
+      interval: monthly
+    open-pull-requests-limit: 1
     cooldown:
       default-days: 7
     labels: [dependencies, python]
     groups:
       python-routine:
         applies-to: version-updates
-        update-types: [minor, patch]
+        patterns: ["*"]
       python-security:
         applies-to: security-updates
         patterns: ["*"]
@@ -37,9 +36,8 @@ updates:
   - package-ecosystem: npm
     directory: /
     schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
+      interval: monthly
+    open-pull-requests-limit: 1
     cooldown:
       default-days: 7
     labels: [dependencies, javascript]
@@ -47,13 +45,9 @@ updates:
       # patchright and playwright must move together, and with the Playwright base image: the browser the base
       # ships has to match the library version. After merging, move the image tag in scripts/setup-render.sh and the
       # digest in both Dockerfiles, then rebuild (the PR checklist asks for it).
-      browser-stack:
-        applies-to: version-updates
-        patterns: ["patchright", "playwright", "playwright-core"]
       npm-routine:
         applies-to: version-updates
-        update-types: [minor, patch]
-        exclude-patterns: ["patchright", "playwright", "playwright-core"]
+        patterns: ["*"]
       npm-security:
         applies-to: security-updates
         patterns: ["*"]
@@ -65,9 +59,8 @@ updates:
   - package-ecosystem: docker
     directory: /sandbox
     schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 3
+      interval: monthly
+    open-pull-requests-limit: 1
     cooldown:
       default-days: 7
     labels: [dependencies, docker]
@@ -78,9 +71,8 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
+      interval: monthly
+    open-pull-requests-limit: 1
     cooldown:
       default-days: 7
     labels: [dependencies, github_actions]

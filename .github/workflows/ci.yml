@@ -50,25 +50,20 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # The docker job pulls a ~2 GB browser base image and builds two images, so a docs-only PR skips it. This
-      # is done with a plain git diff rather than a third-party paths-filter action. A skipped job counts as
-      # success for branch protection, and ci-ok treats "skipped" as fine only for this job.
+      # Skip image builds only when the diff proves no Docker inputs changed.
+      # A manual run, new branch or unreadable base always gets the full matrix.
       - id: filter
         env:
           EVENT: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          if [ "$EVENT" != "pull_request" ]; then
-            echo "docker=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          changed=$(git diff --name-only "$BASE_SHA" HEAD)
-          printf 'Changed files:\n%s\n' "$changed"
-          if printf '%s\n' "$changed" | grep -Eq '^(sandbox/|src/|tests/|scripts/|data/|package\.json$|package-lock\.json$|pyproject\.toml$|uv\.lock$|\.dockerignore$|\.github/workflows/ci\.yml$)'; then
-            echo "docker=true" >> "$GITHUB_OUTPUT"
-          else
+          if [[ "$EVENT" == push || "$EVENT" == pull_request ]] &&
+             [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && ! "$BASE_SHA" =~ ^0+$ ]] &&
+             git diff --quiet "$BASE_SHA" HEAD -- . ':!docs/' ':!*.md' ':!audits/' \
+               ':!.github/dependabot.yml' ':!.github/ISSUE_TEMPLATE/' ':!.github/PULL_REQUEST_TEMPLATE/'; then
             echo "docker=false" >> "$GITHUB_OUTPUT"
-            echo "No code, sandbox or dependency change: the docker job is skipped."
+          else
+            echo "docker=true" >> "$GITHUB_OUTPUT"
           fi
 
   lint:
@@ -310,7 +305,7 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
-      # Require THIS job in branch protection. "skipped" is accepted only for the docker job (docs-only PRs).
+      # Require THIS job in branch protection. "skipped" is accepted only for the docker job when the filter explicitly allows it.
       - name: Fail unless every needed job succeeded
         env:
           RESULTS: ${{ toJSON(needs) }}
@@ -318,10 +313,11 @@ jobs:
           python3 -I - <<'PY'
           import json, os, sys
           needs = json.loads(os.environ["RESULTS"])
+          skip_docker = needs["changes"]["outputs"].get("docker") == "false"
           bad = {}
           for name, info in needs.items():
               result = info["result"]
-              if result == "success" or (name == "docker" and result == "skipped"):
+              if result == "success" or (skip_docker and name == "docker" and result == "skipped"):
                   continue
               bad[name] = result
           print(json.dumps({k: v["result"] for k, v in needs.items()}, indent=2))
