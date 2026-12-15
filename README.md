@@ -19,7 +19,7 @@ Belljar blocks requests to private network addresses.
 
 On macOS or Linux, install [uv](https://docs.astral.sh/uv/), Node.js 24 with npm and Docker. Start Docker.
 
-**Run from source** with repository access until the 1.1.0 packages are published. Close your MCP client first.
+**Run from source** until the 1.1.0 packages are published. Close your MCP client first.
 Replace `codex` in the last command with `claude` (Claude Code), `claude-desktop`, `cursor`, `vscode` or `antigravity` as needed.
 
 ```sh
@@ -142,7 +142,7 @@ If there is no match, choose **New issue** and select a form.
 - [Bug report](https://github.com/vaknir/belljar-web/issues/new?template=bug_report.yml) — include the Belljar version or commit, OS, MCP client, steps to reproduce, expected behavior and actual result.
 - [Feature request](https://github.com/vaknir/belljar-web/issues/new?template=feature_request.yml) — describe the task, what gets in the way and the outcome you want.
 
-For questions or reports without repository access, email [hello@belljar.dev](mailto:hello@belljar.dev).
+For questions or reports by email, email [hello@belljar.dev](mailto:hello@belljar.dev).
 Remove credentials, cookies, personal information and private URLs from examples, logs and screenshots.
 
 ## Security model
