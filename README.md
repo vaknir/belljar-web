@@ -19,7 +19,30 @@ Belljar blocks requests to private network addresses.
 
 On macOS or Linux, install [uv](https://docs.astral.sh/uv/), Node.js 24 with npm and Docker. Start Docker.
 
-**Run from source** until the 1.1.0 packages are published. Close your MCP client first.
+Choose one installer, select your client and keep the default `optimized` profile.
+
+**PyPI**
+
+```sh
+uv tool install --python '>=3.13.15,<3.14' belljar-web==1.1.0
+belljar setup
+belljar doctor
+```
+
+**npm using the GitHub release archive**
+
+```sh
+npm install -g https://github.com/vaknir/belljar-web/releases/download/v1.1.0/belljar-web-1.1.0.tgz
+belljar setup
+belljar doctor
+```
+
+See the [installation guide](https://github.com/vaknir/belljar-web/blob/main/docs/install.md) for more formats, updates and removal.
+
+<details>
+<summary>Build from source</summary>
+
+Install Git and close your MCP client first.
 Replace `codex` in the last command with `claude` (Claude Code), `claude-desktop`, `cursor`, `vscode` or `antigravity` as needed.
 
 ```sh
@@ -32,27 +55,6 @@ sh scripts/setup-render.sh
 sh scripts/setup-online.sh
 .venv/bin/belljar install codex
 ```
-
-<details>
-<summary>Install from npm or PyPI once 1.1.0 is published</summary>
-
-Choose one installer, select your client and keep the default `optimized` profile.
-
-**npm**
-
-```sh
-npx -y belljar-web@1.1.0 setup
-```
-
-**PyPI**
-
-```sh
-uv tool install --python '>=3.13.15,<3.14' belljar-web==1.1.0
-belljar setup
-belljar doctor
-```
-
-See the [installation guide](https://github.com/vaknir/belljar-web/blob/main/docs/install.md) for more formats, updates and removal.
 
 </details>
 
@@ -135,14 +137,13 @@ Unknown settings and invalid combinations stop startup. Check the client’s env
 **Suspected vulnerability or exposed data?** Email [security@belljar.dev](mailto:security@belljar.dev) privately.
 Keep details out of GitHub Issues and pull requests. See the [security policy](SECURITY.md) for what to include.
 
-For ordinary bugs and feature requests, the [GitHub repository](https://github.com/vaknir/belljar-web) is private during preview.
-If you have access, [search existing issues](https://github.com/vaknir/belljar-web/issues) first.
+For ordinary bugs and feature requests, [search existing issues](https://github.com/vaknir/belljar-web/issues) first.
 If there is no match, choose **New issue** and select a form.
 
 - [Bug report](https://github.com/vaknir/belljar-web/issues/new?template=bug_report.yml) — include the Belljar version or commit, OS, MCP client, steps to reproduce, expected behavior and actual result.
 - [Feature request](https://github.com/vaknir/belljar-web/issues/new?template=feature_request.yml) — describe the task, what gets in the way and the outcome you want.
 
-For questions or reports by email, email [hello@belljar.dev](mailto:hello@belljar.dev).
+For questions, email [hello@belljar.dev](mailto:hello@belljar.dev).
 Remove credentials, cookies, personal information and private URLs from examples, logs and screenshots.
 
 ## Security model
