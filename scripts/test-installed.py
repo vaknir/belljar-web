@@ -50,11 +50,17 @@ async def check_profiles(server: Path):
 
     basic = {"fetch", "web_search"}
     optimized = basic | {"browse_open", "browse_act", "browse_close", "browse_site_tool", "browse_extract"}
-    flags = {f"BELLJAR_{name}": "1" for name in ("SESSIONS", "SNAPSHOT_V3", "SITE_TOOLS", "COMPACT", "ADAPTIVE_READY")}
+    from belljar_web.installer.clients import profile
+
+    flags = profile("optimized")
     for options, expected in (({}, basic), (flags, optimized)):
         transport = StdioTransport(command=str(server), args=[], cwd=str(Path.cwd()), env={**os.environ, **options})
         async with Client(transport, timeout=30) as client:
-            tools = {t.name for t in await client.list_tools()}
+            advertised = await client.list_tools()
+            tools = {t.name for t in advertised}
+            if options:
+                action = next(t for t in advertised if t.name == "browse_act")
+                assert '"navigate"' in json.dumps(action.input_schema), "Missing same-site navigation"
             assert tools == expected, (tools, expected)
 
 

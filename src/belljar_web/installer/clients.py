@@ -64,12 +64,11 @@ def profile(
                     config.COMPACT,
                     config.ADAPTIVE_READY,
                     config.SITE_TOOLS,
+                    config.SITE_NAVIGATE,
                 ],
                 "1",
             )
         )
-    if name == "advanced":
-        env[config.SITE_NAVIGATE] = "1"
     if handoff or prompt:
         env[config.LOGIN] = ",".join(
             x for x, enabled in [("prompt", prompt), ("handoff", handoff)] if enabled

@@ -39,7 +39,17 @@ const session = {params: {deny: {payment: [], sso: [], consent: []}, site: 'site
 
 const SIZE = 3 * 1024 * 1024;
 const common = `
-const say = text => fetch('https://site.example/say?' + encodeURIComponent(text), {mode: 'no-cors'}).catch(() => {});
+// Retry only a test completion notice if its connection closes. Never retry the measured upload.
+async function say(text) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      await fetch('https://site.example/say?' + encodeURIComponent(text), {mode: 'no-cors'});
+      return;
+    } catch {
+      if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 100));
+    }
+  }
+}
 function stream(tag) {
   let controller;
   const body = new ReadableStream({start(c) { controller = c; }});
@@ -90,7 +100,9 @@ const socketAfterWarmUp = tag => `fetch('https://sink.example/warm-${tag}', {cre
 // The arm-first modes: ordinary uploads from the page, a dedicated worker (both seen by route()) and a SharedWorker
 // (never seen by it).
 const ARMED_PAGE = `<!doctype html><title>h2</title><p>x</p><script>${common}
-ordinary('main'); new Worker('/w.js'); new SharedWorker('/s.js');
+ordinary('main');
+// Retain both workers until the receiver gets all completion notices.
+window.testWorkers = [new Worker('/w.js'), new SharedWorker('/s.js')];
 </script>`;
 const PAGE = armedFirst ? ARMED_PAGE : `<!doctype html><title>h2</title><p>x</p><script>${common}
 // Without traffic of its own the page's late timers were seen not to reach the receiver within the run; a beat keeps it so.
@@ -215,7 +227,8 @@ function childFeatureLists() {
       .map(kind => `${who} ${kind} `)).concat('main bigblob ');
     const settled = () => expected.every(start => pageSays.some(line => line.startsWith(start)));
     for (let i = 0; i < 600 && !settled(); i++) await new Promise(resolve => setTimeout(resolve, 100));
-    const result = {settled: settled(), received, refused, blocked: session.commit.blocked,
+    const missing = expected.filter(start => !pageSays.some(line => line.startsWith(start)));
+    const result = {settled: settled(), missing, received, refused, blocked: session.commit.blocked,
       stale: session.network.stale_state_changes || 0, pageSays: pageSays.map(line => line.replace(/ failed .*/, ' failed')).sort()};
     guard.seal();
     await guard.browser.close();

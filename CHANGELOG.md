@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-16
+
+### Changed
+
+- The default Optimized profile can navigate directly to another public HTTPS URL on the same site in the current session. Sign-in and human handoff still require Advanced and explicit opt-in.
+- Existing clients keep their configuration. After upgrading the launcher, rerun `belljar install codex --profile optimized` with your client identifier and restart the client.
+
 ## [1.1.0] - 2026-12-15
 
 ### Security

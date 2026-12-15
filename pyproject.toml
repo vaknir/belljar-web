@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "belljar-web"
-version = "1.1.0"
+version = "1.1.1"
 description = "Belljar Web: isolated, public-only web access for LLM agents (MCP server)"
 readme = "README.md"
 license = "Apache-2.0"

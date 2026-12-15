@@ -4,9 +4,9 @@
   "title": "Belljar Web",
   "description": "Browse public sites in isolated Chromium. Run belljar setup locally before first use.",
   "repository": {"url": "https://github.com/vaknir/belljar-web", "source": "github"},
-  "version": "1.1.0",
+  "version": "1.1.1",
   "packages": [
-    {"registryType": "pypi", "identifier": "belljar-web", "version": "1.1.0", "transport": {"type": "stdio"}},
-    {"registryType": "npm", "identifier": "belljar-web", "version": "1.1.0", "transport": {"type": "stdio"}}
+    {"registryType": "pypi", "identifier": "belljar-web", "version": "1.1.1", "transport": {"type": "stdio"}},
+    {"registryType": "npm", "identifier": "belljar-web", "version": "1.1.1", "transport": {"type": "stdio"}}
   ]
 }
