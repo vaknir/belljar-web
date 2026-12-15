@@ -19,7 +19,7 @@ belljar doctor
 
 Other choices use the same wheel and create a private Python environment with uv on first launch.
 
-- For npm, install the release archive with `npm install -g https://github.com/vaknir/belljar-web/releases/download/v1.1.0/belljar-web-1.1.0.tgz` and then `belljar setup`.
+- For npm, run `npm install -g belljar-web@1.1.0` and then `belljar setup`.
 - For Debian or Ubuntu, verify the downloaded file against the release checksums and run `sudo apt install ./belljar-web_1.1.0_all.deb`. The package expects Node.js 20+ from a package visible to apt.
 - For a portable copy, verify and extract `belljar-1.1.0.tar.gz` and run `./belljar-1.1.0/belljar.cjs setup`.
 
