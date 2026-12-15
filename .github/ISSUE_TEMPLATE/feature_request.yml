@@ -1,0 +1,39 @@
+name: Feature request
+description: Suggest an improvement. Not for security vulnerabilities (see the note at the top).
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Keep vulnerabilities out of Issues.** Email [security@belljar.dev](mailto:security@belljar.dev)
+        privately. See the [security policy](https://github.com/vaknir/belljar-web/blob/main/SECURITY.md).
+        Remove credentials, cookies and personal data from any logs or screenshots.
+
+        Note that this project is deliberately conservative: a request that widens what a page or an agent may do
+        (new network destinations, relaxed guards, new input channels) needs a clear argument for why it stays safe.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do that you cannot do today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like
+    validations:
+      required: true
+  - type: textarea
+    id: security
+    attributes:
+      label: Security impact
+      description: Does this add network egress, a new capability, a new listener or a new input path? How is it kept safe?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+    validations:
+      required: false

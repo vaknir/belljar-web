@@ -1,0 +1,6 @@
+# Blank issues are off so that every report comes through a form that points security reports elsewhere.
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability (private)
+    url: https://belljar.dev/#contact
+    about: Email security@belljar.dev privately. Keep vulnerability details out of Issues.

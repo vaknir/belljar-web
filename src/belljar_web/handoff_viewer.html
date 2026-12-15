@@ -1,0 +1,691 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Belljar human handoff</title>
+<style nonce="__CSP_NONCE__">
+  [hidden] { display: none !important; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; background: #111827; color: #e5e7eb;
+    font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  .shell { width: min(760px, 100%); margin: 0 auto; }
+  .bar { background: #fff; color: #111827; padding: 16px 20px; border-bottom: 1px solid #2457d6; }
+  .eyebrow { margin: 0 0 4px; color: #2457d6; font-size: 12px; font-weight: 800; text-transform: uppercase;
+    letter-spacing: .09em; }
+  h1 { margin: 0; font-size: 26px; line-height: 1.15; letter-spacing: -.025em; }
+  .task { margin: 5px 0 0; color: #4b5563; font-size: 16px; }
+  .actions { display: flex; flex: 0 1 auto; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+  .timer { display: inline-flex; align-items: baseline; gap: 7px; padding: 0 6px; }
+  .k { display: block; color: #667085; font-size: 11px; font-weight: 750; text-transform: uppercase;
+    letter-spacing: .07em; }
+  .clock { min-width: 40px; font-variant-numeric: tabular-nums; font-weight: 750; }
+  button { min-height: 44px; font: inherit; font-weight: 700; padding: 8px 14px; border-radius: 8px;
+    border: 1px solid #98a2b3; background: #f8fafc; color: #111827; cursor: pointer; }
+  button:hover:not(:disabled) { background: #eef2f7; }
+  button:focus-visible, #screen:focus-visible { outline: 3px solid #93b4ff; outline-offset: 2px; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.primary { background: #2457d6; border-color: #2457d6; color: #fff; }
+  button.primary:hover:not(:disabled) { background: #1946b5; }
+  button.danger { background: #fff; border-color: #d92d20; color: #b42318; }
+  .trust-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 18px; }
+  .trust-card { min-width: 0; padding: 11px 13px; background: #f7f9fc; border: 1px solid #d9e0ea; border-radius: 9px; }
+  .origin { display: inline-block; margin-top: 3px; font: 650 14px ui-monospace, SFMono-Regular, Menlo, monospace;
+    word-break: break-all; }
+  .tag { display: inline-block; margin-left: 4px; background: #b42318; color: #fff; border-radius: 4px;
+    padding: 1px 6px; font-size: 11px; font-weight: 750; }
+  .privacy { margin-top: 12px; padding: 11px 13px; color: #344054; background: #eff6ff;
+    border-left: 4px solid #2457d6; border-radius: 6px; }
+  .privacy strong { color: #111827; }
+  .warn { margin: 9px 0 0; color: #475467; font-size: 13px; }
+  .alert { margin: 10px 0 0; color: #b42318; font-weight: 750; }
+  .amount { margin: 10px 0 0; padding: 10px 12px; border: 2px solid #b54708; border-radius: 7px; color: #7a2e0e; font-weight: 750; }
+  .share { display: inline-flex; align-items: center; gap: 6px; margin-right: 12px; font-weight: 650; }
+  .banner { margin: 10px 0 0; padding: 10px 12px; background: #b42318; color: #fff; font-weight: 750; border-radius: 7px; }
+  .gate { margin: 12px 0 0; padding: 13px; background: #fffaeb; border: 2px solid #dc9f16; border-radius: 9px; }
+  .gate p { margin: 0 0 10px; font-weight: 650; }
+  .stage { padding: 14px 24px 6px; }
+  .status { min-height: 45px; margin-bottom: 10px; padding: 11px 13px; color: #dbeafe; background: #172033;
+    border: 1px solid #2c3b59; border-radius: 8px; }
+  .frame { display: block; width: fit-content; max-width: 100%; margin: 0 auto; background: #697386; padding: 8px;
+    border-radius: 8px; box-shadow: 0 14px 36px rgba(0, 0, 0, .3); }
+  #screen { display: block; max-width: 100%; height: auto; background: #fff; outline: none; cursor: default; touch-action: none; }
+  .input-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 10px; }
+  .input-tools p { flex: 1 1 220px; margin: 0; color: #cbd5e1; font-size: 13px; }
+  .private-login { margin-bottom: 12px; padding: 18px; background: #fff; color: #111827; border: 3px solid #2457d6;
+    border-radius: 9px; }
+  .private-login h2 { margin: 0 0 8px; font-size: 20px; }
+  .private-login p { margin: 8px 0; }
+  .private-login label { display: block; margin: 12px 0; font-weight: 650; }
+  .private-login input { display: block; width: 100%; max-width: 480px; margin-top: 5px; padding: 10px;
+    border: 1px solid #667085; border-radius: 6px; font: inherit; font-size: 16px; }
+  #credential-status { margin: 0 0 10px; }
+  .foot { padding: 8px 24px 20px; color: #98a2b3; font-size: 12px; }
+  .kbd { position: fixed; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0;
+    resize: none; font-size: 16px; }
+  body { padding-bottom: 100px; }
+  .current-site { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin-top: 12px; }
+  .privacy-line { margin: 8px 0; color: #475467; font-size: 13px; }
+  .request-code { margin: 10px 0 0; padding: 8px 12px; color: #111827; background: #eff6ff; border: 2px solid #2457d6;
+    border-radius: 8px; }
+  .code-value { font: 800 18px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .06em; white-space: nowrap; }
+  details summary { cursor: pointer; font-size: 13px; font-weight: 650; padding: 8px 0; }
+  .connection-details { color: #475467; }
+  .manual-tools { margin: 8px 0 12px; color: #cbd5e1; }
+  .private-login .primary { display: block; width: 100%; margin-top: 16px; }
+  .private-login button + button { margin-top: 10px; }
+  .session-footer { position: fixed; bottom: 0; left: 0; right: 0; z-index: 2; background: #fff; color: #111827;
+    padding: 12px 14px max(12px, env(safe-area-inset-bottom)); border-top: 1px solid #d9e0ea; }
+  .session-footer .actions { width: 100%; flex-wrap: nowrap; }
+  .session-footer .timer { flex-direction: column; gap: 0; margin-right: auto; padding: 0; }
+  .session-footer button { min-height: 44px; flex: 0 1 auto; }
+  body:has(#private-login:not([hidden])) #status { position: absolute; width: 1px; height: 1px; min-height: 0;
+    padding: 0; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  body:has(#private-login:not([hidden])) #done { background: #f8fafc; border-color: #98a2b3; color: #344054; }
+  body:has(#website-frame[hidden]) #status { border-color: #2f855a; background: #142a21; color: #d1fae5; font-weight: 600; }
+  @media (hover: hover) and (pointer: fine) { #keyboard { display: none; } }
+  @media (max-width: 760px) {
+    .private-login { padding: 12px; }
+    .private-login label { margin: 8px 0; }
+    .private-login .primary { margin-top: 12px; }
+    .bar, .stage, .foot { padding-left: 14px; padding-right: 14px; }
+    .actions { width: 100%; justify-content: flex-start; }
+    .trust-grid { grid-template-columns: 1fr; }
+    button { flex: 1 1 auto; }
+  }
+</style>
+</head>
+<body>
+<noscript>This page needs JavaScript.</noscript>
+<header class="bar" id="bar" aria-label="Trusted bar">
+  <div class="shell">
+    <div class="intro">
+      <div class="intro-copy">
+        <p class="eyebrow">Belljar human handoff</p>
+        <h1 id="flow-title">Sign in securely</h1>
+        <span id="reason" hidden></span>
+        <p class="task" id="task-summary"></p>
+      </div>
+    </div>
+    <p class="request-code" id="request-code" hidden>Request code <strong class="code-value" id="request-code-value"></strong>. Continue only if the chat you are doing this for shows the same code.</p>
+    <div class="current-site"><span class="k">Website now</span><span class="origin" id="live"></span> <span class="tag" id="live-tag" hidden>unusual characters</span></div>
+    <p class="privacy-line">Your login details stay out of the chat.</p>
+    <p class="alert" id="changed" hidden></p>
+    <p class="banner" id="off-merchant" role="alert" hidden></p>
+    <p class="amount" id="expected" hidden></p>
+    <p class="alert" id="opens" hidden></p>
+    <p class="warn" id="notice" hidden></p>
+    <p class="banner" id="banner" role="alert" hidden></p>
+    <div class="gate" id="gate" hidden>
+      <p id="gate-text"></p>
+      <button type="button" id="allow" class="primary" disabled>Allow and continue</button>
+      <button type="button" id="deny" class="danger" disabled>Don't allow</button>
+    </div>
+    <details class="connection-details">
+      <summary>Privacy and connection details</summary>
+    <div class="trust-grid">
+      <div class="trust-card"><span class="k">Requested site</span><span class="origin" id="decision"></span> <span class="tag" id="decision-tag" hidden>unusual characters</span></div>
+      <div class="trust-card" id="remote-wrap" hidden><span class="k">Remote viewer</span><span class="origin" id="remote"></span></div>
+    </div>
+    <div class="privacy"><strong>You’re in control.</strong> Belljar does not return your live screen, clicks or typing through MCP. When you finish, the agent receives the outcome and the page’s updated state. The website still receives anything you enter.</div>
+    <p class="warn"><span class="k">Safety check</span>Type a password or code only when the current page above is the address you expect. Keep this handoff link private.</p>
+    <p class="warn" id="gate-description" hidden></p>
+    <button type="button" id="extend" disabled>Add 2 minutes</button>
+    </details>
+  </div>
+</header>
+<main class="stage">
+  <div class="shell">
+    <div class="status" id="status" role="status">Connecting securely…</div>
+    <details class="manual-tools" id="manual-tools">
+      <summary>Use the website manually</summary>
+    <div class="input-tools">
+      <button type="button" class="btn" id="credentials" disabled hidden>Enter login details</button>
+      <p>To type on a phone, tap a field in the website, then choose Keyboard below. Tap the website again to hide it.</p>
+    </div>
+    </details>
+    <p id="credential-status" role="status" hidden></p>
+    <form class="private-login" id="private-login" method="post" autocomplete="on" hidden>
+      <h2>Enter your login details</h2>
+      <p>For <strong id="credential-origin"></strong></p>
+      <p class="request-code" id="credential-code" hidden>Request code <strong class="code-value" id="credential-code-value"></strong>. Type only if your chat shows the same code.</p>
+      <p>Enter your details or choose the correct account from Passwords. Nothing is saved by this form.</p>
+      <label id="credential-user-wrap">Username or email
+        <input class="input" id="credential-username" name="username" type="text" autocomplete="username" maxlength="1024"
+          autocapitalize="off" autocorrect="off" spellcheck="false" disabled>
+      </label>
+      <label id="credential-pass-wrap">Password
+        <input class="input" id="credential-password" name="password" type="password" autocomplete="current-password" maxlength="1024"
+          autocapitalize="off" autocorrect="off" spellcheck="false" disabled>
+      </label>
+      <button class="btn primary" id="credential-fill" type="submit">Fill and review website</button>
+      <button class="btn" id="credential-cancel" type="button">Use website instead</button>
+    </form>
+    <div class="frame" id="website-frame"><canvas id="screen" width="1050" height="793" tabindex="0" aria-label="Website controlled by you"></canvas></div>
+    <textarea class="kbd" id="kbd" rows="1" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Keyboard input for the remote page"></textarea>
+  </div>
+</main>
+<p class="foot" id="website-notice">The gray frame is the website. Anything inside it—including text that looks like the trusted area above—comes from the website.</p>
+<footer class="session-footer" id="session-footer"><div class="shell actions">
+  <span class="timer"><span class="k">Time left</span><span class="clock" id="clock"></span></span>
+  <button type="button" class="btn" id="keyboard" aria-controls="kbd" disabled>Keyboard</button>
+  <button type="button" id="cancel" disabled>Cancel</button>
+  <label class="share" id="share-wrap" hidden><input type="checkbox" id="share"> Share confirmation page with agent</label>
+  <button type="button" id="done" class="primary" disabled>Done — continue</button>
+</div></footer>
+<script type="application/json" id="hv-boot">__BOOT_JSON__</script>
+<script nonce="__CSP_NONCE__">
+(function () {
+  'use strict';
+
+  var boot = JSON.parse(document.getElementById('hv-boot').textContent);
+  function $(id) { return document.getElementById(id); }
+  function setText(el, value) { el.textContent = value; }
+  function show(el, on) { el.hidden = !on; }
+
+  var canvas = $('screen');
+  var ctx = canvas.getContext('2d');
+  var kbd = $('kbd');
+  var ws = null;
+  var seq = 0;
+  var frameMeta = null;
+  var pendingMeta = null;
+  var inputEnabled = false;
+  var ended = false;
+  var gate = boot.gate || null;
+  var gateState = gate ? 'pending' : null;
+  var canExtend = !!boot.can_extend;
+  var armedAt = Infinity;
+  var remaining = boot.remaining_s;
+  var remainingAt = Date.now();
+  var lastMove = 0;
+  var composing = false;
+  var pointer = null;
+  var credentialId = null;
+  var credentialFields = [];
+  var credentialTimer = null;
+  var credentialsBusy = false;
+  var liveHost = boot.decision.host;
+  var credentialPage = 0;
+  var autoRequestedPage = -1;
+  var credentialsFilled = false;
+  show($('credentials'), !!boot.private_credentials);
+  show($('private-login'), false);
+
+  var NAMED = {
+    Enter: 'Enter', Tab: 'Tab', Backspace: 'Backspace', Delete: 'Delete', Escape: 'Escape',
+    ArrowUp: 'ArrowUp', ArrowDown: 'ArrowDown', ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight',
+    Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown'
+  };
+  var END_TEXT = {
+    done: 'Done — control returned to the agent. You can close this tab.',
+    cancelled: 'Handoff cancelled. Control returned to the agent. You can close this tab.',
+    expired: 'This handoff timed out.',
+    not_opened: 'This handoff timed out.',
+    viewer_lost: 'This window was disconnected.',
+    agent_closed: 'The agent closed the session.',
+    listener_abuse: 'This handoff was stopped because of too many bad requests.',
+    session_ended: 'The session ended.'
+  };
+  var EVENT_TEXT = {
+    popup_opened: 'A sign-in window opened. It is shown here.',
+    popup_closed: 'The extra window closed.',
+    idp_rejected_browser: 'The sign-in provider rejected this browser. Nothing was changed.',
+    allow_rejected: 'The approval was refused by the browser container.'
+  };
+
+  function originText(d) {
+    if (!d) { return 'unknown address'; }
+    return d.unicode ? d.host + ' (' + d.unicode + ')' : d.host;
+  }
+  function renderOrigin(textEl, tagEl, d) {
+    setText(textEl, originText(d));
+    show(tagEl, !!(d && d.unusual));
+  }
+
+  // Reached over the tailnet: who attached (a machine name or address the HOST resolved, already cleaned and capped; shown as text only).
+  if (boot.remote && typeof boot.remote.peer === 'string') {
+    setText($('remote'), boot.remote.peer.slice(0, 64));
+    show($('remote-wrap'), true);
+  }
+  // The host's code for the agent that asked. It is outside the website's frame, and the website never learns it.
+  if (typeof boot.request_code === 'string') {
+    setText($('request-code-value'), boot.request_code);
+    setText($('credential-code-value'), boot.request_code);
+    show($('request-code'), true);
+    show($('credential-code'), true);
+  }
+  setText($('reason'), boot.reason_label);
+  setText($('task-summary'), boot.reason_label + ' on ' + originText(boot.decision));
+  showOpens(boot.opens);
+  renderOrigin($('decision'), $('decision-tag'), boot.decision);
+  renderOrigin($('live'), $('live-tag'), boot.decision);
+  if (boot.reason === 'captcha') { setText($('flow-title'), 'Complete verification'); }
+  if (boot.reason === 'otp') { setText($('flow-title'), 'Enter your verification code'); }
+  if (boot.reason === 'login' || boot.reason === 'sso') { setText($('done'), 'I’m signed in — continue'); }
+  // A payment handoff (docs/design/payment-handoff.md): the agent never sees what happens here. The amount line is the
+  // agent's expectation, not the merchant's total; the checkbox is the ONLY way the confirmation page reaches the agent.
+  var payment = boot.payment || null;
+  if (payment) {
+    setText($('flow-title'), 'Complete the payment');
+    setText($('done'), 'I’ve paid — continue');
+    if (typeof payment.expected_amount === 'string') {
+      setText($('expected'), 'Agent expects: ' + payment.expected_amount + ' — verify against merchant total');
+      show($('expected'), true);
+    }
+    show($('share-wrap'), true);
+  }
+  function showMerchant(onMerchant) {
+    if (!payment) { return; }
+    if (onMerchant === false) {
+      setText($('off-merchant'), 'This page is not ' + payment.site + '. Check the address above. Return to ' + payment.site +
+        ' before choosing Done.');
+    }
+    show($('off-merchant'), onMerchant === false);
+  }
+  if (gate) {
+    setText($('gate-text'), 'Allow ' + gate.host + ' to sign you in to ' + boot.decision.host + '?');
+    setText($('allow'), 'Allow Google sign-in');
+    setText($('gate-description'), gate.text);
+    show($('gate-description'), true);
+  }
+
+  function send(message) {
+    if (ws && ws.readyState === 1) { ws.send(JSON.stringify(message)); }
+  }
+
+  function clockText() {
+    var left = Math.max(0, remaining - Math.floor((Date.now() - remainingAt) / 1000));
+    var s = left % 60;
+    return Math.floor(left / 60) + ':' + (s < 10 ? '0' : '') + s;
+  }
+  function tickClock() { setText($('clock'), ended ? '' : clockText()); }
+
+  function updateControls() {
+    var armed = !ended && ws && ws.readyState === 1 && Date.now() >= armedAt;
+    $('done').disabled = !armed;
+    $('cancel').disabled = !armed;
+    $('extend').disabled = !armed || !canExtend;
+    $('allow').disabled = !armed || gateState !== 'pending';
+    $('deny').disabled = !armed || gateState !== 'pending';
+    var canType = !ended && inputEnabled && !!frameMeta && ws && ws.readyState === 1;
+    $('keyboard').disabled = !canType;
+    $('credentials').disabled = !canType || credentialsBusy;
+    kbd.disabled = !canType;
+    if (!canType) { kbd.value = ''; kbd.blur(); }
+    if (!inputEnabled || ended) { pointer = null; clearCredentials(); }
+    show($('gate'), !!gate && gateState === 'pending' && !ended);
+  }
+
+  function statusText() {
+    if (ended) { return; }
+    if (gateState === 'pending') { setText($('status'), 'Choose “Allow Google sign-in” above to begin.'); }
+    else if (!inputEnabled) { setText($('status'), 'Preparing the secure viewer…'); }
+    else if (!frameMeta) { setText($('status'), 'Connected. Waiting for the website…'); }
+    else if (boot.private_credentials && boot.reason === 'sso' && gate && liveHost !== gate.host) {
+      setText($('status'), 'Tap “Sign in with Google” in the website below.');
+    }
+    else if (credentialId) { setText($('status'), 'Enter your details below, then review the website.'); }
+    else if (credentialsBusy) { setText($('status'), 'Preparing your private sign-in form…'); }
+    else if (credentialsFilled) { setText($('status'), 'Details filled. Tap Continue or Sign in in the website below.'); }
+    else { setText($('status'), 'You’re in control. Complete the requested step, then choose “' + $('done').textContent + '”.'); }
+  }
+
+  function showOpens(n) {
+    // The count is the host's: every request for this link, this tab's own load and every reload included. More than one
+    // that you did not cause means someone or something else has used the link.
+    if (typeof n === 'number' && n > 1) {
+      setText($('opens'), 'This link has been opened ' + n + ' times. If you did not open it that often yourself (a reload counts), choose Cancel.');
+    }
+    show($('opens'), typeof n === 'number' && n > 1);
+  }
+
+  function applyState(m) {
+    showOpens(m.opens);
+    inputEnabled = !!m.input_enabled;
+    gateState = m.gate || null;
+    remaining = m.remaining_s;
+    remainingAt = Date.now();
+    canExtend = !!m.can_extend;
+    tickClock();
+    updateControls();
+    statusText();
+    maybeRequestCredentials();
+  }
+
+  function showEvent(m) {
+    if (m.kind === 'nav' || m.kind === 'popup_opened' || m.kind === 'popup_closed') { clearCredentials(); }
+    if (m.banner) { setText($('banner'), m.banner); show($('banner'), true); }
+    if (m.kind === 'nav') {
+      liveHost = m.origin && m.origin.host;
+      credentialPage += 1;
+      credentialsFilled = false;
+      renderOrigin($('live'), $('live-tag'), m.origin);
+      if (m.changed) { setText($('changed'), 'Address changed to ' + originText(m.origin)); }
+      show($('changed'), !!m.changed);
+      if ('on_merchant' in m) { showMerchant(m.on_merchant); }
+      maybeRequestCredentials();
+      statusText();
+      return;
+    }
+    var note = null;
+    if (m.kind === 'blocked_navigation') {
+      note = 'Sign-in tried to continue to ' + originText(m.host) + ', which is not part of this session.';
+    } else if (m.kind === 'popup_refused') {
+      note = 'A window to ' + originText(m.host) + ' was blocked.';
+    } else if (EVENT_TEXT[m.kind]) {
+      note = EVENT_TEXT[m.kind];
+    }
+    if (note) { setText($('notice'), note); show($('notice'), true); }
+  }
+
+  function drawFrame(blob, meta) {
+    function ack() { send({ t: 'ack', n: meta.n }); }
+    createImageBitmap(blob).then(function (bitmap) {
+      if (canvas.width !== meta.w || canvas.height !== meta.h) { canvas.width = meta.w; canvas.height = meta.h; }
+      ctx.drawImage(bitmap, 0, 0, meta.w, meta.h);
+      if (bitmap.close) { bitmap.close(); }
+      frameMeta = meta;
+      updateControls();
+      statusText();
+      maybeRequestCredentials();
+      ack();
+    }, ack);
+  }
+
+  function onMessage(event) {
+    var m;
+    if (typeof event.data !== 'string') {
+      if (pendingMeta) { var meta = pendingMeta; pendingMeta = null; drawFrame(event.data, meta); }
+      return;
+    }
+    try { m = JSON.parse(event.data); } catch (e) { return; }
+    if (!m || typeof m.t !== 'string') { return; }
+    if (m.t === 'ready') {
+      armedAt = Date.now() + m.arming_ms;
+      applyState(m);
+      setTimeout(updateControls, m.arming_ms + 20);
+    } else if (m.t === 'state') {
+      applyState(m);
+    } else if (m.t === 'meta') {
+      pendingMeta = m;
+    } else if (m.t === 'event') {
+      showEvent(m);
+    } else if (m.t === 'credentials') {
+      onCredentials(m);
+    } else if (m.t === 'done_refused') {
+      showMerchant(false);
+    } else if (m.t === 'end') {
+      ended = true;
+      inputEnabled = false;
+      setText($('status'), END_TEXT[m.outcome] || 'This handoff ended.');
+      setText($('flow-title'), m.outcome === 'done' ? 'You’re all set' : 'This step has ended');
+      setText($('done'), 'Control returned');
+      show($('website-frame'), false);
+      show($('manual-tools'), false);
+      show($('credential-status'), false);
+      show($('website-notice'), false);
+      show($('session-footer'), false);
+      updateControls();
+      tickClock();
+    }
+  }
+
+  var everOpened = false;
+
+  function onClose() {
+    clearCredentials();
+    if (ended) { return; }
+    inputEnabled = false;
+    updateControls();
+    if (!everOpened) {
+      // The socket was refused before it ever opened. The usual reason: the handoff already belongs to another browser.
+      setText($('status'), 'Someone else has this link. If you did not open it somewhere else, tell the agent to stop and close the handoff.');
+      show($('opens'), true);
+      setText($('opens'), 'Someone else has this link: if you did not open it elsewhere, tell the agent to stop.');
+      return;
+    }
+    setText($('status'), 'Disconnected. Reload this page within 30 seconds to reconnect.');
+  }
+
+  // The binding cookie is HttpOnly, so the script cannot see it; the plain `hvm` marker set next to it tells whether this browser
+  // keeps cookies for the viewer at all. A page in a frame is refused by the server (X-Frame-Options), this is the clear message.
+  function cookiesKept() { return /(?:^|;\s*)hvm=1(?:;|$)/.test(document.cookie); }
+
+  function connect() {
+    if (window.top !== window.self || !cookiesKept()) {
+      ended = true;
+      setText($('status'), 'This browser blocks cookies for the viewer, or the page is inside a frame. Open the link in its own tab and allow cookies for this address.');
+      updateControls();
+      return;
+    }
+    var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    ws = new WebSocket(proto + '//' + location.host + location.pathname.replace(/\/+$/, '') + '/ws');
+    ws.binaryType = 'blob';
+    ws.addEventListener('open', function () { everOpened = true; send({ t: 'hello', nonce: boot.nonce }); });
+    ws.addEventListener('message', onMessage);
+    ws.addEventListener('close', onClose);
+  }
+
+  // Allow / Done / Cancel / +2 min: only a real user click (isTrusted), only after the arming delay. This check protects
+  // the user from the page's own scripts only; the server cannot verify it and never relies on it (no flag is sent).
+  function control(id, build) {
+    $(id).addEventListener('click', function (e) {
+      if (!e.isTrusted || Date.now() < armedAt || e.currentTarget.disabled) { return; }
+      send(build());
+    });
+  }
+  control('done', function () { return payment ? { t: 'done', share: !!$('share').checked } : { t: 'done' }; });
+  control('cancel', function () { return { t: 'cancel' }; });
+  control('extend', function () { return { t: 'extend' }; });
+  control('allow', function () { return { t: 'sso', allow: true }; });
+  control('deny', function () { return { t: 'sso', allow: false }; });
+
+  function sendInput(ev) {
+    if (!inputEnabled) { return; }
+    seq += 1;
+    send({ t: 'in', hid: boot.hid, seq: seq, ev: ev });
+  }
+
+  function clearCredentials() {
+    credentialId = null;
+    credentialFields = [];
+    credentialsBusy = false;
+    if (credentialTimer) { clearTimeout(credentialTimer); credentialTimer = null; }
+    ['credential-username', 'credential-password'].forEach(function (id) {
+      $(id).value = ''; $(id).disabled = true; $(id).blur();
+    });
+    show($('private-login'), false);
+  }
+  function credentialNote(text) {
+    setText($('credential-status'), text);
+    show($('credential-status'), true);
+  }
+  function onCredentials(m) {
+    if (!boot.private_credentials || !inputEnabled || ended) { return; }
+    clearCredentials();
+    if (m.status === 'offer') {
+      credentialId = m.request_id;
+      credentialFields = m.fields;
+      setText($('credential-origin'), m.origin);
+      var user = credentialFields.indexOf('username') >= 0;
+      var pass = credentialFields.indexOf('password') >= 0;
+      show($('credential-user-wrap'), user); $('credential-username').disabled = !user;
+      show($('credential-pass-wrap'), pass); $('credential-password').disabled = !pass;
+      show($('private-login'), true);
+      show($('credential-status'), false);
+      credentialTimer = setTimeout(function () {
+        clearCredentials(); updateControls(); credentialNote('Private form expired. Request a new one.');
+      }, 60000);
+    } else if (m.status === 'filled') {
+      credentialsFilled = true;
+      show($('credential-status'), false);
+    } else {
+      credentialNote('Could not fill this page. Request a fresh form, or use the website directly.');
+    }
+    updateControls();
+    statusText();
+  }
+  function requestCredentials() {
+    clearCredentials(); credentialsBusy = true; updateControls();
+    credentialsFilled = false;
+    credentialNote('Checking the current page for login fields…');
+    send({t: 'credentials_request'});
+    credentialTimer = setTimeout(function () {
+      clearCredentials(); updateControls(); credentialNote('The page did not offer a private form. Try again.');
+    }, 10000);
+  }
+  function maybeRequestCredentials() {
+    if (!boot.private_credentials || !inputEnabled || !frameMeta || ended || credentialsBusy ||
+        autoRequestedPage === credentialPage || !ws || ws.readyState !== 1) { return; }
+    if (boot.reason === 'sso' && (!gate || liveHost !== gate.host)) { return; }
+    autoRequestedPage = credentialPage;
+    requestCredentials();
+  }
+  $('credentials').addEventListener('click', function (e) {
+    if (!e.isTrusted || !boot.private_credentials || $('credentials').disabled || !inputEnabled) { return; }
+    requestCredentials();
+  });
+  $('credential-cancel').addEventListener('click', function (e) {
+    if (e.isTrusted) { clearCredentials(); $('manual-tools').open = true; updateControls(); }
+  });
+  $('private-login').addEventListener('submit', function (e) {
+    e.preventDefault();
+    if (!e.isTrusted || !inputEnabled || !credentialId) { return; }
+    var values = {};
+    credentialFields.forEach(function (field) {
+      values[field] = $(field === 'username' ? 'credential-username' : 'credential-password').value;
+    });
+    var request = credentialId;
+    clearCredentials(); credentialsBusy = true; updateControls();
+    credentialNote('Filling the approved page…');
+    send({t: 'credentials_fill', request_id: request, values: values});
+  });
+
+  // Page coordinates in the frame's CSS pixels. `clamp` keeps a drag that ends outside the canvas on the edge.
+  function point(e, clamp, rect) {
+    var r = rect || canvas.getBoundingClientRect();
+    if (!frameMeta || r.width <= 0 || r.height <= 0) { return null; }
+    var x = Math.floor((e.clientX - r.left) * frameMeta.w / r.width);
+    var y = Math.floor((e.clientY - r.top) * frameMeta.h / r.height);
+    if (clamp) {
+      x = Math.max(0, Math.min(frameMeta.w - 1, x));
+      y = Math.max(0, Math.min(frameMeta.h - 1, y));
+    } else if (x < 0 || y < 0 || x >= frameMeta.w || y >= frameMeta.h) {
+      return null;
+    }
+    return { x: x, y: y };
+  }
+
+  canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  $('keyboard').addEventListener('click', function (e) {
+    if (!e.isTrusted || $('keyboard').disabled || !inputEnabled || !frameMeta) { return; }
+    kbd.focus({ preventScroll: true });
+  });
+  canvas.addEventListener('pointerdown', function (e) {
+    if (!inputEnabled || pointer || e.button !== 0) { return; }
+    var rect = canvas.getBoundingClientRect();
+    var p = point(e, false, rect);
+    if (!p) { return; }
+    e.preventDefault();
+    pointer = { id: e.pointerId, rect: rect, p: p, clicks: Math.max(1, Math.min(3, e.detail || 1)) };
+    // Touch must never summon a soft keyboard implicitly: its viewport resize can move the tapped button before release.
+    if (e.pointerType === 'touch' || e.pointerType === 'pen') { canvas.focus({ preventScroll: true }); }
+    else { kbd.focus({ preventScroll: true }); }
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* not capturable */ }
+    sendInput({ kind: 'mouse', type: 'pressed', x: p.x, y: p.y, button: 'left',
+      clicks: pointer.clicks });
+  });
+  function releasePointer(p, clicks) {
+    clicks = clicks || pointer.clicks;
+    pointer = null;
+    sendInput({ kind: 'mouse', type: 'released', x: p.x, y: p.y, button: 'left', clicks: clicks });
+  }
+  canvas.addEventListener('pointerup', function (e) {
+    if (e.button !== 0 || !pointer || e.pointerId !== pointer.id) { return; }
+    e.preventDefault();
+    releasePointer(point(e, true, pointer.rect) || pointer.p, Math.max(1, Math.min(3, e.detail || 1)));
+  });
+  function cancelPointer(e) {
+    if (pointer && e.pointerId === pointer.id) { releasePointer(pointer.p); }
+  }
+  canvas.addEventListener('pointercancel', cancelPointer);
+  canvas.addEventListener('lostpointercapture', cancelPointer);
+  canvas.addEventListener('pointermove', function (e) {
+    if (pointer && e.pointerId !== pointer.id) { return; }
+    if (e.pointerType === 'touch' && !pointer) { return; }
+    var p = point(e, false, pointer && pointer.rect);
+    if (!p) { return; }
+    if (pointer) { pointer.p = p; }
+    var now = Date.now();
+    if (now - lastMove < 34) { return; }     // coalesced to about 30 per second
+    lastMove = now;
+    sendInput({ kind: 'mouse', type: 'moved', x: p.x, y: p.y, button: pointer || (e.buttons & 1) ? 'left' : 'none' });
+  });
+  canvas.addEventListener('wheel', function (e) {
+    e.preventDefault();
+    var p = point(e, false);
+    if (!p) { return; }
+    var k = e.deltaMode === 1 ? 16 : (e.deltaMode === 2 && frameMeta ? frameMeta.h : 1);
+    sendInput({ kind: 'mouse', type: 'wheel', x: p.x, y: p.y, button: 'none',
+      dx: Math.round(e.deltaX * k), dy: Math.round(e.deltaY * k) });
+  }, { passive: false });
+
+  function codePoints(s) { return Array.from(s); }
+  function stripControls(s) { return s.replace(/[\p{Cc}\p{Cf}]/gu, ''); }
+
+  kbd.addEventListener('keydown', function (e) {
+    if (composing || e.isComposing || e.keyCode === 229) { return; }
+    var altgr = e.getModifierState && e.getModifierState('AltGraph');
+    // Ctrl, Alt and Meta combinations are never sent (no shortcuts); Ctrl+V still fires the paste event below.
+    if ((e.ctrlKey || e.altKey || e.metaKey) && !altgr) { return; }
+    if (NAMED[e.key]) {
+      e.preventDefault();
+      sendInput({ kind: 'key', key: NAMED[e.key], type: 'down', shift: !!e.shiftKey });
+    } else if (typeof e.key === 'string' && codePoints(e.key).length === 1) {
+      e.preventDefault();
+      sendInput({ kind: 'char', ch: e.key });
+    }
+  });
+  kbd.addEventListener('keyup', function (e) {
+    if (composing || e.isComposing) { return; }
+    if ((e.ctrlKey || e.altKey || e.metaKey) && !(e.getModifierState && e.getModifierState('AltGraph'))) { return; }
+    if (NAMED[e.key]) {
+      e.preventDefault();
+      sendInput({ kind: 'key', key: NAMED[e.key], type: 'up', shift: !!e.shiftKey });
+    }
+  });
+  kbd.addEventListener('compositionstart', function () { composing = true; });
+  kbd.addEventListener('compositionend', function (e) {
+    composing = false;
+    var t = stripControls(e.data || '');
+    kbd.value = '';
+    if (t) { sendInput({ kind: 'text', text: t.slice(0, 64), paste: false }); }
+  });
+  kbd.addEventListener('input', function () {
+    if (composing) { return; }
+    // Soft keyboards report keyCode 229 and arrive here instead of as key events.
+    var t = stripControls(kbd.value);
+    kbd.value = '';
+    codePoints(t).slice(0, 64).forEach(function (ch) { sendInput({ kind: 'char', ch: ch }); });
+  });
+  kbd.addEventListener('paste', function (e) {
+    e.preventDefault();
+    var t = stripControls((e.clipboardData && e.clipboardData.getData('text/plain')) || '');
+    var out = '';
+    codePoints(t).some(function (ch) {
+      if (out.length + ch.length > 1024) { return true; }
+      out += ch;
+      return false;
+    });
+    if (out) { sendInput({ kind: 'text', text: out, paste: true }); }
+  });
+
+  setInterval(tickClock, 1000);
+  tickClock();
+  updateControls();
+  connect();
+}());
+</script>
+</body>
+</html>

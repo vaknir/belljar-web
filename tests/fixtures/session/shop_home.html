@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="he" dir="rtl"><head><title>חנות לדוגמה</title></head>
+<body style="margin:0;font:16px sans-serif">
+<!-- A synthetic shop homepage: ordinary promo LINKS whose text mentions a validity date or credit, a gift-card link, a cart
+     button and a search form. Nothing here is a payment field, so nothing here may make the page a payment page. -->
+<header>
+  <h1>חנות לדוגמה</h1>
+  <form action="/fx/shop-search" method="get">
+    <input type="search" name="q" role="combobox" aria-label="חיפוש מוצרים" placeholder="מה לחפש?">
+    <button type="submit">חפש</button>
+  </form>
+  <button type="button" onclick="document.getElementById('cart').textContent='העגלה ריקה'">עגלת קניות</button>
+  <span id="cart"></span>
+</header>
+<main>
+  <p><a href="/fx/shop-promo-1">מבצע לדוגמה: 5% הנחה על צעצועים, בתוקף עד 1.12.31</a></p>
+  <p><a href="/fx/shop-promo-2">Offer valid until 1.12.31 on selected toys</a></p>
+  <p><a href="/fx/shop-promo-3">Credit available in 12 payments. The expiry of the offer is Friday</a></p>
+  <p><a href="/fx/shop-gift">כרטיס מתנה / תו דיגיטלי</a></p>
+  <h2>כל המוצרים</h2>
+  <p>Acme Widget 3000, 1,250 ש"ח. אשראי זמין. תוקף המבצע עד סוף החודש.</p>
+</main>
+</body></html>

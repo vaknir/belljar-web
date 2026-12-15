@@ -1,0 +1,20 @@
+<!doctype html>
+<html><head><title>Example Air</title></head>
+<body style="margin:0;font:16px sans-serif">
+<h1 style="margin:10px 20px 0 400px">Example Air</h1>
+<!-- Every control sits at a FIXED place so the viewer client can click it. -->
+<a id="g" href="https://accounts.google.com/fx/idp/signin" style="position:absolute;left:20px;top:20px">Sign in with Google</a>
+<button id="popup" style="position:absolute;left:20px;top:80px;width:220px;height:40px"
+  onclick="window.open('https://accounts.google.com/fx/idp/popup','gsi','width=480,height=560')">Open Google popup</button>
+<a id="rej" href="https://accounts.google.com/fx/idp/rejected" style="position:absolute;left:20px;top:150px">Sign in (rejected)</a>
+<button id="evil" style="position:absolute;left:20px;top:200px;width:220px;height:40px"
+  onclick="window.open('https://evil.test/fx/x','_blank')">Open evil popup</button>
+<button id="hits" style="position:absolute;left:20px;top:260px;width:220px;height:40px"
+  onclick="fetch('/fx/__hits').then(function(r){return r.text()}).then(function(t){document.getElementById('hitsout').textContent=t})">Show hits</button>
+<a id="again" href="/fx/sso?again=1" style="position:absolute;left:20px;top:320px">Reload hits</a>
+<p id="msg" style="position:absolute;left:400px;top:80px;margin:0">no message</p>
+<p id="hitsout" style="position:absolute;left:400px;top:120px;margin:0">hits: none</p>
+<script>fetch('/fx/__hits').then(function(r){return r.text()}).then(function(t){document.getElementById('hitsout').textContent=t}).catch(function(){})</script>
+<script>window.addEventListener('message',function(e){document.getElementById('msg').textContent='msg from '+e.origin+': '+e.data;
+ fetch('/fx/msg/'+encodeURIComponent(e.origin)+'/'+e.data).catch(function(){})})</script>
+</body></html>

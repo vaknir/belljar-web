@@ -1,0 +1,309 @@
+name: Belljar release
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the tagged browser and prepare a draft GitHub release
+        required: true
+        type: boolean
+        default: false
+      pypi:
+        description: Publish the tested Python distributions to PyPI after the draft
+        type: boolean
+        default: false
+      npm:
+        description: Publish the tested npm archive after trusted publishing is configured
+        type: boolean
+        default: false
+      macos:
+        description: Include the signed and notarized macOS installer in the draft
+        type: boolean
+        default: false
+
+permissions: {}
+concurrency:
+  group: belljar-release
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash
+env:
+  IMAGE: ghcr.io/vaknir/belljar-browser
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.13.9"
+          require-checksums: true
+          python-version: "3.13.18"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Only release a reviewed version with green CI
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$GITHUB_REPOSITORY" = vaknir/belljar-web
+          test "$(gh repo view "$GITHUB_REPOSITORY" --json visibility --jq .visibility)" = PUBLIC
+          test "$GITHUB_REF" = "refs/tags/v$(jq -r .version server.json)"
+          for workflow in ci.yml security.yml; do
+            test "$(gh run list --workflow "$workflow" --commit "$GITHUB_SHA" --branch main --event push --limit 1 --json conclusion --jq '.[0].conclusion')" = success
+          done
+      - run: |
+          uv lock --check
+          uv sync --frozen
+          npm ci --ignore-scripts
+          uv run --frozen ruff check src tests scripts
+          uv run --frozen python scripts/update-feeds.py retire
+          uv run --frozen pytest -q
+          node --test tests/*.test.cjs
+          uv build
+          uv run --frozen python scripts/test-installed.py --locked dist/*.whl
+
+  browser:
+    needs: verify
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    environment: ${{ inputs.publish && 'browser-release' || 'preview' }}
+    permissions:
+      contents: read
+      packages: write
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.13.9"
+          require-checksums: true
+          python-version: "3.13.18"
+      - run: |
+          docker build -f sandbox/Dockerfile.online --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -t belljar:check .
+          test "$(docker image inspect belljar:check --format '{{.Architecture}}')" = "$ARCH"
+          uv sync --frozen
+          uv run --frozen python -c 'from belljar_web.installer.setup import inspect_image, probe; probe(inspect_image("belljar:check"), debug=True)'
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          version: v0.76.2
+          image-ref: belljar:check
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Push the tested platform manifest
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          ref="$IMAGE:$GITHUB_RUN_ID-$ARCH"
+          docker tag belljar:check "$ref"
+          docker push "$ref"
+          docker image inspect "$ref" --format '{{index .RepoDigests 0}}' > "$ARCH.txt"
+          grep -Ex 'ghcr.io/vaknir/belljar-browser@sha256:[a-f0-9]{64}' "$ARCH.txt"
+      - if: inputs.publish
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: manifest-${{ matrix.arch }}
+          path: "${{ matrix.arch }}.txt"
+          if-no-files-found: error
+
+  packages:
+    needs: browser
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: ${{ inputs.publish && 'browser-release' || 'preview' }}
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.13.9"
+          require-checksums: true
+          python-version: "3.13.18"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - if: inputs.publish
+        name: Bind the release wheel to the tested multi-platform image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          gh run download "$GITHUB_RUN_ID" -n manifest-amd64
+          gh run download "$GITHUB_RUN_ID" -n manifest-arm64
+          tag="$IMAGE:$GITHUB_REF_NAME"
+          docker buildx imagetools create -t "$tag" "$(cat amd64.txt)" "$(cat arm64.txt)"
+          digest=$(docker buildx imagetools inspect "$tag" | awk '$1=="Digest:" {print $2}')
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          docker buildx imagetools inspect "$IMAGE@$digest" --raw | jq -e --arg x "$(cat amd64.txt)" --arg y "$(cat arm64.txt)" \
+            '([.manifests[].digest] | sort) == ([$x,$y] | map(split("@")[1]) | sort)'
+          jq --arg pin "$digest" '.digest=$pin' packaging/browser.json > browser.tmp
+          mv browser.tmp packaging/browser.json
+          docker logout ghcr.io
+      - name: Test the public pull and build from one wheel
+        env:
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          uv build
+          uv run --frozen python scripts/test-installed.py dist/*.whl
+          flags=()
+          if [[ "$PUBLISH" == true ]]; then
+            uv tool install --python '>=3.13.15,<3.14' dist/*.whl
+            "$HOME/.local/bin/belljar" setup --prepare-only
+          else
+            flags+=(--candidate)
+          fi
+          mkdir artifacts
+          cp dist/*.whl dist/*.tar.gz artifacts/
+          for target in portable linux; do
+            uv run --frozen python scripts/build-release.py "$target" dist/*.whl artifacts "${flags[@]}"
+          done
+          dpkg-deb --info artifacts/*.deb
+          npm install --prefix "$RUNNER_TEMP/npm-test" --ignore-scripts "$PWD"/artifacts/*.tgz
+          "$RUNNER_TEMP/npm-test/node_modules/.bin/belljar" --version
+          ruby -c artifacts/belljar.rb
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: packages
+          path: artifacts/
+          if-no-files-found: error
+
+  macos:
+    needs: packages
+    runs-on: macos-15
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    environment: ${{ inputs.publish && inputs.macos && 'apple-signing' || 'preview' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.13.9"
+          require-checksums: true
+          python-version: "3.13.18"
+      - name: Verify the same wheel on macOS
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" -n packages -D artifacts
+          cp artifacts/browser.json packaging/
+          uv run --frozen python scripts/test-installed.py artifacts/*.whl
+          uv run --frozen python scripts/build-release.py macos artifacts/*.whl unsigned --candidate
+          pkgutil --payload-files unsigned/*.pkg
+      - name: Sign and notarize
+        if: inputs.publish && inputs.macos
+        env:
+          INSTALLER_P12: ${{ secrets.INSTALLER_P12 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+          SIGN_IDENTITY: ${{ secrets.SIGN_IDENTITY }}
+          APPLE_KEY: ${{ secrets.APPLE_KEY }}
+          APPLE_KEY_ID: ${{ secrets.APPLE_KEY_ID }}
+          APPLE_ISSUER: ${{ secrets.APPLE_ISSUER }}
+        run: bash scripts/sign-macos.sh
+      - if: inputs.publish && inputs.macos
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: signed-mac
+          path: signed/*.pkg
+          if-no-files-found: error
+
+  draft:
+    if: inputs.publish
+    needs: macos
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Create a draft with checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SIGNED: ${{ inputs.macos }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" -n packages -D assets
+          if [[ "$SIGNED" == true ]]; then gh run download "$GITHUB_RUN_ID" -n signed-mac -D assets; fi
+          cd assets
+          sha256sum ./* > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --generate-notes ./*
+
+  pypi:
+    if: inputs.publish && inputs.pypi
+    needs: draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: registries
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    steps:
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.13.9"
+          require-checksums: true
+          enable-cache: false
+      - name: Publish to pypi via trusted publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" -n packages -D assets
+          uv publish --trusted-publishing always assets/*.whl assets/belljar_web-*.tar.gz
+
+  npm:
+    if: inputs.publish && inputs.npm
+    needs: draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: registries
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Publish to npm via trusted publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" -n packages -D assets
+          npm publish --access public --provenance --ignore-scripts assets/*.tgz

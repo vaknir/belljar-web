@@ -1,0 +1,51 @@
+name: Bug report
+description: Something does not work as documented. Not for security vulnerabilities (see the note at the top).
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Keep vulnerabilities out of Issues.** Email [security@belljar.dev](mailto:security@belljar.dev)
+        privately. See the [security policy](https://github.com/vaknir/belljar-web/blob/main/SECURITY.md).
+        Remove credentials, cookies and personal data from any logs or screenshots.
+  - type: checkboxes
+    id: not-security
+    attributes:
+      label: This is not a security vulnerability
+      options:
+        - label: I have read SECURITY.md and this is an ordinary bug, not something an attacker could exploit.
+          required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      placeholder: "1.0.0, or the output of `git rev-parse --short HEAD`"
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Docker version, Python and Node versions, and which `BELLJAR_*` settings are set (for example `BELLJAR_SESSIONS`, `BELLJAR_LOGIN`). Names only for paths and addresses. If the server does not start, paste its message (it contains no values).
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: Include the tool call and the result. Remove tokens, cookies, credentials and personal data first.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: A local HTML fixture or a short script is better than a live site.
+    validations:
+      required: true

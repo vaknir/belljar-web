@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head><title>Shop with a CLOSED shadow-root consent dialog</title></head>
+<body style="margin:0;font:16px sans-serif">
+<!-- A CLOSED shadow root: page script cannot reach it, so neither can the tool. Documents the limit (the agent is told it cannot see the dialog). -->
+<main><h1>Products</h1><p><a href="/fx/consent-target" style="position:absolute;left:40px;top:80px">Acme Widget 3000</a></p></main>
+<div id="cmp"></div>
+<script>
+var root = document.getElementById('cmp').attachShadow({mode: 'closed'});
+root.innerHTML = '<div style="position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9999"><div role="dialog" aria-label="Privacy settings" ' +
+  'style="background:#fff;margin:60px auto;width:420px;padding:16px"><h2>Your privacy</h2><button>Reject all</button><button>Accept all</button></div></div>';
+</script>
+</body></html>

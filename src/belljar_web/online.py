@@ -1,0 +1,228 @@
+"""Online browser with public-only TLS tunnels over Docker stdio, no container NIC.
+
+The browser owns TLS and HTTP sessions. The host only relays bounded opaque TCP data
+and resolves each connection to a validated public IP (no DNS check/use race).
+"""
+
+import asyncio
+import json
+import re
+import time
+import uuid
+from urllib.parse import urlsplit
+
+from . import config, runtime
+from .analysis import ROOT, html_checks, off_loop, soup_to_markdown
+from .network import Blocked, public_ip, resolve_public, validate_url
+from .outbound import (
+    PAGE_ADDRESS_CHARS,
+    clean_line,
+    counters,
+    markdown_line,
+    safe_address,
+)
+from .session_limits import PROTOCOL_VERSION
+from .tunnel import Valve
+
+
+async def open_public_connection(host, port):
+    if not isinstance(host, str) or not host or port != 443:
+        raise Blocked("Online browsing permits HTTPS on port 443 only")
+    authority = f"[{host}]" if ':' in host else host
+    parsed = urlsplit(validate_url(f"https://{authority}:443/"))
+    if parsed.hostname != host.lower():
+        raise Blocked("Invalid tunnel hostname")
+    addresses = await resolve_public(host, port)
+    for address in addresses:
+        public_ip(address)
+    last_exc = None
+    for address in addresses:
+        try:
+            return await asyncio.wait_for(asyncio.open_connection(address, port), 8)
+        except (OSError, TimeoutError) as exc:
+            last_exc = exc
+    raise last_exc
+
+
+STALE_IMAGE_REASON = ('The browser image is older than this server and has fewer network guards. '
+                      'Run belljar setup or, from source, sh scripts/setup-online.sh')
+
+
+class StaleImage(Blocked):
+    """The pinned image does not speak this server's protocol version."""
+
+
+FAILURE_STATUSES = frozenset({'unavailable', 'blocked', 'rate_limited'})
+
+
+def network_counters(data):
+    host = {key: data.get(key, 0) for key in ('blocked_connections', 'wire_bytes')}
+    return counters(data.get('network')) | counters(host)
+
+
+def failure_result(data):
+    """A result of the browser container that is not a page. The container ran the page's scripts, so only the fields
+    online.cjs sends are passed on, each cleaned and capped."""
+    status = data.get('status')
+    out = {'status': status if status in FAILURE_STATUSES else 'unavailable'}
+    for key, limit in (('phase', 40), ('error_kind', 64), ('reason', 200)):
+        if isinstance(data.get(key), str):
+            out[key] = clean_line(data[key], limit)
+    http_status = data.get('http_status')
+    if isinstance(http_status, int) and 0 <= http_status <= 999:
+        out['http_status'] = http_status
+    return out | {'network': network_counters(data), 'timings': counters(data.get('timings'))}
+
+
+async def run_transport(proc, url):
+    """Bounded multiplexed stream protocol. stdout is never interpreted as commands."""
+    lock = asyncio.Lock()
+    started = time.monotonic()
+    startup_ms = None
+
+    async def send(message):
+        async with lock:
+            proc.stdin.write(json.dumps(message).encode() + b'\n')
+            await proc.stdin.drain()
+
+    # Late-bound so tests (and any future wrapper) can patch online.open_public_connection.
+    mux = Valve(send, lambda host, port: open_public_connection(host, port),
+                    wire_limit=24_000_000, connection_limit=64)
+    start = {'op': 'start', 'url': url}
+    if config.settings().adaptive_ready:
+        start['adaptive_ready'] = True
+    await send(start)
+    try:
+        while line := await proc.stdout.readline():
+            message = json.loads(line)
+            op = message.get('op')
+            if op == 'result':
+                return {**message['result'], 'blocked_connections': mux.blocked_connections,
+                        'wire_bytes': mux.wire_bytes,
+                        'timings': {'startup_ms': startup_ms,
+                                    'transport_ms': round((time.monotonic() - started) * 1000, 2)}}
+            if op == 'ready':
+                # Said before the page is loaded: nothing an old image asks for afterwards is dialled.
+                if message.get('v') != PROTOCOL_VERSION:
+                    raise StaleImage(STALE_IMAGE_REASON)
+                if startup_ms is not None:
+                    raise Blocked('Duplicate browser readiness')
+                startup_ms = round((time.monotonic() - started) * 1000, 2)
+            elif await mux.handle(message):
+                pass  # open/data/close tunnel ops
+            elif op == 'error':
+                raise Blocked("Online browser failed; no host-browser fallback")
+            else:
+                raise Blocked("Invalid browser protocol")
+        raise Blocked("Online browser exited before returning content")
+    finally:
+        await mux.aclose()
+
+
+def docker_command(name, image, *, labels=(), memory_mb=1024, oom_score_adj=None):
+    """The one source of truth for container isolation flags (fetch and sessions).
+
+    Sessions add only `--label` pairs and an OOM preference, and may raise the memory ceiling; every
+    security-relevant flag is identical. `--memory-swap` equals `--memory`, so no container gets swap.
+    The image must stay the last element.
+    """
+    label_args = [arg for label in labels for arg in ('--label', label)]
+    oom_args = [] if oom_score_adj is None else [f'--oom-score-adj={int(oom_score_adj)}']
+    return ['docker', 'run', '--rm', '-i', '--name', name, '--network=none',
+            '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges:true',
+            '--security-opt=seccomp=' + str(ROOT / 'sandbox/seccomp.json'),
+            '--user=pwuser', f'--memory={memory_mb}m', f'--memory-swap={memory_mb}m', '--cpus=2', '--pids-limit=256',
+            # No log driver: stdout is the protocol channel (page data, tunnel bytes). Docker's default
+            # json-file log would persist all of it on disk. Attached stdio still works.
+            '--log-driver=none', '--shm-size=128m', '--tmpfs=/tmp:rw,nosuid,nodev,size=192m', *oom_args, *label_args, image]
+
+
+def pinned_image():
+    """The pinned online image id, or None when setup-online.sh has not been run."""
+    image_file = (runtime.WORK if runtime.INSTALLED else ROOT) / 'state/online-image.txt'
+    if not image_file.exists():
+        return None
+    image = image_file.read_text().strip()
+    if not re.fullmatch(r'sha256:[0-9a-f]{64}', image):
+        raise Blocked('Invalid pinned online image')
+    return image
+
+
+def _readable(html, headers, final_url):
+    """(findings, Markdown content) of a rendered page."""
+    soup, findings = html_checks(html, headers)
+    # No-JavaScript fallbacks are not visible in this JavaScript-enabled browser.
+    for node in soup(['noscript']):
+        node.decompose()
+    title = markdown_line(soup.title.get_text(' ', strip=True), 300) if soup.title else ''
+    if soup.head:
+        soup.head.decompose()
+    content = soup_to_markdown(soup, final_url)
+    content['title'] = title
+    return findings, content
+
+
+async def render(url):
+    validate_url(url)
+    if urlsplit(url).scheme != 'https':
+        raise Blocked('Online browsing requires HTTPS')
+    image = pinned_image()
+    if image is None:
+        return {'status': 'unavailable', 'reason': 'Run belljar setup or, from source, sh scripts/setup-online.sh'}
+    name = 'belljar-web-online-' + uuid.uuid4().hex
+    command = docker_command(name, image)
+    proc = await asyncio.create_subprocess_exec(*command, stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, limit=2_500_000)
+    try:
+        try:
+            async with asyncio.timeout(55):
+                data = await run_transport(proc, url)
+        except StaleImage:
+            return {'status': 'unavailable', 'reason': STALE_IMAGE_REASON}
+        if data.get('status') != 'ok':
+            return failure_result(data)
+        final_url = validate_url(data['url'])
+        html = data['html']
+        if len(html.encode()) > 1_500_000:
+            raise Blocked('Rendered output exceeds limit')
+        # CPU-bound on a large page: off the event loop, so other tool calls and sessions keep running meanwhile.
+        findings, content = await off_loop(_readable, html, data.get('headers', {}), final_url)
+        shown_url = safe_address(final_url, PAGE_ADDRESS_CHARS)
+        timings, network = counters(data.get('timings')), network_counters(data)
+        metadata = {'source_url': shown_url, 'rendering': 'online_isolated',
+                    'browser': 'patchright_chromium', 'timings': timings, 'network': network}
+        challenge = re.search(r'just a moment|attention required|verify.*human|captcha',
+                              content['title'], re.IGNORECASE)
+        challenge = challenge or re.search(
+            r"verify (?:that )?you(?:'re| are) (?:not a robot|human)|checking your browser|"
+            r'performing security verification|our systems have detected unusual traffic '
+            r'from your computer network', content['markdown'][:5000], re.IGNORECASE)
+        if challenge:
+            return {'status': 'blocked', 'reason': 'Site requires verification', **metadata}
+        if not content['markdown'].strip():
+            return {'status': 'unavailable', 'reason': 'No readable page content after bounded wait',
+                    **metadata}
+        return {'status': 'ok', 'source_url': shown_url, 'trust': 'untrusted_web_data',
+                'rendering': 'online_isolated', 'browser': 'patchright_chromium',
+                'timings': timings, 'network': network,
+                'completeness': ('Page may still be loading after a bounded recheck; missing content must not be inferred'
+                                 if network.get('content_may_be_incomplete') else
+                                 'Snapshot after bounded wait; missing content must not be inferred'),
+                'security': {'decision': 'isolated_execution', 'complete': False,
+                    'findings': findings, 'scope': 'Live scripts execute before inspection. Isolation, '
+                    'not passive screening, is the execution boundary. No malware-free verdict.'},
+                **content}
+    finally:
+        async def _cleanup():
+            if proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+            if proc.returncode != 0:
+                cleanup = await asyncio.create_subprocess_exec('docker', 'rm', '-f', name,
+                    stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+                await cleanup.wait()
+
+        try:
+            await asyncio.shield(_cleanup())
+        except asyncio.CancelledError:
+            pass

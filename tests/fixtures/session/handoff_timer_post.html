@@ -1,0 +1,17 @@
+<!doctype html>
+<html><head><title>Timers</title></head>
+<body style="margin:0;font:16px sans-serif">
+<h1 style="margin:10px 40px">A page with timers</h1>
+<!-- Slow (40,60): POSTs 8 s after the click. Fast (40,120): POSTs 1 s after the click. Hits (40,180) shows the server's log. -->
+<button id="slow" style="position:absolute;left:40px;top:60px;width:160px;height:40px"
+  onclick="setTimeout(function(){fetch('/fx/slow-post',{method:'POST',body:'x=1'}).catch(function(){})},8000)">Slow</button>
+<button id="fast" style="position:absolute;left:40px;top:120px;width:160px;height:40px"
+  onclick="setTimeout(function(){fetch('/fx/fast-post',{method:'POST',body:'x=1'}).catch(function(){})},1000)">Fast</button>
+<button id="hits" style="position:absolute;left:40px;top:180px;width:160px;height:40px"
+  onclick="fetch('/fx/__hits').then(function(r){return r.text()}).then(function(t){document.getElementById('out').textContent=t})">Hits</button>
+<a id="again" href="/fx/htimer" style="position:absolute;left:40px;top:240px">Reload hits</a>
+<p id="out" style="position:absolute;left:240px;top:70px;margin:0">hits: none</p>
+<script>fetch('/fx/__hits').then(function(r){return r.text()}).then(function(t){document.getElementById('out').textContent=t}).catch(function(){})</script>
+<!-- ?auto: the page POSTs by itself 4 s after it loads (nobody clicked anything) -->
+<script>if(location.search.indexOf('auto')>=0)setTimeout(function(){fetch('/fx/auto-post',{method:'POST',body:'x=1'}).catch(function(){})},4000)</script>
+</body></html>

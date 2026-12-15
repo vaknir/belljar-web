@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en"><head><title>Visibility fixture</title><meta charset="utf-8">
+<style>
+.dn{display:none}.op0{opacity:0}.half{opacity:.5}.low{opacity:.02}
+.clip{position:absolute;clip:rect(0,0,0,0)}
+.clippath{clip-path:inset(50%)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden}
+.zf{font-size:0}.vh{visibility:hidden}.vhs{visibility:visible}
+.same{color:#fff;background:#fff}.transp{color:rgba(0,0,0,0)}
+.shadowtext{color:transparent;text-shadow:0 0 0 #000}
+.off{position:absolute;left:-9999px}
+.strike{text-decoration:line-through}
+.contents{display:contents}
+.bgimg{background-image:linear-gradient(#fff,#fff);color:#fff;background-color:#fff}
+</style></head>
+<body>
+<main>
+<h1>Visible heading</h1>
+<p>Visible paragraph with <b>bold</b> and <span class="strike">struck price 400</span>.</p>
+<p class="dn">DISPLAY-NONE</p>
+<p class="op0">OPACITY-ZERO</p>
+<div class="half"><p class="half">NESTED-HALF-OPACITY-VISIBLE</p></div>
+<div class="low"><p>LOW-OPACITY-PARENT-CHILD</p></div>
+<p class="clip">CLIP-RECT</p>
+<p class="clippath">CLIP-PATH</p>
+<p class="sr">SR-ONLY</p>
+<div class="zf">ZERO-FONT-OUTER<span style="font-size:16px">zero-font-override-visible</span></div>
+<div class="vh">VIS-HIDDEN-OUTER<span class="vhs">visibility-visible-child</span></div>
+<p class="same">SAME-COLOUR</p>
+<p class="transp">TRANSPARENT-TEXT</p>
+<p class="shadowtext">SHADOW-TEXT-VISIBLE</p>
+<p class="off">OFF-CANVAS</p>
+<div class="bgimg">BG-IMAGE-SAME-COLOUR-VISIBLE</div>
+<div class="contents"><span>display-contents-visible</span></div>
+<div style="background:#000"><span style="color:#000">BLACK-ON-BLACK</span><span style="color:#fff">white-on-black</span></div>
+<div style="width:0;height:0;overflow:hidden"><span>ZERO-BOX-HIDDEN-OVERFLOW</span></div>
+<button type="button">Pick date <i>Mar 1</i></button>
+<form action="/search"><label>City <input name="q" value="SECRET-VALUE"></label><button>Go</button></form>
+<a href="https://example.com/x">Link text</a>
+<img src="x.png" alt="IMG-ALT"><svg><title>SVG-TITLE</title><text>svg-text</text></svg>
+<script>document.title='scripted'; var SCRIPT_TEXT = 1;</script>
+<noscript>NOSCRIPT-TEXT</noscript>
+<template><p>TEMPLATE-TEXT</p></template>
+</main>
+</body></html>

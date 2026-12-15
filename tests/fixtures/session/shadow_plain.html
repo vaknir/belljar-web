@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en"><head><title>Plain shadow widget</title></head>
+<body style="margin:0;font:16px sans-serif">
+<!-- An open shadow root with NO payment field: the page must NOT become a payment page (it only gets the limitation note). -->
+<h1>Newsletter</h1>
+<p><a href="/fx/consent-target">Home</a></p>
+<div id="w"></div>
+<script>
+document.getElementById('w').attachShadow({mode: 'open'}).innerHTML = '<label>Your nickname <input name="nick"></label><button>Subscribe</button>';
+</script>
+</body></html>

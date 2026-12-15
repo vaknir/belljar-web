@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><title>Shop with a shadow-DOM consent dialog</title></head>
+<body style="margin:0;font:16px sans-serif">
+<!-- A consent manager that lives in OPEN shadow roots (the Usercentrics shape): a host element, a nested host, and slotted content. The
+     walker does not enter shadow roots, so the dialog's buttons are not in the snapshot: the agent must be told that, not left to loop. -->
+<main><h1>Products</h1><p><a href="/fx/consent-target" style="position:absolute;left:40px;top:80px">Acme Widget 3000</a></p></main>
+<div id="cmp"></div>
+<script>
+var root = document.getElementById('cmp').attachShadow({mode: 'open'});
+root.innerHTML = '<div style="position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9999"><div role="dialog" aria-label="Privacy settings" ' +
+  'style="background:#fff;margin:60px auto;width:420px;padding:16px"><h2>Your privacy</h2><button id="reject">Reject all</button> ' +
+  '<button id="accept">Accept all</button><div id="inner-host"></div><x-wrap><button id="slotted">Slotted button</button></x-wrap></div></div>';
+var inner = root.getElementById('inner-host').attachShadow({mode: 'open'});
+inner.innerHTML = '<button id="nested">Nested settings</button>';
+root.getElementById('reject').onclick = function () { document.getElementById('cmp').remove(); };
+</script>
+</body></html>

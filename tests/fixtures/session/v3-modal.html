@@ -1,0 +1,13 @@
+<!doctype html><html><head><title>Seat map</title>
+<style> dialog { width: 400px; height: 240px; } </style></head>
+<body>
+  <h1>Your trip</h1>
+  <button id="behind">Change flight</button>
+  <p>BACKGROUND-TEXT</p>
+  <dialog id="d" aria-label="Choose a seat">
+    <p>MODAL-TEXT Seat 12A is free</p>
+    <button onclick="window.__clicks=(window.__clicks||0)+1">Confirm seat</button>
+    <button onclick="document.getElementById('d').close()">Close</button>
+  </dialog>
+  <script>document.getElementById('d').showModal();</script>
+</body></html>

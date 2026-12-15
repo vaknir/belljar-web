@@ -1,0 +1,12 @@
+{
+  "name": "@belljar/web",
+  "version": "1.1.0",
+  "description": "Belljar Web local browser MCP launcher for macOS and Linux",
+  "license": "Apache-2.0",
+  "mcpName": "io.github.vaknir/belljar",
+  "repository": {"type": "git", "url": "git+https://github.com/vaknir/belljar-web.git"},
+  "engines": {"node": ">=20"},
+  "os": ["darwin", "linux"],
+  "bin": {"belljar": "belljar.cjs"},
+  "files": ["belljar.cjs", "*.whl", "wheel.json", "THIRD_PARTY_NOTICES.md"]
+}

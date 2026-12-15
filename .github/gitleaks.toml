@@ -1,0 +1,35 @@
+# gitleaks configuration (used by the `gitleaks` job in .github/workflows/security.yml).
+#
+# Rules: the full upstream default rule set. This file only ADDS narrow allowlists on top of it.
+#
+# Allowlist policy: an entry must name the exact file AND the exact fake value, and be bound to the rule
+# that fires on it (`condition = "AND"`). Never allowlist a whole directory: tests/ is where a real leaked
+# credential is most likely to be pasted by mistake, and it must stay scanned. Paths are matched as
+# `(^|/)tests/...` because `git` mode reports relative paths and `dir` mode absolute ones. If a new deliberately fake
+# fixture trips a rule, add one more precise entry below with a reason; do not widen an existing one.
+
+title = "belljar-web-mcp gitleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "RFC 6455 section 1.3 sample Sec-WebSocket-Key (base64 of 'the sample nonce'); a public protocol example, not a credential"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''(^|/)tests/test_handoff_server\.py$''']
+regexes = ['''^dGhlIHNhbXBsZSBub25jZQ==$''']
+
+[[allowlists]]
+description = "deliberately fake secret in a scrubber test: a 35 character dummy used to prove that a 32 character icon hint is still redacted"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''(^|/)tests/test_login_state_machine\.py$''']
+regexes = ['''^zebra-quartz-juniper-mango-vivid-47$''']
+
+[[allowlists]]
+description = "the same RFC 6455 section 1.3 sample Sec-WebSocket-Key, used by the remote-viewer handshake test"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''(^|/)tests/test_handoff_remote\.py$''']
+regexes = ['''^dGhlIHNhbXBsZSBub25jZQ==$''']

@@ -1,0 +1,478 @@
+# Security and supply-chain scanning. Every scanner FAILS its job on a finding, so a regression is visible on the PR.
+# On a public repository, findings also go to the repository Security tab (code scanning) as SARIF where the tool
+# supports it. A gate never waits for an upload: every scan and gate step runs BEFORE the SARIF upload of its job.
+#
+#   pip-audit        known CVEs in the locked Python set (uv.lock), with a justified-ignore mechanism that expires
+#   npm-audit        known CVEs in package-lock.json (patchright, playwright, retire, acorn) + registry signatures
+#   osv-scanner      uv.lock and package-lock.json against the OSV database (SARIF)
+#   codeql           python and javascript-typescript, security-extended queries (SARIF; not on a private repository)
+#   dependency-review  PR only: blocks a PR that ADDS a vulnerable dependency (not on a private repository)
+#   gitleaks         secrets in the whole git history (SARIF); fake test secrets allowlisted in .github/gitleaks.toml
+#   trivy-image      the built sandbox images: OS packages and node libraries (SARIF)
+#   trivy-config     misconfiguration scan of the Dockerfiles (SARIF)
+#   hadolint         Dockerfile lint (SARIF)
+#   audit-ac44       scripts/audit.py dependency checks
+#
+# OpenSSF Scorecard is in scorecard.yml: its publishing mode forbids other jobs and PR triggers.
+#
+# Private repository: code scanning (SARIF upload, CodeQL), dependency review and publishing a Scorecard result need a
+# public repository or GitHub's paid code security, which this project does not assume. Those, and only those, are
+# skipped on a private repository, and run by themselves once it is public. Everything else (pip-audit, npm audit,
+# OSV-Scanner, gitleaks, both Trivy gates, hadolint, the audit script) runs either way, and its findings are in the
+# job log (OSV-Scanner, Trivy and hadolint print their findings; for gitleaks a step prints rule, file and line).
+# The condition, written the same everywhere:
+#   github.event.repository.private != true && github.repository_visibility != 'private'
+# It skips only on a positive statement that the repository is private. Not every event payload is known to carry
+# `repository` (`schedule` in particular): a missing value is not `true`, so an unknown visibility RUNS the check. On a
+# private repository such a run would fail at the GitHub feature, visibly, and never pass by being skipped.
+#
+# Hardening: top-level permissions grant nothing; a job gets `security-events: write` only when it uploads SARIF.
+# No pull_request_target, no secrets. SARIF uploads are also skipped for PRs from forks (their token is read-only),
+# the scan and the failing exit code still run. Third-party actions are pinned by commit SHA; scanner CLIs run as
+# official container images pinned by digest.
+#
+# Silencing a finding (never silently; always with a reason and an end date):
+#   pip-audit        add a line to PIP_AUDIT_IGNORES below: `GHSA-xxxx-xxxx-xxxx | 2027-01-31 | why it is unreachable`
+#                    The job rejects an expired date, a date more than 90 days out, and a missing reason.
+#   npm audit        has no ignore list. Pin a patched transitive with `overrides` in package.json, or let
+#                    osv-scanner carry the exception (next line), which does expire.
+#   osv-scanner      create osv-scanner.toml with [[IgnoredVulns]] id=, ignoreUntil=, reason=; add
+#                    `--config osv-scanner.toml` to the scan command.
+#   dependency-review  add the GHSA to `allow-ghsas` with a comment.
+#   trivy            create .trivyignore.yaml with `vulnerabilities: - id: CVE-..., expired_at: 2027-01-31T00:00:00Z,
+#                    statement: why`, then pass it as `trivyignores:` to both trivy steps of the job.
+#   gitleaks         add ONE precise [[allowlists]] entry (file + exact value + rule) to .github/gitleaks.toml.
+name: Security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "23 5 * * 1"   # Mondays 05:23 UTC: catches advisories published after the last merge
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: security-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  pip-audit:
+    name: pip-audit (Python dependencies)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      # One entry per line: `ID | expiry YYYY-MM-DD | justification`. Lines starting with # are comments.
+      # Keep this EMPTY unless a finding is proven unreachable for this project; revisit before the date.
+      PIP_AUDIT_IGNORES: |
+        # GHSA-xxxx-xxxx-xxxx | 2027-01-31 | OAuthProxy is never used: the server speaks stdio only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.9"
+          require-checksums: true
+          python-version: "3.12.16"
+          enable-cache: false
+      # pip-audit is pinned in pyproject.toml's dev group (2.10.1) and hash-locked in uv.lock.
+      - run: uv sync --frozen
+      # The exact locked set (runtime and dev groups), the same export scripts/audit.py audits. --no-hashes because
+      # pip-audit cannot check hashes without installing; uv.lock already carries them.
+      - run: uv export --frozen --no-hashes --no-emit-project --output-file requirements-audit.txt
+      - name: Read the justified ignores (reject expired or unjustified ones)
+        run: |
+          python3 -I - > ignore-ids.txt <<'PY'
+          import datetime, os, re, sys
+          today = datetime.date.today()
+          errors, ids = [], []
+          for raw in os.environ["PIP_AUDIT_IGNORES"].splitlines():
+              line = raw.strip()
+              if not line or line.startswith("#"):
+                  continue
+              parts = [part.strip() for part in line.split("|", 2)]
+              if len(parts) != 3 or not all(parts):
+                  errors.append(f"malformed ignore, want 'ID | YYYY-MM-DD | reason': {line!r}")
+                  continue
+              vuln, expiry, reason = parts
+              if not re.fullmatch(r"(GHSA(-[0-9a-z]{4}){3}|CVE-\d{4}-\d{4,}|PYSEC-\d{4}-\d+)", vuln):
+                  errors.append(f"not a vulnerability id: {vuln!r}")
+                  continue
+              try:
+                  until = datetime.date.fromisoformat(expiry)
+              except ValueError:
+                  errors.append(f"{vuln}: bad date {expiry!r}")
+                  continue
+              if until < today:
+                  errors.append(f"{vuln}: the ignore expired on {until}; fix the dependency or renew with a new reason")
+              elif until > today + datetime.timedelta(days=90):
+                  errors.append(f"{vuln}: expiry {until} is more than 90 days away")
+              else:
+                  print(f"IGNORING {vuln} until {until}: {reason}", file=sys.stderr)
+                  ids.append(vuln)
+          for error in errors:
+              print(f"::error::{error}", file=sys.stderr)
+          print("\n".join(ids))
+          sys.exit(1 if errors else 0)
+          PY
+      # --strict: a dependency pip-audit cannot check counts as a failure, not as "clean".
+      - name: pip-audit
+        run: |
+          args=()
+          while IFS= read -r id; do
+            if [ -n "$id" ]; then args+=(--ignore-vuln "$id"); fi
+          done < ignore-ids.txt
+          uv run --frozen pip-audit --disable-pip --no-deps --strict --desc -r requirements-audit.txt "${args[@]}"
+
+  npm-audit:
+    name: npm audit (Node dependencies)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      # Fails on high and critical. Moderate and low are still printed by scripts/audit.py (audit-ac44 below),
+      # which fails on any severity, as the README describes.
+      - run: npm audit --audit-level=high
+      # Lifecycle scripts stay off, as in the Dockerfiles. Then verify that every installed tarball carries a valid
+      # registry signature (and provenance attestation where the publisher has one): this catches a tampered mirror.
+      - run: npm ci --ignore-scripts
+      - run: npm audit signatures
+
+  osv-scanner:
+    name: OSV-Scanner (uv.lock and package-lock.json)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Official Google image (v2.7.1) pinned by digest instead of the osv-scanner-action wrapper, which tells its
+      # users it is "not intended to be used directly" and references its image by a mutable tag.
+      - name: Scan the lockfiles
+        run: >
+          docker run --rm -v "$PWD":/src -w /src
+          ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde
+          scan source --lockfile uv.lock --lockfile package-lock.json
+          --format sarif --output-file osv-results.sarif
+      - name: Print the findings (table)
+        if: ${{ !cancelled() }}
+        run: >
+          docker run --rm -v "$PWD":/src -w /src
+          ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde
+          scan source --lockfile uv.lock --lockfile package-lock.json
+      - name: Upload SARIF to the Security tab
+        if: ${{ !cancelled() && hashFiles('osv-results.sarif') != '' && github.event.repository.private != true && github.repository_visibility != 'private' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        with:
+          sarif_file: osv-results.sarif
+          category: osv-scanner
+
+  codeql:
+    name: CodeQL (${{ matrix.language }})
+    # Needs code scanning: skipped only when the repository is known to be private (see the header).
+    if: github.event.repository.private != true && github.repository_visibility != 'private'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [python, javascript-typescript]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Do not ALSO enable "Default setup" for code scanning in the repository settings: GitHub rejects SARIF from
+      # an advanced workflow while default setup is on. This workflow is the single source.
+      - uses: github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none            # interpreted languages: no build needed
+          queries: security-extended  # the default suite plus lower-precision security queries
+      - uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        with:
+          category: /language:${{ matrix.language }}
+
+  dependency-review:
+    name: Dependency review (new dependencies in the PR)
+    # The dependency review API needs a public repository or paid code security (see the header).
+    if: github.event_name == 'pull_request' && github.event.repository.private != true && github.repository_visibility != 'private'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: never   # would need pull-requests: write; the job summary has the same table
+          # allow-ghsas: GHSA-xxxx-xxxx-xxxx   # a justified exception; say why in the PR, remove when fixed
+
+  gitleaks:
+    name: gitleaks (secrets in history)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      # Full history: a secret that was committed and then deleted is still leaked.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Official image (gitleaks 8.30.1) pinned by digest. gitleaks-action is not used: it needs a licence key for
+      # organisation repositories and is one more third-party action to trust. safe.directory lets git inside the
+      # container read a checkout owned by the runner user. --redact keeps secret values out of the log and SARIF.
+      - name: Scan the git history
+        run: >
+          docker run --rm
+          -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo
+          -v "$PWD":/repo -w /repo
+          ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+          git --config /repo/.github/gitleaks.toml --redact --no-banner
+          --report-format sarif --report-path /repo/gitleaks.sarif /repo
+      # Where, never what: rule, file and line from the report, so a finding can be located from the log alone (there is
+      # no Security tab on a private repository). Neither the secret nor the commit's author is printed.
+      - name: Print the findings (rule, file, line)
+        if: ${{ !cancelled() && hashFiles('gitleaks.sarif') != '' }}
+        run: |
+          python3 -I - <<'PY'
+          import json, re
+
+
+          def plain(text):
+              # A rule id and a file name come from the repository, a pull request's content included: one printed
+              # line each, with nothing the runner reads as a workflow command ("::name::" or "##[name]").
+              text = "".join(c if c.isprintable() else "?" for c in text[:500])
+              return re.sub(r":(?=:)", ": ", text).replace("##[", "## [")
+
+
+          runs = json.load(open("gitleaks.sarif")).get("runs", [])
+          results = [result for run in runs for result in run.get("results") or []]
+          for result in results:
+              places = [location.get("physicalLocation", {}) for location in result.get("locations") or []]
+              where = ", ".join(f'{p.get("artifactLocation", {}).get("uri")}:{p.get("region", {}).get("startLine")}'
+                                for p in places)
+              print(plain(f'{result.get("ruleId")} {where}'))
+          print(f"{len(results)} finding(s)")
+          PY
+      - name: Upload SARIF to the Security tab
+        if: ${{ !cancelled() && hashFiles('gitleaks.sarif') != '' && github.event.repository.private != true && github.repository_visibility != 'private' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        with:
+          sarif_file: gitleaks.sarif
+          category: gitleaks
+
+  trivy-image:
+    name: Trivy image (${{ matrix.image }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [online, render]   # belljar-sandbox:online (session mode) and belljar-sandbox:render (legacy renderer)
+    # The base image is a Playwright image pinned by digest. A vulnerability in the base's OS packages, or in the
+    # npm/Node bundled with it, is fixed by BUMPING THE BASE, not by a code change: move the tag in
+    # scripts/setup-render.sh, the digest in both Dockerfiles, and playwright/patchright in package.json together.
+    # Findings in /opt/app/node_modules are ours and come from package-lock.json instead.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # state/ is git-ignored, so build the images the way the README does (see ci.yml, job `docker`).
+      - run: sh scripts/setup-render.sh
+      - run: sh scripts/setup-online.sh
+      # The gate comes first, so that nothing after it (the report, an upload) can keep it from running. It fails only
+      # for HIGH or CRITICAL findings that HAVE a fixed version, because an unfixed base-image CVE cannot be acted on. A
+      # failure here usually means "bump the base image". Only the vulnerability scanner is on: Trivy's secret scanner
+      # flags Azure SAS tokens inside Microsoft's own npm cache in the base image, and secrets in this repository are
+      # covered by gitleaks. `version` is set explicitly (newer than the action's default) and is NOT updated by
+      # Dependabot: bump it by hand with the action.
+      - name: Gate on fixable HIGH and CRITICAL findings
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.76.2
+          image-ref: belljar-sandbox:${{ matrix.image }}
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          format: table
+          exit-code: "1"
+      # The report lists EVERYTHING at HIGH or CRITICAL for the Security tab and never fails. It runs when the gate
+      # failed too. Every setting that differs from the gate's is written out, so none can carry over from that step.
+      - name: Scan, report as SARIF
+        if: ${{ !cancelled() }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          skip-setup-trivy: true
+          cache: false
+          image-ref: belljar-sandbox:${{ matrix.image }}
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: false
+          limit-severities-for-sarif: true
+          format: sarif
+          output: trivy-image-${{ matrix.image }}.sarif
+          exit-code: "0"
+      - name: Upload SARIF to the Security tab
+        if: ${{ !cancelled() && hashFiles(format('trivy-image-{0}.sarif', matrix.image)) != '' && github.event.repository.private != true && github.repository_visibility != 'private' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        with:
+          sarif_file: trivy-image-${{ matrix.image }}.sarif
+          category: trivy-image-${{ matrix.image }}
+
+  trivy-config:
+    name: Trivy config (Dockerfiles)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Trivy's misconfiguration checks cover Dockerfiles, Kubernetes, Terraform and others. It has no docker-compose
+      # scanner, so compose.yml is not covered by this job (it already sets cap_drop, no-new-privileges and a
+      # read-only root).
+      # The gate first (see trivy-image), then the report.
+      - name: Gate on HIGH and CRITICAL misconfigurations
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.76.2
+          scan-type: config
+          scan-ref: .
+          severity: HIGH,CRITICAL
+          format: table
+          exit-code: "1"
+      - name: Scan, report as SARIF
+        if: ${{ !cancelled() }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          skip-setup-trivy: true
+          cache: false
+          scan-type: config
+          scan-ref: .
+          severity: HIGH,CRITICAL
+          limit-severities-for-sarif: true
+          format: sarif
+          output: trivy-config.sarif
+          exit-code: "0"
+      - name: Upload SARIF to the Security tab
+        if: ${{ !cancelled() && hashFiles('trivy-config.sarif') != '' && github.event.repository.private != true && github.repository_visibility != 'private' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        with:
+          sarif_file: trivy-config.sarif
+          category: trivy-config
+
+  hadolint:
+    name: hadolint (Dockerfiles)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Official image (hadolint 2.15.1) pinned by digest. Fails on warning or worse; info-level notes (for example
+      # DL3066, a named USER) are still printed by the next step and reported in the SARIF file. Every tracked Dockerfile is linted, so a new
+      # one is picked up automatically.
+      - name: Lint
+        run: |
+          files=()
+          while IFS= read -r file; do files+=("$file"); done < <(git ls-files -- 'Dockerfile*' '**/Dockerfile*')
+          printf 'Linting: %s\n' "${files[*]}"
+          docker run --rm -v "$PWD":/repo -w /repo \
+            ghcr.io/hadolint/hadolint:v2.15.1@sha256:32dac94127fd60b7b7e3fbfc65e1383b9b5e25c9bfd7b8536de7a539fe68a12d \
+            hadolint --failure-threshold warning --format sarif "${files[@]}" > hadolint.sarif
+      - name: Print the findings
+        if: ${{ !cancelled() }}
+        run: |
+          files=()
+          while IFS= read -r file; do files+=("$file"); done < <(git ls-files -- 'Dockerfile*' '**/Dockerfile*')
+          docker run --rm -v "$PWD":/repo -w /repo \
+            ghcr.io/hadolint/hadolint:v2.15.1@sha256:32dac94127fd60b7b7e3fbfc65e1383b9b5e25c9bfd7b8536de7a539fe68a12d \
+            hadolint --no-fail "${files[@]}"
+      - name: Upload SARIF to the Security tab
+        if: ${{ !cancelled() && hashFiles('hadolint.sarif') != '' && github.event.repository.private != true && github.repository_visibility != 'private' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        with:
+          sarif_file: hadolint.sarif
+          category: hadolint
+
+  audit-ac44:
+    name: Dependency audit script (acceptance criterion 44)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.9"
+          require-checksums: true
+          python-version: "3.12.16"
+          enable-cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      # scripts/audit.py shells out to .venv/bin/pip-audit, so the project environment must exist.
+      - run: uv sync --frozen
+      # It also reads the FastMCP security advisories from api.github.com WITHOUT a token, and runner IPs are shared,
+      # so a rate-limit response is possible: retry a few times before calling the run failed. A real finding fails
+      # every attempt and still fails the job.
+      - name: scripts/audit.py (FastMCP advisories, pip-audit, npm audit; any severity)
+        run: |
+          for attempt in 1 2 3; do
+            uv run --frozen python scripts/audit.py && exit 0
+            echo "attempt $attempt failed"
+            sleep $((attempt * 20))
+          done
+          exit 1
+      - name: Keep the audit reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: audit-reports
+          path: |
+            audits/fastmcp-advisories.json
+            audits/python.json
+            audits/node.json
+            audits/requirements.txt
+          retention-days: 30
+          if-no-files-found: warn

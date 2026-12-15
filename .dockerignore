@@ -1,0 +1,6 @@
+**
+!package.json
+!package-lock.json
+!sandbox/
+!sandbox/*.cjs
+!sandbox/chromium-policy.json

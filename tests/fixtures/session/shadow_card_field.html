@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><title>Details</title></head>
+<body style="margin:0;font:16px sans-serif">
+<!-- A card field inside an OPEN shadow root (a web-component checkout), two levels deep. The walker never enters it, so the container
+     reports ONE fact and the page must still be a payment page. -->
+<h1>Your details</h1>
+<p><a href="/fx/consent-target">Back to shop</a></p>
+<div id="card-host"></div>
+<script>
+var a = document.getElementById('card-host').attachShadow({mode: 'open'});
+a.innerHTML = '<div id="level2"></div>';
+var b = a.getElementById('level2').attachShadow({mode: 'open'});
+b.innerHTML = '<label>Card number <input name="pan" autocomplete="off" type="tel"></label>';
+</script>
+</body></html>

@@ -1,0 +1,19 @@
+name: belljar-web
+services:
+  search:
+    image: ${SEARXNG_IMAGE:?Run scripts/setup-search.py first}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9727:8080"
+    volumes:
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:?Run scripts/setup-search.py first}
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+      - /var/cache/searxng:size=64m
+    mem_limit: 512m
+    pids_limit: 128

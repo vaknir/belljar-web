@@ -1,0 +1,85 @@
+[build-system]
+requires = ["hatchling==1.30.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "belljar-web"
+version = "1.1.0"
+description = "Belljar Web: isolated, public-only web access for LLM agents (MCP server)"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+# The static fetch parses page HTML with the standard library's html.parser, which is quadratic on some unclosed
+# constructs before 3.12.14 and 3.13.15 (gh-135462; measured: one 1.5 MB page held the server for hours).
+requires-python = ">=3.12.14,!=3.13.0,!=3.13.1,!=3.13.2,!=3.13.3,!=3.13.4,!=3.13.5,!=3.13.6,!=3.13.7,!=3.13.8,!=3.13.9,!=3.13.10,!=3.13.11,!=3.13.12,!=3.13.13,!=3.13.14"
+keywords = ["mcp", "browser", "sandbox", "chromium", "ai-agents"]
+classifiers = [
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Topic :: Internet :: WWW/HTTP :: Browsers",
+]
+dependencies = ["fastmcp==4.2.9", "aiohttp==3.14.5", "beautifulsoup4==4.15.0", "markdownify==1.2.3", "cryptography==50.0.2", "tomlkit==0.13.3"]
+
+[project.urls]
+Source = "https://github.com/vaknir/belljar-web"
+Issues = "https://github.com/vaknir/belljar-web/issues"
+
+[project.scripts]
+belljar = "belljar_web.installer.cli:main"
+belljar-web = "belljar_web.launch:main"
+belljar-web-mcp = "belljar_web.launch:main"
+# Phylax Web was renamed Belljar: the old command name keeps an existing MCP client entry starting, for one release.
+phylax-web-mcp = "belljar_web.launch:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "pip-audit==2.10.1", "ruff>=0.11"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/belljar_web"]
+
+[tool.ruff.lint]
+extend-select = ["BLE"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src/belljar_web",
+    "/README.md",
+    "/LICENSE",
+    "/THIRD_PARTY_NOTICES.md",
+    "/data",
+    "/sandbox/seccomp.json",
+    "/scripts/inspect-js.mjs",
+    "/scripts/desktop-login.cjs",
+    "/scripts/doctor.py",
+    "/scripts/setup-search.py",
+    "/scripts/update-feeds.py",
+    "/package.json",
+    "/package-lock.json",
+    "/packaging/browser.json",
+    "/compose.yml",
+    "/searxng/settings.yml",
+]
+
+[tool.hatch.build.targets.wheel.force-include]
+"data" = "belljar_web/_assets/data"
+"sandbox/seccomp.json" = "belljar_web/_assets/sandbox/seccomp.json"
+"scripts/inspect-js.mjs" = "belljar_web/_assets/scripts/inspect-js.mjs"
+"scripts/desktop-login.cjs" = "belljar_web/_assets/scripts/desktop-login.cjs"
+"scripts/doctor.py" = "belljar_web/_assets/scripts/doctor.py"
+"scripts/setup-search.py" = "belljar_web/_assets/scripts/setup-search.py"
+"scripts/update-feeds.py" = "belljar_web/_assets/scripts/update-feeds.py"
+"package.json" = "belljar_web/_assets/package.json"
+"package-lock.json" = "belljar_web/_assets/package-lock.json"
+"packaging/browser.json" = "belljar_web/_assets/packaging/browser.json"
+"compose.yml" = "belljar_web/_assets/compose.yml"
+"searxng/settings.yml" = "belljar_web/_assets/searxng/settings.yml"

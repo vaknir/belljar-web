@@ -1,0 +1,7 @@
+{
+  "source": "https://publicsuffix.org/list/public_suffix_list.dat",
+  "fetched_at": "2026-12-13T08:33:03.970788+00:00",
+  "sha256": "d4013c3b181b0b51b7e31f310043a3115677328f538bdce5ebddde4e6374215b",
+  "bytes": 352560,
+  "rules": 10601
+}

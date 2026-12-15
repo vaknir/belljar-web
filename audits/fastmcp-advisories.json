@@ -1,0 +1,649 @@
+{
+  "checked_at": "2026-12-15T16:13:55.429910+00:00",
+  "fastmcp_version": "4.2.9",
+  "advisories_reviewed": 44,
+  "affected": [],
+  "checks": [
+    {
+      "id": "GHSA-97m6-p7v2-w9h7",
+      "cve": null,
+      "package": "fastmcp",
+      "range": "< 3.4.15",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-97m6-p7v2-w9h7"
+    },
+    {
+      "id": "GHSA-97m6-p7v2-w9h7",
+      "cve": null,
+      "package": "fastmcp-slim",
+      "range": "< 3.4.15",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-97m6-p7v2-w9h7"
+    },
+    {
+      "id": "GHSA-97m6-p7v2-w9h7",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 4.0.0a1, < 4.2.8",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-97m6-p7v2-w9h7"
+    },
+    {
+      "id": "GHSA-97m6-p7v2-w9h7",
+      "cve": null,
+      "package": "fastmcp-slim",
+      "range": ">= 4.0.0a1, < 4.2.8",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-97m6-p7v2-w9h7"
+    },
+    {
+      "id": "GHSA-j4mm-jcg5-fw93",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 2.2.0, < 3.4.14",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-j4mm-jcg5-fw93"
+    },
+    {
+      "id": "GHSA-j4mm-jcg5-fw93",
+      "cve": null,
+      "package": "fastmcp-slim",
+      "range": ">= 3.3.0b1, < 3.4.14",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-j4mm-jcg5-fw93"
+    },
+    {
+      "id": "GHSA-j4mm-jcg5-fw93",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 4.0.0, < 4.2.9",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-j4mm-jcg5-fw93"
+    },
+    {
+      "id": "GHSA-j4mm-jcg5-fw93",
+      "cve": null,
+      "package": "fastmcp-slim",
+      "range": ">= 4.0.0, < 4.2.9",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-j4mm-jcg5-fw93"
+    },
+    {
+      "id": "GHSA-cvvj-vqcj-pr6v",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 2.11.0, < 3.4.12",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-cvvj-vqcj-pr6v"
+    },
+    {
+      "id": "GHSA-cvvj-vqcj-pr6v",
+      "cve": null,
+      "package": "fastmcp-slim",
+      "range": ">= 3.3.0b1, < 3.4.12",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-cvvj-vqcj-pr6v"
+    },
+    {
+      "id": "GHSA-cvvj-vqcj-pr6v",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 4.0.0a1, < 4.2.1",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-cvvj-vqcj-pr6v"
+    },
+    {
+      "id": "GHSA-cvvj-vqcj-pr6v",
+      "cve": null,
+      "package": "fastmcp-slim",
+      "range": ">= 4.0.0a1, < 4.2.1",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-cvvj-vqcj-pr6v"
+    },
+    {
+      "id": "GHSA-6gh9-rqmj-453h",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 3.2.0, < 3.4.14",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-6gh9-rqmj-453h"
+    },
+    {
+      "id": "GHSA-6gh9-rqmj-453h",
+      "cve": null,
+      "package": "fastmcp-slim",
+      "range": ">= 3.3.0b1, < 3.4.14",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-6gh9-rqmj-453h"
+    },
+    {
+      "id": "GHSA-6gh9-rqmj-453h",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 4.0.0, < 4.2.9",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-6gh9-rqmj-453h"
+    },
+    {
+      "id": "GHSA-6gh9-rqmj-453h",
+      "cve": null,
+      "package": "fastmcp-slim",
+      "range": ">= 4.0.0, < 4.2.9",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-6gh9-rqmj-453h"
+    },
+    {
+      "id": "GHSA-53cj-f5h2-r9x2",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 3.0.0, < 3.4.13",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-53cj-f5h2-r9x2"
+    },
+    {
+      "id": "GHSA-53cj-f5h2-r9x2",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 4.0.0, < 4.2.7",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-53cj-f5h2-r9x2"
+    },
+    {
+      "id": "GHSA-53cj-f5h2-r9x2",
+      "cve": null,
+      "package": "fastmcp-slim",
+      "range": ">= 3.3.0, < 3.4.13",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-53cj-f5h2-r9x2"
+    },
+    {
+      "id": "GHSA-53cj-f5h2-r9x2",
+      "cve": null,
+      "package": "fastmcp-slim",
+      "range": ">= 4.0.0, < 4.2.7",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-53cj-f5h2-r9x2"
+    },
+    {
+      "id": "GHSA-g3qv-ccc3-7v63",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 4.0.0, < 4.2.9",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-g3qv-ccc3-7v63"
+    },
+    {
+      "id": "GHSA-g3qv-ccc3-7v63",
+      "cve": null,
+      "package": "fastmcp-slim",
+      "range": ">= 4.0.0, < 4.2.9",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-g3qv-ccc3-7v63"
+    },
+    {
+      "id": "GHSA-cj55-7cfm-qvf5",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 3.0.0rc1, < 3.4.12",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-cj55-7cfm-qvf5"
+    },
+    {
+      "id": "GHSA-cj55-7cfm-qvf5",
+      "cve": null,
+      "package": "fastmcp-slim",
+      "range": ">= 3.3.0b1, < 3.4.12",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-cj55-7cfm-qvf5"
+    },
+    {
+      "id": "GHSA-cj55-7cfm-qvf5",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 4.0.0a1, < 4.2.1",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-cj55-7cfm-qvf5"
+    },
+    {
+      "id": "GHSA-cj55-7cfm-qvf5",
+      "cve": null,
+      "package": "fastmcp-slim",
+      "range": ">= 4.0.0a1, < 4.2.1",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-cj55-7cfm-qvf5"
+    },
+    {
+      "id": "GHSA-39hv-x76v-j25m",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 2.13.0, < 4.2.1",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-39hv-x76v-j25m"
+    },
+    {
+      "id": "GHSA-39hv-x76v-j25m",
+      "cve": null,
+      "package": "fastmcp-slim",
+      "range": ">= 3.3.0b1, < 4.2.1",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-39hv-x76v-j25m"
+    },
+    {
+      "id": "GHSA-4wv4-fj64-gpmg",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 4.0.0, < 4.2.9",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-4wv4-fj64-gpmg"
+    },
+    {
+      "id": "GHSA-4wv4-fj64-gpmg",
+      "cve": null,
+      "package": "fastmcp-slim",
+      "range": ">= 4.0.0, < 4.2.9",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-4wv4-fj64-gpmg"
+    },
+    {
+      "id": "GHSA-p3jh-m45x-q6fj",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 2.6.0, < 4.2.1",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-p3jh-m45x-q6fj"
+    },
+    {
+      "id": "GHSA-p3jh-m45x-q6fj",
+      "cve": null,
+      "package": "fastmcp-slim",
+      "range": ">= 3.3.0b1, < 4.2.1",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-p3jh-m45x-q6fj"
+    },
+    {
+      "id": "GHSA-8wrm-97hg-3347",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 4.0.0, < 4.2.9",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-8wrm-97hg-3347"
+    },
+    {
+      "id": "GHSA-8wrm-97hg-3347",
+      "cve": null,
+      "package": "fastmcp-slim",
+      "range": ">= 4.0.0, < 4.2.9",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-8wrm-97hg-3347"
+    },
+    {
+      "id": "GHSA-8wrm-97hg-3347",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 3.4.3, < 3.4.14",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-8wrm-97hg-3347"
+    },
+    {
+      "id": "GHSA-8wrm-97hg-3347",
+      "cve": null,
+      "package": "fastmcp-slim",
+      "range": ">= 3.4.3, < 3.4.14",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-8wrm-97hg-3347"
+    },
+    {
+      "id": "GHSA-j2vv-4fhq-qj77",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 3.0.0, < 3.4.12",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-j2vv-4fhq-qj77"
+    },
+    {
+      "id": "GHSA-j2vv-4fhq-qj77",
+      "cve": null,
+      "package": "fastmcp-slim",
+      "range": ">= 3.3.0b1, < 3.4.12",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-j2vv-4fhq-qj77"
+    },
+    {
+      "id": "GHSA-j2vv-4fhq-qj77",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 4.0.0a1, < 4.2.1",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-j2vv-4fhq-qj77"
+    },
+    {
+      "id": "GHSA-j2vv-4fhq-qj77",
+      "cve": null,
+      "package": "fastmcp-slim",
+      "range": ">= 4.0.0a1, < 4.2.1",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-j2vv-4fhq-qj77"
+    },
+    {
+      "id": "GHSA-78c8-3jhx-5mg7",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 2.13.0, <= 4.2.3",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-78c8-3jhx-5mg7"
+    },
+    {
+      "id": "GHSA-7xgj-8392-5q4r",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 3.0.0, < 3.4.10",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-7xgj-8392-5q4r"
+    },
+    {
+      "id": "GHSA-7xgj-8392-5q4r",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 4.0.0, < 4.1.2",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-7xgj-8392-5q4r"
+    },
+    {
+      "id": "GHSA-7xgj-8392-5q4r",
+      "cve": null,
+      "package": "fastmcp-slim",
+      "range": ">= 3.0.0, < 3.4.10",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-7xgj-8392-5q4r"
+    },
+    {
+      "id": "GHSA-7xgj-8392-5q4r",
+      "cve": null,
+      "package": "fastmcp-slim",
+      "range": ">= 4.0.0, < 4.1.2",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-7xgj-8392-5q4r"
+    },
+    {
+      "id": "GHSA-qvjc-pw7p-hvg5",
+      "cve": null,
+      "package": "fastmcp",
+      "range": "< 3.4.8",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-qvjc-pw7p-hvg5"
+    },
+    {
+      "id": "GHSA-qvjc-pw7p-hvg5",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 4.0.0, < 4.0.11",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-qvjc-pw7p-hvg5"
+    },
+    {
+      "id": "GHSA-vqqp-x5qm-5qp4",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 4.0.0a1, < 4.1.2",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-vqqp-x5qm-5qp4"
+    },
+    {
+      "id": "GHSA-vqqp-x5qm-5qp4",
+      "cve": null,
+      "package": "fastmcp-slim",
+      "range": ">= 4.0.0a1, < 4.1.2",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-vqqp-x5qm-5qp4"
+    },
+    {
+      "id": "GHSA-c3q8-4mcq-p7vg",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 3.2.0, < 3.4.8",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-c3q8-4mcq-p7vg"
+    },
+    {
+      "id": "GHSA-c3q8-4mcq-p7vg",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 4.0.0, < 4.0.11",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-c3q8-4mcq-p7vg"
+    },
+    {
+      "id": "GHSA-gpgx-58w2-xwwf",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 2.10.0, < 3.4.8",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-gpgx-58w2-xwwf"
+    },
+    {
+      "id": "GHSA-gpgx-58w2-xwwf",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 4.0.0a1, < 4.0.11",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-gpgx-58w2-xwwf"
+    },
+    {
+      "id": "GHSA-63pr-7fpf-v477",
+      "cve": null,
+      "package": "fastmcp",
+      "range": "< 3.4.8",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-63pr-7fpf-v477"
+    },
+    {
+      "id": "GHSA-63pr-7fpf-v477",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 4.0.0, < 4.0.11",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-63pr-7fpf-v477"
+    },
+    {
+      "id": "GHSA-99xm-8q53-5c8p",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 4.0.0, < 4.1.0",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-99xm-8q53-5c8p"
+    },
+    {
+      "id": "GHSA-99xm-8q53-5c8p",
+      "cve": null,
+      "package": "fastmcp",
+      "range": "< 3.4.9",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-99xm-8q53-5c8p"
+    },
+    {
+      "id": "GHSA-pwp3-fpg3-p53c",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 4.0.0b1, < 4.1.0",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-pwp3-fpg3-p53c"
+    },
+    {
+      "id": "GHSA-pwp3-fpg3-p53c",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 3.0.0b1, < 3.4.9",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-pwp3-fpg3-p53c"
+    },
+    {
+      "id": "GHSA-6868-q46w-rmjv",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 3.4.3, < 3.4.8",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-6868-q46w-rmjv"
+    },
+    {
+      "id": "GHSA-6868-q46w-rmjv",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 4.0.0, < 4.0.11",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-6868-q46w-rmjv"
+    },
+    {
+      "id": "GHSA-76mv-6cmh-q7fj",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 4.0.0b1, < 4.1.0",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-76mv-6cmh-q7fj"
+    },
+    {
+      "id": "GHSA-57vm-5fr9-3r5x",
+      "cve": null,
+      "package": "fastmcp",
+      "range": "< 3.4.8",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-57vm-5fr9-3r5x"
+    },
+    {
+      "id": "GHSA-57vm-5fr9-3r5x",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 4.0.0, < 4.0.11",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-57vm-5fr9-3r5x"
+    },
+    {
+      "id": "GHSA-p8g9-xjch-9mxg",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 2.6.0, < 3.4.9",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-p8g9-xjch-9mxg"
+    },
+    {
+      "id": "GHSA-p8g9-xjch-9mxg",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 4.0.0a1, < 4.1.0",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-p8g9-xjch-9mxg"
+    },
+    {
+      "id": "GHSA-2qh8-g8rv-3mx5",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 3.0.0b2, < 3.4.8",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-2qh8-g8rv-3mx5"
+    },
+    {
+      "id": "GHSA-2qh8-g8rv-3mx5",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 4.0.0a1, < 4.0.0b4",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-2qh8-g8rv-3mx5"
+    },
+    {
+      "id": "GHSA-cg3c-5x66-h9cc",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 3.1.0, < 3.4.9",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-cg3c-5x66-h9cc"
+    },
+    {
+      "id": "GHSA-cg3c-5x66-h9cc",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 4.0.0a1, < 4.1.1",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-cg3c-5x66-h9cc"
+    },
+    {
+      "id": "GHSA-cg3c-5x66-h9cc",
+      "cve": null,
+      "package": "fastmcp-slim",
+      "range": ">= 4.0.0a1, < 4.1.1",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-cg3c-5x66-h9cc"
+    },
+    {
+      "id": "GHSA-m2xc-hx3h-rjf6",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 2.5.0, < 3.4.8",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-m2xc-hx3h-rjf6"
+    },
+    {
+      "id": "GHSA-mhwm-p596-p7q4",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 3.0.0b1, < 3.4.8",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-mhwm-p596-p7q4"
+    },
+    {
+      "id": "GHSA-mhwm-p596-p7q4",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 4.0.0a1, < 4.0.11",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-mhwm-p596-p7q4"
+    },
+    {
+      "id": "GHSA-vv7q-7jx5-f767",
+      "cve": "CVE-2026-32871",
+      "package": "fastmcp",
+      "range": "< 3.2.0",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-vv7q-7jx5-f767"
+    },
+    {
+      "id": "GHSA-rcfx-77hg-w2wv",
+      "cve": null,
+      "package": "fastmcp",
+      "range": "<2.14",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-rcfx-77hg-w2wv"
+    },
+    {
+      "id": "GHSA-rww4-4w9c-7733",
+      "cve": "CVE-2026-27124",
+      "package": "fastmcp",
+      "range": "<3.2.0",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-rww4-4w9c-7733"
+    },
+    {
+      "id": "GHSA-5h2m-4q8j-pqpj",
+      "cve": "CVE-2025-69196",
+      "package": "fastmcp",
+      "range": "<2.14.2",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-5h2m-4q8j-pqpj"
+    },
+    {
+      "id": "GHSA-mxxr-jv3v-6pgc",
+      "cve": "CVE-2025-62800",
+      "package": "fastmcp",
+      "range": "<2.13.0",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-mxxr-jv3v-6pgc"
+    },
+    {
+      "id": "GHSA-c2jp-c369-7pvx",
+      "cve": null,
+      "package": "fastmcp",
+      "range": "< 2.13.0",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-c2jp-c369-7pvx"
+    }
+  ],
+  "scope": "Known published advisories only; not proof of no vulnerabilities"
+}

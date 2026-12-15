@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "belljar_web": {
+      "command": "/path/to/belljar-web-mcp/.venv/bin/belljar-web-mcp",
+      "args": [],
+      "env": {
+        "PATH": "/path/to/node/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+      }
+    }
+  }
+}

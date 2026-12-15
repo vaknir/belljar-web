@@ -1,0 +1,51 @@
+{
+  "pack_id": "google-flights",
+  "version": "0.1.0",
+  "enabled": true,
+  "origin": "https://www.google.com",
+  "path_prefix": "/travel/flights",
+  "tools": [
+    {
+      "name": "read_results",
+      "description": "Report the flight itinerary summaries on the current Google Flights results page.",
+      "mode": "read_only",
+      "input_schema": {"type": "object", "properties": {}, "additionalProperties": false},
+      "output_cap": {"max_items": 15, "max_bytes": 4096},
+      "steps": [
+        {"action": "scroll", "direction": "down", "amount": "half"}
+      ],
+      "extract": {"role": "listitem", "name_regex": "From .+"}
+    },
+    {
+      "name": "open_stops_filter",
+      "description": "Click the Stops filter button on the results page. The options appear afterwards: call select_stop_option next.",
+      "mode": "interactive",
+      "input_schema": {"type": "object", "properties": {}, "additionalProperties": false},
+      "steps": [
+        {"action": "click", "target": {"role": "button", "name_regex": "Stops.*", "nth": 0}}
+      ]
+    },
+    {
+      "name": "select_stop_option",
+      "description": "With the Stops filter open, choose one option, close the filter and report the updated results.",
+      "mode": "interactive",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "option": {
+            "type": "string",
+            "enum": ["Any number of stops", "Nonstop only", "1 stop or fewer", "2 stops or fewer"]
+          }
+        },
+        "required": ["option"],
+        "additionalProperties": false
+      },
+      "output_cap": {"max_items": 15, "max_bytes": 4096},
+      "steps": [
+        {"action": "click", "target": {"role": "radio", "name": "{option}"}},
+        {"action": "press", "key": "Escape"}
+      ],
+      "extract": {"role": "listitem", "name_regex": "From .+"}
+    }
+  ]
+}

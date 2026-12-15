@@ -1,0 +1,37 @@
+<!doctype html><html><head><title>Just a moment...</title>
+<style>
+  .pre::before { content: "PSEUDO-BEFORE "; }
+  #app { height: 300px; overflow: hidden; } #app main { height: 300px; overflow: auto; } .row { height: 40px; margin: 0; }
+  .clip { height: 40px; overflow: hidden; } .clip .menu { position: absolute; top: 60px; left: 400px; background: #fff; }
+  #cookie { position: fixed; left: 0; right: 0; bottom: 0; height: 60px; background: #fff; border-top: 1px solid #888; }
+</style></head>
+<body>
+  <h1>
+    <span>Verify you are human</span>
+  </h1>
+  <div style="display:contents"><span>CONTENTS-PRICE $55</span></div>
+  <x-card id="card"><p>SHADOW-LIGHT-TEXT</p></x-card>
+  <div class="clip"><div class="menu"><p>ABS-DROPDOWN-ITEM</p><button>Pick</button></div></div>
+  <div id="app"><main>
+      <p class="row">APP-ROW-0</p>
+      <p class="row">APP-ROW-1</p>
+      <p class="row">APP-ROW-2</p>
+      <p class="row">APP-ROW-3</p>
+      <p class="row">APP-ROW-4</p>
+      <p class="row">APP-ROW-5</p>
+      <p class="row">APP-ROW-6</p>
+      <p class="row">APP-ROW-7</p>
+      <p class="row">APP-ROW-8</p>
+      <p class="row">APP-ROW-9</p>
+      <p class="row">APP-ROW-10</p>
+      <p class="row">APP-ROW-11</p>
+      <button>App button</button>
+  </main></div>
+  <details><summary>More</summary><p>DETAILS-HIDDEN</p></details>
+  <p class="pre">PSEUDO-PARENT</p>
+  <div id="cookie" role="dialog" aria-modal="true" aria-label="Cookies">COOKIE-BAR <button>Accept cookies</button></div>
+  <script>
+    const root = document.getElementById('card').attachShadow({mode: 'open'});
+    root.innerHTML = '<p style="display:none">SHADOW-HIDDEN</p><slot></slot>';
+  </script>
+</body></html>

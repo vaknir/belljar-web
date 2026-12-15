@@ -1,0 +1,58 @@
+{
+  "checked_at": "2026-11-18T19:26:41.223205+00:00",
+  "transport": "real_stdio_mcp",
+  "fetch_default_render": true,
+  "image": "sha256:dc5aa242dc612c90baaa46176df458823c5cbf4a0416248ac9338de5da191621",
+  "results": [
+    {
+      "status": "ok",
+      "source_url": "https://quotes.toscrape.com/scroll",
+      "rendering": "online_isolated",
+      "browser": "patchright_chromium",
+      "network": {
+        "requests": 7,
+        "blocked_requests": 1,
+        "failed_requests": 1,
+        "api_responses": 1,
+        "api_failures": 0,
+        "blocked_methods": 0,
+        "page_errors": 0,
+        "wait_limit_reached": false,
+        "readable_wait_limit_reached": false,
+        "blocked_connections": 0,
+        "wire_bytes": 96355
+      },
+      "completeness": "Snapshot after bounded wait; missing content must not be inferred",
+      "title": "Quotes to Scrape",
+      "url": "https://quotes.toscrape.com/scroll",
+      "seconds": 8.64,
+      "markdown_chars": 2772,
+      "excerpt": "# [Quotes to Scrape](https://quotes.toscrape.com/)\n\n[Login](https://quotes.toscrape.com/login)\n\n\u201cThe world as we have created it is a process of our thinking. It cannot be changed without changing our thinking.\u201dby Albert Einstein\n\nTags: [change](http"
+    },
+    {
+      "status": "unavailable",
+      "source_url": "https://www.booking.com/?chal_t=1795029986212&force_referer=",
+      "rendering": "online_isolated",
+      "browser": "patchright_chromium",
+      "network": {
+        "requests": 44,
+        "blocked_requests": 0,
+        "failed_requests": 0,
+        "api_responses": 4,
+        "api_failures": 0,
+        "blocked_methods": 0,
+        "page_errors": 0,
+        "wait_limit_reached": true,
+        "readable_wait_limit_reached": true,
+        "blocked_connections": 0,
+        "wire_bytes": 1104976
+      },
+      "reason": "No readable page content after bounded wait",
+      "url": "https://www.booking.com/",
+      "seconds": 18.81,
+      "markdown_chars": 0,
+      "excerpt": ""
+    }
+  ],
+  "limits": "Single samples; no hotel dates/guests or price extraction checked. Not a bot-detection benchmark or evidence of future access."
+}

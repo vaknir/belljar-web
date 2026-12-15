@@ -1,0 +1,26 @@
+use_default_settings:
+  engines:
+    keep_only: [duckduckgo, bing, brave]
+general:
+  instance_name: Belljar Local Search
+search:
+  safe_search: 1
+  formats: [json]
+server:
+  bind_address: "0.0.0.0"
+  port: 8080
+  limiter: false
+  public_instance: false
+  image_proxy: false
+outgoing:
+  request_timeout: 5.0
+  max_request_timeout: 10.0
+engines:
+  - name: google
+    disabled: true
+  - name: duckduckgo
+    disabled: false
+  - name: bing
+    disabled: false
+  - name: brave
+    disabled: false

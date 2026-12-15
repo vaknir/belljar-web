@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en"><body>
+<button id="go">Go</button> <a href="/next">Next</a> <input aria-label="Name">
+<script>
+window.__baseline = null;
+function scan() {
+  const found = [];
+  const sym = Object.getOwnPropertySymbols(window).map(String);
+  const names = Object.getOwnPropertyNames(window);
+  const attrs = [];
+  for (const el of document.querySelectorAll('*')) for (const a of Array.from(el.attributes)) {
+    if (/^(e|t)\d+$/.test(a.name) || /^(e|t)\d+$/.test(a.value) || /belljar|snapshot/i.test(a.name)) found.push(el.tagName + ':' + a.name + '=' + a.value);
+    attrs.push(el.tagName + '|' + a.name);
+  }
+  const own = [];
+  for (const el of document.querySelectorAll('*')) for (const k of Object.getOwnPropertyNames(el)) own.push(el.tagName + '.' + k);
+  const winHits = names.filter(n => /belljar|snapshot|^[et]\d+$/i.test(n)).concat(sym.filter(s => /belljar|snapshot/i.test(s)));
+  return {found, sym, names, attrs, own, winHits, html: document.documentElement.outerHTML};
+}
+window.__mutations = 0;
+new MutationObserver(list => { window.__mutations += list.length; }).observe(document, {subtree: true, attributes: true, childList: true, characterData: true});
+</script>
+</body></html>

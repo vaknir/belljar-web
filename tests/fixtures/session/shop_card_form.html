@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en"><head><title>Card details</title></head>
+<body style="margin:0;font:16px sans-serif">
+<!-- Real card FIELDS on an ordinary path (no /checkout in the address): the fields alone must make this a payment page. -->
+<h1>Details</h1>
+<form action="/fx/shop-card" method="post">
+  <label>מספר כרטיס <input name="n" type="text"></label>
+  <label>CVV <input name="c" type="text"></label>
+  <button type="submit">Continue</button>
+</form>
+</body></html>

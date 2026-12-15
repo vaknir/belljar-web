@@ -1,0 +1,11 @@
+<!doctype html><html><head><title>Sign in</title></head>
+<body>
+  <p>PAGE-BEHIND</p>
+  <dialog id="d" aria-label="Sign in">
+    <p>Sign in to continue</p>
+    <iframe id="form" width="300" height="120"
+      srcdoc="<label>Email <input name=email></label><button>Next</button>"></iframe>
+    <iframe src="https://captcha.other.test/v3-ad.html" width="300" height="80"></iframe>
+  </dialog>
+  <script>document.getElementById('d').showModal();</script>
+</body></html>

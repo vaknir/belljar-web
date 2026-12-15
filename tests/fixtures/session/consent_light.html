@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="he" dir="rtl"><head><title>חנות עם הודעת פרטיות</title></head>
+<body style="margin:0;font:16px sans-serif">
+<!-- A synthetic copy of a structure seen on a real shop: an ordinary LIGHT-DOM consent dialog appended at the END of the body (so its buttons come last in
+     the snapshot), covering the whole page; "אישור" accepts all, "התאמת העדפות" opens a second dialog with a אישור/דחייה pair per category
+     and a save button that appears once every category has a choice. -->
+<main>
+  <h1>תוצאות חיפוש</h1>
+  <p><a id="target" href="/fx/consent-target" style="position:absolute;left:40px;top:80px">Acme Widget 3000 דגם</a></p>
+  <p style="margin-top:300px">מוצרים נוספים</p>
+</main>
+<div id="cc-root"><div id="cc-overlay" style="position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9999">
+  <div role="dialog" aria-labelledby="cc-title" id="cc-main" style="background:#fff;margin:60px auto;width:480px;padding:16px">
+    <h2 id="cc-title">הפרטיות שלך חשובה לנו</h2>
+    <p>לידיעתך, באתר זה נעשה שימוש ב"קובצי עוגיות" (Cookies).</p>
+    <a href="/fx/privacy">מדיניות הפרטיות</a>
+    <button id="cc-accept" type="button" onclick="document.getElementById('cc-root').remove();document.title='ACCEPTED ALL'">אישור</button>
+    <button id="cc-custom" type="button"
+      onclick="document.getElementById('cc-main').hidden=true;document.getElementById('cc-prefs').hidden=false">התאמת העדפות</button>
+  </div>
+  <div role="dialog" aria-labelledby="cc-prefs-title" id="cc-prefs" hidden style="background:#fff;margin:60px auto;width:480px;padding:16px">
+    <h2 id="cc-prefs-title">העדפות עוגיות</h2>
+    <h3>עוגיות אנליטיקה</h3>
+    <label><input type="radio" name="an" value="yes" onchange="pick()"> אישור</label>
+    <label><input type="radio" name="an" value="no" onchange="pick()"> דחייה</label>
+    <h3>עוגיות שיווקיות</h3>
+    <label><input type="radio" name="mk" value="yes" onchange="pick()"> אישור</label>
+    <label><input type="radio" name="mk" value="no" onchange="pick()"> דחייה</label>
+    <p id="cc-hint">יש לבחור אישור או דחייה בכל קטגוריה כדי לשמור.</p>
+    <button id="cc-save" type="button" hidden
+      onclick="document.getElementById('cc-root').remove();document.title='SAVED '+(window.__choice||'')">שמירת הבחירה</button>
+  </div>
+</div></div>
+<script>
+function pick(){var a=document.querySelector('input[name=an]:checked'),m=document.querySelector('input[name=mk]:checked');
+  if(a&&m){window.__choice=a.value+'/'+m.value;document.getElementById('cc-save').hidden=false}}
+</script>
+</body></html>

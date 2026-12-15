@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html lang="en"><head><title>Fares (live DOM shape)</title>
+<style>.characteristic{display:block;margin:4px}img{width:16px;height:16px}</style></head><body>
+<!-- The shape etihad.com served on 2026-11-20: the state class is on the <li>, the text owner is the inner <div>. -->
+<section>
+<h2>Basic</h2>
+<ul>
+<li class="characteristic unavailable-characteristic ng-star-inserted"><div class="characteristic-content"><div class="characteristic-value-container"><img class="information-check-error" src="/ey/statics/booking/content/1.0.1218/assets/img/icons/red-cross.svg" alt="Free seat selection"><span class="characteristic-label key tooltip-item">Free seat selection</span></div></div></li>
+<li class="characteristic ng-star-inserted"><div class="characteristic-content"><div class="characteristic-value-container"><img class="information-check-ok" src="/ey/statics/booking/content/1.0.1218/assets/img/icons/green-tick.svg" alt="Free standard seats"><span class="characteristic-label key tooltip-item">Free standard seats</span></div></div></li>
+</ul>
+<!-- Not a row: a state-like class on a plain wrapper must not leak onto its descendants. -->
+<div class="unavailable-banner"><div><span>Wrapper text without a row</span></div></div>
+</section></body></html>

@@ -1,0 +1,8 @@
+<!doctype html>
+<html><head><title>Sign in - Google Accounts</title></head>
+<body style="margin:0;font:16px sans-serif;background:#eef">
+<h2 style="margin:10px 20px">Fake Google sign-in (popup)</h2>
+<!-- Done at (20,100)-(140,140): tells the opener and closes, like Google Identity Services. -->
+<button id="done" style="position:absolute;left:20px;top:100px;width:120px;height:40px"
+  onclick="opener.postMessage('signed-in','*');window.close()">Done</button>
+</body></html>

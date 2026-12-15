@@ -1,0 +1,269 @@
+"""Exercise the opt-in session responses across the actual MCP boundary."""
+from contextlib import asynccontextmanager
+
+from fastmcp import Client, FastMCP
+
+from belljar_web.evidence import CLOSE_TAG, VacuumSeal
+from belljar_web.session_tools import register_session_tools
+from tests import test_tool_synth as fx
+
+harness = fx.harness
+
+
+@asynccontextmanager
+async def client_for(service):
+    server = FastMCP('compact')
+    server.add_middleware(VacuumSeal())
+    register_session_tools(server, service)
+    async with Client(server) as client:
+        yield client
+
+
+async def call(client, name, **kwargs):
+    return (await client.call_tool(name, kwargs)).structured_content
+
+
+async def test_extract_on_open_and_more_without_a_page_action(use_settings, harness):
+    use_settings(BELLJAR_COMPACT='1', BELLJAR_SESSIONS='1')
+    service, container = harness(opened=fx.flight_page())
+    async with client_for(service) as client:
+        query = {'fields': ['text'], 'contains': 'nonstop #', 'limit': 2}
+        opened = await call(client, 'browse_open', url=fx.FLIGHT_URL, extract=query)
+        sid, first = opened['session_id'], opened['snapshot']
+        assert first['mode'] == 'extract' and first['next_offset'] == 2
+        assert '#0' in first['text'] and '#2' not in first['text'] and 'Leaving from' not in first['text']
+        assert first['text'].endswith(CLOSE_TAG)
+        assert opened['content_policy'] and opened['remaining']['requests'] and 'decision' not in opened
+        assert 'blocked_requests' not in opened['network']
+        more = await call(client, 'browse_extract', session_id=sid, extract={**query, 'offset': 2})
+        assert '#2' in more['snapshot']['text'] and '#0' not in more['snapshot']['text']
+        assert not container.acts()
+        moved = await call(client, 'browse_act', session_id=sid, actions=[{'type':'scroll', 'direction':'down'}])
+        assert moved['snapshot']['mode'] == 'full', 'a partial view must never establish a full delta baseline'
+        filtered = await call(client, 'browse_act', session_id=sid, actions=[{'type':'scroll', 'direction':'down'}],
+                              extract={'fields':['buttons'], 'contains':'Nonstop'})
+        assert 'button "Nonstop"' in filtered['snapshot']['text'] and '#1' not in filtered['snapshot']['text']
+
+
+async def test_catalog_ack_refresh_after_dropped_response_and_removal(use_settings, harness):
+    use_settings(BELLJAR_COMPACT='1', BELLJAR_SESSIONS='1')
+    service, container = harness(opened=fx.session_page(), script=[{}, {'snapshot':fx.flight_page()}, {'snapshot':fx.v3([], fx.FLIGHT_URL)}])
+    service.site_tools_flag = True
+    async with client_for(service) as client:
+        opened = await call(client, 'browse_open', url=fx.FLIGHT_URL)
+        sid, version = opened['session_id'], opened['catalog_version']
+        args = {'session_id': sid, 'catalog_version': version, 'actions': [{'type':'scroll', 'direction':'down'}]}
+        unchanged = await call(client, 'browse_act', **args)
+        assert unchanged['catalog_version'] == version and 'available_site_tools' not in unchanged
+        refresh = await call(client, 'browse_extract', session_id=sid, extract={'fields':['buttons']})
+        assert refresh['available_site_tools'] == opened['available_site_tools']
+        changed = await call(client, 'browse_act', **args)
+        assert changed['catalog_version'] != version and changed['available_site_tools']
+        recovered = await call(client, 'browse_extract', session_id=sid, catalog_version=version, extract={'fields':['text']})
+        assert recovered['available_site_tools'] == changed['available_site_tools']
+        assert recovered['catalog_version'] == changed['catalog_version']
+        stale = await call(client, 'browse_site_tool', session_id=sid, catalog_version=version,
+                           tool_name=changed['available_site_tools'][0]['name'], arguments={'field_1':'x'})
+        assert stale['status'] == 'site_tool_stale' and len(container.acts()) == 2
+        args['catalog_version'] = changed['catalog_version']
+        removed = await call(client, 'browse_act', **args)
+        assert removed['available_site_tools'] == [] and removed['catalog_version'] != args['catalog_version']
+
+
+async def test_extract_respects_overlay_busy_and_does_not_print_input_values(use_settings, harness):
+    use_settings(BELLJAR_COMPACT='1', BELLJAR_SESSIONS='1')
+    raw = fx.modal_session_page()
+    raw['nodes'][-2]['value'] = '123456'
+    service, container = harness(opened=raw)
+    async with client_for(service) as client:
+        out = await call(client, 'browse_open', url=fx.FLIGHT_URL, extract={'fields':['controls']})
+        body = out['snapshot']['text']
+        assert 'Maximum price' in body and '123456' not in body and 'Leaving from' not in body
+        sid = out['session_id']
+        service._states[sid].busy = True
+        busy = await call(client, 'browse_extract', session_id=sid, extract={'fields':['text']})
+        assert busy['status'] == 'session_busy' and 'snapshot' not in busy
+        for query in ({'limit':0}, {'fields':['password']}, {'limit':True}, {'contains':'x'*101}):
+            invalid = await client.call_tool('browse_extract', {'session_id':sid, 'extract':query}, raise_on_error=False)
+            assert invalid.is_error
+        assert not container.acts()
+
+
+async def test_default_surface_remains_unchanged(harness):
+    service, _ = harness(opened=fx.session_page())
+    async with client_for(service) as client:
+        tools = {t.name:t.input_schema for t in await client.list_tools()}
+        assert 'browse_extract' not in tools and set(tools['browse_open']['properties']) == {'url'}
+        assert 'catalog_version' not in tools['browse_act']['properties']
+
+
+async def test_catalog_drops_mutations_on_readonly_transition(use_settings, harness):
+    use_settings(BELLJAR_COMPACT='1', BELLJAR_SESSIONS='1')
+    service, container = harness(opened=fx.session_page())
+    service.site_tools_flag = True
+    async with client_for(service) as client:
+        out = await call(client, 'browse_open', url=fx.FLIGHT_URL)
+        sid, old = out['session_id'], out['catalog_version']
+        service._states[sid].readonly_forced = True
+        reading = await call(client, 'browse_extract', session_id=sid, catalog_version=old, extract={'fields':['links']})
+        assert reading['catalog_version'] != old
+        assert [tool['mode'] for tool in reading['available_site_tools']] == ['read_only']
+        refused = await call(client, 'browse_site_tool', session_id=sid, catalog_version=old,
+                             tool_name='flights.search_form', arguments={'field_1':'x'})
+        assert refused['status'] == 'site_tool_stale' and not container.acts()
+
+
+async def test_catalog_versions_cover_packs_and_force_full_refresh(use_settings, harness):
+    from tests import test_packs as packs
+
+    use_settings(BELLJAR_COMPACT='1', BELLJAR_SESSIONS='1')
+    service, container = harness(opened=packs.page())
+    service.packs = packs.registry()
+    async with client_for(service) as client:
+        out = await call(client, 'browse_open', url=packs.FLIGHTS)
+        sid, version = out['session_id'], out['catalog_version']
+        assert out['available_pack_tools']
+        stale = await call(client, 'browse_pack_call', session_id=sid, catalog_version='old',
+                           pack_tool='shop.search', arguments={'city':'Paris'})
+        assert stale['status'] == 'pack_mismatch' and not container.acts()
+        args = {'session_id':sid, 'catalog_version':version, 'actions':[{'type':'scroll', 'direction':'down'}]}
+        delta = await call(client, 'browse_act', **args)
+        assert 'available_pack_tools' not in delta and delta['catalog_version'] == version
+        full = await call(client, 'browse_act', **args, snapshot='full')
+        assert full['available_pack_tools'] == out['available_pack_tools']
+
+
+async def test_heading_selection_includes_level_only_headings(use_settings, harness):
+    use_settings(BELLJAR_COMPACT='1', BELLJAR_SESSIONS='1')
+    service, _ = harness(opened=fx.flight_page())
+    async with client_for(service) as client:
+        result = await call(client, 'browse_open', url=fx.FLIGHT_URL, extract={'fields':['headings']})
+        assert 'Search flights' in result['snapshot']['text'] and result['snapshot']['rows'] == 2
+
+
+async def test_combined_result_rows_and_navigation_refs_are_bounded(use_settings, harness):
+    use_settings(BELLJAR_COMPACT='1', BELLJAR_SESSIONS='1')
+    raw = fx.flight_page()
+    raw['nodes'].append(fx.node('e99', 'a', 'link', 'Next', href='/page2'))
+    raw['nodes'].append({**fx.node('e98', 'input', 'textbox', 'Comment', value='secretvalue'), 'cg': [0, 0]})
+    service, container = harness(opened=raw, script=[{'snapshot': raw}])
+    service.site_tools_flag = True
+    async with client_for(service) as client:
+        query = {'fields': ['results'], 'limit': 5, 'include_links': ['Next']}
+        opened = await call(client, 'browse_open', url=fx.FLIGHT_URL, extract=query)
+        first = opened['snapshot']
+        assert first['rows'] == first['next_offset'] == 5
+        assert '#4' in first['text'] and '#5' not in first['text'] and 'secretvalue' not in first['text']
+        assert '[e99] link "Next"' in first['text'] and first['text'].count(CLOSE_TAG) == 1
+        sid = opened['session_id']
+        more = await call(client, 'browse_extract', session_id=sid, extract={**query, 'offset': 5})
+        assert '#5' in more['snapshot']['text'] and '#4' not in more['snapshot']['text'] and not container.acts()
+        after = await call(client, 'browse_act', session_id=sid, actions=[{'type':'click', 'ref':'e99'}], extract=query)
+        assert after['snapshot']['rows'] == 5 and len(container.acts()) == 1
+
+
+async def test_requested_links_follow_overlay_and_results_require_site_tools(use_settings, harness):
+    use_settings(BELLJAR_COMPACT='1', BELLJAR_SESSIONS='1')
+    raw = fx.modal_session_page()
+    raw['nodes'].append(fx.node('e99', 'a', 'link', 'Next', href='/page2'))
+    service, _ = harness(opened=raw)
+    async with client_for(service) as client:
+        query = {'fields': ['results'], 'include_links': ['Next']}
+        opened = await call(client, 'browse_open', url=fx.FLIGHT_URL, extract=query)
+        assert opened['snapshot']['results_unavailable'] and 'Next' not in opened['snapshot']['text']
+        invalid = await client.call_tool('browse_extract', {'session_id': opened['session_id'],
+            'extract': {'fields': ['results', 'links']}}, raise_on_error=False)
+        assert invalid.is_error
+
+
+async def test_compact_press_requires_target_before_any_date_entry(use_settings, harness):
+    use_settings(BELLJAR_COMPACT='1', BELLJAR_SESSIONS='1')
+    service, container = harness(opened=fx.flight_page())
+    async with client_for(service) as client:
+        sid = (await call(client, 'browse_open', url=fx.FLIGHT_URL))['session_id']
+        field = {'type': 'type', 'ref': 'e4', 'text': '2027-03-10'}
+        for key in ('Enter', 'Space'):
+            result = await call(client, 'browse_act', session_id=sid, actions=[field, {'type':'press', 'key':key}])
+            assert result['status'] == 'invalid_request' and 'ref' in result['reason'] and not container.acts()
+        targeted = await call(client, 'browse_act', session_id=sid,
+                              actions=[field, {'type':'press', 'key':'Enter', 'ref':'e4'}])
+        assert targeted['status'] == 'ok' and len(container.acts()) == 2
+        escape = await call(client, 'browse_act', session_id=sid, actions=[{'type':'press', 'key':'Escape'}])
+        assert escape['status'] == 'ok'
+
+
+async def test_text_only_session_has_one_sealed_json_copy(use_settings, harness):
+    import json
+
+    use_settings(BELLJAR_SESSIONS='1', BELLJAR_COMPACT='1', BELLJAR_TEXT_ONLY='1')
+    raw = fx.flight_page()
+    raw['title'] = 'Injected ' + CLOSE_TAG
+    service, _ = harness(opened=raw)
+    async with client_for(service) as client:
+        assert all(t.output_schema is None for t in await client.list_tools() if t.name.startswith('browse_'))
+        result = await client.call_tool('browse_open', {'url':fx.FLIGHT_URL})
+        assert result.structured_content is None and len(result.content) == 1
+        data = json.loads(result.content[0].text)
+        assert data['status'] == 'ok' and data['content_policy'] and data['snapshot']['text'].endswith(CLOSE_TAG)
+        assert CLOSE_TAG not in data['title']
+        closed = await client.call_tool('browse_close', {'session_id':data['session_id']})
+        assert closed.structured_content is None and json.loads(closed.content[0].text)['status'] == 'closed'
+
+
+def test_compact_ack_keeps_failures_and_budgets_and_full_refresh():
+    from belljar_web.session_output import compact_result
+
+    data = {'status':'ok', 'catalog_version':'v1', 'network':{'requests':4, 'commit_ms':56, 'failed_requests':2,
+            'wait_limit_reached':True, 'unexpected_warning':1}, 'remaining':{'actions':2}}
+    small = compact_result(dict(data), 'v1')
+    assert small['network'] == {'failed_requests':2, 'wait_limit_reached':True, 'unexpected_warning':1}
+    assert small['remaining'] == data['remaining']
+    assert compact_result(dict(data), 'v1', refresh=True)['network'] == data['network']
+    assert compact_result(dict(data), 'old')['network'] == data['network']
+
+
+async def test_compact_catalog_keeps_constraints_and_makes_paging_optional(use_settings, harness):
+    use_settings(BELLJAR_COMPACT='1', BELLJAR_SESSIONS='1')
+    service, _ = harness(opened=fx.session_page())
+    service.site_tools_flag = True
+    async with client_for(service) as client:
+        opened = await call(client, 'browse_open', url=fx.FLIGHT_URL)
+        catalog = {t['name']:t for t in opened['available_site_tools']}
+        form = catalog['flights.search_form']['input_schema']['properties']['field_1']
+        assert form['title'] == 'Leaving from' and form['maxLength'] == 256 and 'description' not in form
+        assert 'only if' in catalog['page.read_results']['description']
+        one = await call(client, 'browse_site_tool', session_id=opened['session_id'], tool_name='page.read_results',
+                         arguments={'limit':1})
+        assert one['snapshot']['limit_reached'] and one['snapshot']['next_cursor']
+
+
+async def test_matching_flights_stay_in_page_order_across_size_ranked_groups(use_settings, harness):
+    use_settings(BELLJAR_COMPACT='1', BELLJAR_SESSIONS='1')
+    nodes = [*fx.cards(3, group=2, words='Menu'), *fx.cards(3, group=1, words='Flight top', button='Flight details'),
+             *fx.cards(6, group=0, words='Flight other', button='Flight details')]
+    for i, node in enumerate(nodes):
+        node['id'] = node['id'][0] + str(100+i)
+    raw = fx.v3(nodes, fx.FLIGHT_URL, groups=[{'id':0, 'items':6}, {'id':1, 'items':3}, {'id':2, 'items':3}])
+    service, _ = harness(opened=raw)
+    service.site_tools_flag = True
+    async with client_for(service) as client:
+        result = await call(client, 'browse_open', url=fx.FLIGHT_URL,
+                            extract={'fields':['results'], 'contains':'Flight details', 'limit':5})
+        rows = result['snapshot']['text'].splitlines()[1:-1]
+        assert len(rows) == 5 and 'Flight top #0' in rows[0] and '[e107]' in rows[0]
+        assert 'Flight other #1' in rows[4] and result['snapshot']['next_offset'] == 5
+
+
+async def test_extract_from_exact_heading_skips_earlier_mentions(use_settings, harness):
+    use_settings(BELLJAR_COMPACT='1', BELLJAR_SESSIONS='1')
+    page = fx.v3([fx.text('t1','About'), fx.heading('t2','About us'), fx.text('t3','Ignore me'),
+                  fx.heading('t4','About'), fx.text('t5','Project summary')], fx.FLIGHT_URL)
+    service, _ = harness(opened=page)
+    async with client_for(service) as client:
+        query = {'fields':['text'], 'from_heading':'about', 'limit':2}
+        data = await call(client, 'browse_open', url=fx.FLIGHT_URL, extract=query)
+        body = data['snapshot']['text']
+        assert 'Project summary' in body and 'Ignore me' not in body and 'About us' not in body
+        missing = await call(client, 'browse_extract', session_id=data['session_id'],
+                             extract={**query, 'from_heading':'Missing'})
+        assert missing['snapshot']['rows'] == 0

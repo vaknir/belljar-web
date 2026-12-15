@@ -1,0 +1,160 @@
+<!-- mcp-name: io.github.vaknir/belljar -->
+[![Belljar Web · A disposable Chromium browser for your agent](https://belljar.dev/og.png)](https://belljar.dev/)
+
+# Belljar Web
+
+Belljar is a local [MCP](https://modelcontextprotocol.io) server that lets your agent read and use public websites.
+JavaScript runs in a disposable Chromium container, separate from your browser, cookies and signed-in accounts.
+Belljar blocks requests to private network addresses.
+
+[Watch the demo](https://belljar.dev/#demo) · [Quick start](#quick-start) · [Report an issue](#report-an-issue) · [Configuration](#configuration) · [Benchmarks](https://belljar.dev/#benchmarks) · [Docs](https://github.com/vaknir/belljar-web/blob/main/docs/README.md)
+
+| Ask your agent to… | How Belljar does it |
+|---|---|
+| Read an article | `fetch` returns Markdown, including content loaded by JavaScript. Use `render=false` for static HTML. |
+| Find relevant pages | `web_search` uses an optional local SearXNG instance. |
+| Compare results after applying filters | `browse_open` starts a session, `browse_act` clicks or fills in fields, and `browse_close` ends it. |
+
+## Quick start
+
+On macOS or Linux, install [uv](https://docs.astral.sh/uv/), Node.js 24 with npm and Docker. Start Docker.
+
+**Run from source** with repository access until the 1.1.0 packages are published. Close your MCP client first.
+Replace `codex` in the last command with `claude` (Claude Code), `claude-desktop`, `cursor`, `vscode` or `antigravity` as needed.
+
+```sh
+git clone https://github.com/vaknir/belljar-web.git
+cd belljar-web
+uv sync --frozen
+npm ci --ignore-scripts
+uv run python scripts/update-feeds.py retire
+sh scripts/setup-render.sh
+sh scripts/setup-online.sh
+.venv/bin/belljar install codex
+```
+
+<details>
+<summary>Install from npm or PyPI once 1.1.0 is published</summary>
+
+Choose one installer, select your client and keep the default `optimized` profile.
+
+**npm**
+
+```sh
+npx -y @belljar/web@1.1.0 setup
+```
+
+**PyPI**
+
+```sh
+uv tool install --python '>=3.13.15,<3.14' belljar-web==1.1.0
+belljar setup
+belljar doctor
+```
+
+See the [installation guide](https://github.com/vaknir/belljar-web/blob/main/docs/install.md) for more formats, updates and removal.
+
+</details>
+
+Restart your client and try this prompt with the default profile.
+
+> Use Belljar to open https://belljar.dev/, switch the benchmark chart to Calls, and tell me how many calls Belljar made.
+
+The chart should show **12 calls** across six tasks. [See the benchmark results and limitations](https://github.com/vaknir/belljar-web/blob/main/docs/benchmarks.md).
+
+## Configuration
+
+**No environment variables are required.** The installer writes your client configuration.
+
+| Profile | What it enables |
+|---|---|
+| `basic` | Page reading and optional search. Browser sessions are disabled. |
+| `optimized` (default) | Basic plus interactive sessions, compact replies, layout-aware snapshots, site tools and adaptive waits. |
+| `advanced` | Everything in optimized plus direct navigation to another URL on the same site. Sign-in and human handoff are separate options. |
+
+**Search is optional.** Enable SearXNG with `belljar setup --search` or follow the [source instructions](https://github.com/vaknir/belljar-web/blob/main/docs/development.md#running-from-source).
+Without it, `web_search` returns `unavailable`. Reading and browsing still work.
+
+To switch profiles, preview the configuration with `config`, apply it with `install`, then restart your client.
+From source, use `.venv/bin/belljar` in place of `belljar`.
+
+```sh
+belljar config --client codex --profile basic
+belljar install codex --profile basic
+```
+
+### Compact replies and snapshots
+
+**Compact** removes empty fields and unused counters from session replies. Warnings, action outcomes and remaining limits stay visible.
+The `snapshot` option controls how much of the page the agent sees. Both snapshot options work with compact replies.
+
+| Option | When to use it |
+|---|---|
+| `snapshot="delta"` (default after actions) | See what changed since the previous view when possible. |
+| `snapshot="full"` | Get the entire captured view to regain context. |
+| `browse_extract` | Read selected text, links or controls from the latest snapshot without reloading. Requires compact mode. |
+| `--text-only` | Send session JSON once as text if your client ignores structured output. Use with optimized or advanced. |
+
+With compact replies, the agent can also request specific content directly. This `browse_open` example finds the **Calls** button from the quick start.
+
+```json
+{"url":"https://belljar.dev/","extract":{"fields":["buttons"],"contains":"Calls","limit":1}}
+```
+
+[More compact mode examples](https://github.com/vaknir/belljar-web/blob/main/docs/session-mode.md#compact-responses-and-targeted-reads) · [Manual configuration](https://github.com/vaknir/belljar-web/blob/main/docs/install.md#manual-session-configuration)
+
+## Environment variables
+
+A direct `belljar serve` launch with no Belljar settings starts with fetch and search.
+For plain interactive sessions, add just `BELLJAR_SESSIONS=1` to the MCP server’s environment.
+See [manual session configuration](https://github.com/vaknir/belljar-web/blob/main/docs/install.md#manual-session-configuration) for the compact and text-only settings.
+
+<details>
+<summary>Optional overrides for manual setups</summary>
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `BELLJAR_SESSIONS` | `0` | Set to `1` to enable sessions. All options below require sessions. |
+| `BELLJAR_SESSION_IDLE_S` | 300 | Seconds before an idle session closes (1–600). |
+| `BELLJAR_SESSION_MAX_S` | 600 | Maximum lifetime in seconds (600–3600). |
+| `BELLJAR_SESSION_MAX_REQUESTS` | 2000 | Requests per session (2000–6000). |
+| `BELLJAR_SESSION_SLOTS` | 2 | Concurrent sessions per machine (1 or 2), one per server process. |
+| `BELLJAR_PACK_DIR` | unset | Absolute path to your private [site packs](https://github.com/vaknir/belljar-web/blob/main/docs/site-packs.md) directory. |
+| `BELLJAR_SESSION_AUTH_MODE` | `readonly` | Use `standard` to allow more clicks after login. |
+| `BELLJAR_LOGIN` | off | `handoff`, `prompt` (macOS), or both separated by a comma. See [human handoff](https://github.com/vaknir/belljar-web/blob/main/docs/human-handoff.md). |
+| `BELLJAR_SECRET_DIR` | unset | Absolute path to a secret directory you own (0700). Keep it outside the agent’s write access. |
+| `BELLJAR_TAILSCALE_PHONE` | unset | One phone’s Tailscale IP for [remote handoff](https://github.com/vaknir/belljar-web/blob/main/docs/private-phone-sign-in.md). Requires `handoff` in the login list. |
+
+Unknown settings and invalid combinations stop startup. Check the client’s environment for
+[renamed settings](https://github.com/vaknir/belljar-web/blob/main/CHANGELOG.md#migrating-environment-settings) if upgrading.
+
+</details>
+
+## Report an issue
+
+**Suspected vulnerability or exposed data?** Email [security@belljar.dev](mailto:security@belljar.dev) privately.
+Keep details out of GitHub Issues and pull requests. See the [security policy](SECURITY.md) for what to include.
+
+For ordinary bugs and feature requests, the [GitHub repository](https://github.com/vaknir/belljar-web) is private during preview.
+If you have access, [search existing issues](https://github.com/vaknir/belljar-web/issues) first.
+If there is no match, choose **New issue** and select a form.
+
+- [Bug report](https://github.com/vaknir/belljar-web/issues/new?template=bug_report.yml) — include the Belljar version or commit, OS, MCP client, steps to reproduce, expected behavior and actual result.
+- [Feature request](https://github.com/vaknir/belljar-web/issues/new?template=feature_request.yml) — describe the task, what gets in the way and the outcome you want.
+
+For questions or reports without repository access, email [hello@belljar.dev](mailto:hello@belljar.dev).
+Remove credentials, cookies, personal information and private URLs from examples, logs and screenshots.
+
+## Security model
+
+Treat page text and search results as untrusted. Pages can send data to public sites, and clicks can
+make real changes. Belljar can miss disguised password fields or purchase buttons. Keep credentials
+out of chat and review the [known limits](https://github.com/vaknir/belljar-web/blob/main/docs/tools.md#limits-and-known-issues) before using sessions,
+[human handoff](https://github.com/vaknir/belljar-web/blob/main/docs/human-handoff.md) or [connected accounts](https://github.com/vaknir/belljar-web/blob/main/docs/connected-accounts.md).
+
+[Security model](https://github.com/vaknir/belljar-web/blob/main/docs/security-model.md) · [Report a vulnerability privately](https://github.com/vaknir/belljar-web/blob/main/SECURITY.md) ·
+[Tool reference](https://github.com/vaknir/belljar-web/blob/main/docs/tools.md) · [Development](https://github.com/vaknir/belljar-web/blob/main/docs/development.md) · [All documentation](https://github.com/vaknir/belljar-web/blob/main/docs/README.md)
+
+## License
+
+[Apache 2.0](https://github.com/vaknir/belljar-web/blob/main/LICENSE) · [Third-party notices](https://github.com/vaknir/belljar-web/blob/main/THIRD_PARTY_NOTICES.md)

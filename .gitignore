@@ -1,0 +1,34 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+node_modules/
+state/
+.env
+
+# Recorded results of the live evaluation scripts (scripts/evaluate-*.py). They hold the route, dates, party and
+# prices you searched for and scraped third-party page text: regenerate them locally, never commit them.
+audits/booking-*.json
+audits/etihad-evaluation.json
+audits/google-flights-*.json
+audits/google-flights-*.log
+audits/session-etihad-evaluation.json
+audits/session-google-flights-smoke.json
+# Local-only files that must never be committed.
+.DS_Store
+.env.*
+!.env.example
+*.pem
+*.key
+# scripts/compare-mcp-tokens.py output
+benchmark-results/
+
+# scripts/make_demo.py output: recordings of third-party pages and generated media
+dist/
+
+# Private engineering notes and their former locations
+/.local-docs/
+/docs/design/
+/docs/architecture.md
+/audits/architecture-hardening-*
+/audits/startup-benchmark.json

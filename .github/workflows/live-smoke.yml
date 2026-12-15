@@ -1,0 +1,94 @@
+# Weekly smoke test against the live internet: the suites gated by BELLJAR_TEST_ONLINE=1 drive the real sandbox
+# container through the guarded relay to public sites (example.org, httpbingo.org, ...). They depend on third
+# parties being up and not blocking a CI runner, so they NEVER gate a PR or a merge: this workflow has no pull_request
+# or push trigger, only a schedule and a manual start. A red run means "look", not "revert".
+#
+# Because it contacts real sites, the SCHEDULED run is opt-in and off by default: it runs only when the repository
+# variable LIVE_SMOKE_SCHEDULE is `true` (Settings > Secrets and variables > Actions > Variables). Unset or anything
+# else, the scheduled job is skipped. A manual start (workflow_dispatch) always runs.
+#
+# The offline Docker-gated tests already run on every PR in ci.yml (job `docker`). This one adds the live ones:
+#   BELLJAR_TEST_ONLINE=1  tests/test_online.py, tests/test_session_*.py, tests/test_session_e2e*.py
+#   BELLJAR_TEST_DOCKER=1  the sandbox image tests
+name: Live smoke
+
+on:
+  schedule:
+    - cron: "17 3 * * 0"   # Sundays 03:17 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+# The live session tests assume no other live session runs next to them (container names, one session lock), so
+# runs are serialised and a running one is never cancelled.
+concurrency:
+  group: live-smoke
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  live:
+    name: Live suites (internet and Docker)
+    if: github.event_name == 'workflow_dispatch' || vars.LIVE_SMOKE_SCHEDULE == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.9"
+          require-checksums: true
+          python-version: "3.12.16"
+          enable-cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - run: uv sync --frozen
+      - name: Fetch the RetireJS feed (state/retire-feed.json)
+        run: |
+          for attempt in 1 2 3; do
+            uv run --frozen python scripts/update-feeds.py retire && exit 0
+            sleep $((attempt * 5))
+          done
+          exit 1
+      # Same image build as the README and ci.yml: setup-render.sh pins the browser base, setup-online.sh builds
+      # the online image and records its ID in state/online-image.txt.
+      - run: sh scripts/setup-render.sh
+      - id: sandbox
+        run: sh scripts/setup-online.sh
+      - name: Run the whole suite with the live and Docker gates open
+        env:
+          BELLJAR_TEST_ONLINE: "1"
+          BELLJAR_TEST_DOCKER: "1"
+        run: uv run --frozen pytest -q -rs --junitxml=junit-live.xml
+      - name: Install the wheel and drive belljar.dev through MCP and Docker
+        if: ${{ !cancelled() && steps.sandbox.outcome == 'success' }}
+        run: |
+          uv build --wheel
+          work=$(mktemp -d)
+          uv venv --python 3.12.16 "$work/venv"
+          uv pip install --python "$work/venv/bin/python" dist/*.whl
+          image=$(cat state/online-image.txt)
+          cp scripts/check-installed-session.py "$work/"
+          cd "$work"
+          export HOME="$work/home"
+          mkdir -m 700 "$HOME"
+          "$work/venv/bin/belljar" setup --prepare-only --local-image "$image" --skip-feed
+          "$work/venv/bin/python" -I check-installed-session.py
+      - name: Keep the test report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: live-smoke-junit
+          path: junit-live.xml
+          retention-days: 30
+          if-no-files-found: warn

@@ -1,0 +1,81 @@
+{
+  "checked_at": "2026-11-18T19:21:25.630799+00:00",
+  "transport": "real_stdio_mcp",
+  "fetch_default_render": true,
+  "image": "sha256:a90dad93aa3b579dff7f294f1394394a9302a8a0bd34591dfe97529c31a71283",
+  "results": [
+    {
+      "status": "ok",
+      "source_url": "https://quotes.toscrape.com/scroll",
+      "rendering": "online_isolated",
+      "browser": "patchright_chromium",
+      "network": {
+        "requests": 7,
+        "blocked_requests": 1,
+        "failed_requests": 1,
+        "api_responses": 1,
+        "api_failures": 0,
+        "blocked_methods": 0,
+        "page_errors": 0,
+        "wait_limit_reached": false,
+        "blocked_connections": 0,
+        "wire_bytes": 96775
+      },
+      "completeness": "Snapshot after bounded wait; missing content must not be inferred",
+      "title": "Quotes to Scrape",
+      "url": "https://quotes.toscrape.com/scroll",
+      "seconds": 5.49,
+      "markdown_chars": 2772,
+      "excerpt": "# [Quotes to Scrape](https://quotes.toscrape.com/)\n\n[Login](https://quotes.toscrape.com/login)\n\n\u201cThe world as we have created it is a process of our thinking. It cannot be changed without changing our thinking.\u201dby Albert Einstein\n\nTags: [change](http"
+    },
+    {
+      "status": "ok",
+      "source_url": "https://www.booking.com/",
+      "rendering": "online_isolated",
+      "browser": "patchright_chromium",
+      "network": {
+        "requests": 7,
+        "blocked_requests": 4,
+        "failed_requests": 4,
+        "api_responses": 1,
+        "api_failures": 0,
+        "blocked_methods": 4,
+        "page_errors": 0,
+        "wait_limit_reached": false,
+        "blocked_connections": 0,
+        "wire_bytes": 352982
+      },
+      "completeness": "Snapshot after bounded wait; missing content must not be inferred",
+      "title": "",
+      "url": "https://www.booking.com/",
+      "seconds": 3.37,
+      "markdown_chars": 160,
+      "excerpt": "# JavaScript is disabled\n\nIn order to continue, we need to verify that you're not a robot.\nThis requires JavaScript. Enable JavaScript and then reload the page."
+    },
+    {
+      "status": "ok",
+      "source_url": "https://www.hilton.com/en/",
+      "rendering": "online_isolated",
+      "browser": "patchright_chromium",
+      "network": {
+        "requests": 4,
+        "blocked_requests": 0,
+        "failed_requests": 0,
+        "api_responses": 0,
+        "api_failures": 0,
+        "blocked_methods": 0,
+        "page_errors": 0,
+        "wait_limit_reached": false,
+        "blocked_connections": 0,
+        "wire_bytes": 291580
+      },
+      "completeness": "Snapshot after bounded wait; missing content must not be inferred",
+      "title": "",
+      "url": "https://www.hilton.com/en/",
+      "seconds": 3.01,
+      "markdown_chars": 0,
+      "excerpt": ""
+    }
+  ],
+  "limits": "Single samples; no hotel dates/guests or price extraction checked. Not a bot-detection benchmark or evidence of future access."
+}

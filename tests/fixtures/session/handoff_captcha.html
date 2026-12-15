@@ -1,0 +1,12 @@
+<!doctype html>
+<html><head><title>Just a moment...</title></head>
+<body style="margin:0;font:16px sans-serif">
+<h1 style="margin:10px 40px">Checking your browser</h1>
+<p style="position:absolute;left:40px;top:70px;margin:0">Please verify that you are not a robot to continue.</p>
+<!-- A fake verification widget at FIXED coordinates: the checkbox is at (40,120)-(70,150), Verify at (40,200)-(160,240). -->
+<form id="f" method="post" action="/fx/hcaptcha-verify">
+<input type="checkbox" id="human" name="human" style="position:absolute;left:40px;top:120px;width:30px;height:30px;margin:0">
+<label for="human" style="position:absolute;left:80px;top:126px">I am human</label>
+<button type="submit" id="go" style="position:absolute;left:40px;top:200px;width:120px;height:40px">Verify</button>
+</form>
+</body></html>

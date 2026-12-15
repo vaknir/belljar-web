@@ -1,0 +1,306 @@
+"""Release, lifecycle and client tests. No client, Docker or account state from the workstation."""
+
+import json
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+import pytest
+
+from belljar_web import config
+
+
+@pytest.fixture
+def modules(tmp_path, monkeypatch):
+    from belljar_web import runtime
+    from belljar_web.installer import cli, clients, setup
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(runtime, "HOME", tmp_path / "Belljar state")
+    monkeypatch.setattr(runtime, "WORK", runtime.HOME / "versions" / "test")
+    monkeypatch.setattr(runtime, "INSTALLED", True)
+    return cli, clients, setup, runtime
+
+
+def test_packaging_is_explicit():
+    root = Path(__file__).resolve().parents[1]
+    meta = tomllib.loads((root / "pyproject.toml").read_text())
+    assert {"belljar", "belljar-web-mcp", "belljar-web"} <= set(
+        meta["project"]["scripts"]
+    )
+    assert meta["project"]["version"] == "1.1.0"
+    assert meta["tool"]["hatch"]["build"]["targets"]["sdist"]["include"]
+
+
+@pytest.mark.parametrize(
+    "name", ["claude", "codex", "antigravity", "claude-desktop", "cursor", "vscode"]
+)
+def test_install_update_remove_restores_existing_config(modules, name):
+    cli, clients, _, runtime = modules
+    path, key = clients.locations()[name]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    original = (
+        '# preserve\n[other]\nvalue = 42\n[mcp_servers.existing]\ncommand = "untouched"\n'
+        if name == "codex"
+        else json.dumps(
+            {key: {"existing": {"command": "untouched"}}, "other": {"value": 42}}
+        )
+    )
+    path.write_text(original)
+    read = lambda: (tomllib if name == "codex" else json).loads(path.read_text())
+    assert (
+        cli.main(["install", name, "--dry-run"]) == 0 and path.read_text() == original
+    )
+    assert cli.main(["install", name]) == 0
+    obj = read()
+    entry = obj[key]["belljar_web"]
+    assert Path(entry["command"]).is_absolute() and entry["args"] == ["serve"]
+    assert (
+        obj[key]["existing"]["command"] == "untouched" and obj["other"]["value"] == 42
+    )
+    options = config.load(entry["env"])
+    assert (
+        options.sessions
+        and options.snapshot_v3
+        and options.site_tools
+        and options.compact
+        and options.adaptive_ready
+    )
+    assert (
+        not options.login_handoff and not options.connections and not options.text_only
+    )
+    before = path.read_bytes()
+    assert cli.main(["install", name]) == 0 and path.read_bytes() == before
+    assert cli.main(["install", name, "--profile", "basic"]) == 0
+    assert not config.load(read()[key]["belljar_web"]["env"]).sessions
+    assert cli.main(["uninstall", name]) == 0
+    assert read()[key] == {"existing": {"command": "untouched"}}
+    if name == "codex":
+        assert "# preserve" in path.read_text()
+    assert any(
+        f.read_text() == original and f.stat().st_mode & 0o077 == 0
+        for f in (runtime.HOME / "backups").glob("*")
+    )
+
+
+def test_modified_and_unmanaged_clients_are_safe(modules, capsys):
+    cli, clients, _, _ = modules
+    path, key = clients.locations()["cursor"]
+    path.parent.mkdir(parents=True)
+    known = {"command": "custom", "env": {"TOKEN": "DO_NOT_PRINT"}}
+    original = json.dumps({key: {"belljar_web": known}})
+    path.write_text(original)
+    assert cli.main(["install", "cursor"]) == 1
+    assert cli.main(["uninstall", "cursor"]) == 1
+    assert path.read_text() == original
+    assert cli.main(["install", "cursor", "--replace"]) == 0
+    changed = path.read_text()
+    path.write_text(changed.replace('"serve"', '"edited"'))
+    assert cli.main(["uninstall", "cursor"]) == 1
+    path.write_text(changed)
+    assert (
+        cli.main(["uninstall", "cursor"]) == 0
+        and json.loads(path.read_text())[key]["belljar_web"] == known
+    )
+    captured = capsys.readouterr()
+    assert "DO_NOT_PRINT" not in captured.out + captured.err
+
+
+def test_invalid_client_batch_never_partially_applies(modules):
+    cli, clients, _, _ = modules
+    first = clients.locations()["codex"][0]
+    last = clients.locations()["cursor"][0]
+    last.parent.mkdir(parents=True)
+    for bad in (
+        "{broken",
+        '{"mcpServers":false}',
+        '{"mcpServers":{}, "mcpServers":{}}',
+    ):
+        last.write_text(bad)
+        assert cli.main(["install", "codex", "cursor"]) == 1
+        assert last.read_text() == bad and not first.exists()
+    last.unlink()
+    last.symlink_to(first)
+    assert cli.main(["install", "cursor"]) == 1 and not first.exists()
+
+
+def test_profiles_explicit_advanced_opt_ins(modules):
+    _, clients, _, _ = modules
+    advanced = clients.profile("advanced")
+    assert config.load(advanced).site_navigate
+    assert not config.load(advanced).connections
+    assert config.load(clients.profile("advanced", handoff=True)).login_handoff
+    assert config.load(clients.profile("optimized", text_only=True)).text_only
+
+
+def test_release_pins_only_accept_exact_digest_and_protocol(modules):
+    _, _, setup, rt = modules
+    good = {
+        "version": rt.VERSION,
+        "protocol": setup.PROTOCOL_VERSION,
+        "digest": "sha256:" + "a" * 64,
+    }
+    assert setup.image_ref(good) == "ghcr.io/vaknir/belljar-browser@" + good["digest"]
+    for bad in (
+        {"protocol": 0},
+        {"digest": "latest"},
+        {"digest": None},
+        {"version": "0.1.0"},
+    ):
+        with pytest.raises(ValueError):
+            setup.image_ref({**good, **bad})
+
+
+def test_failed_probe_never_overwrites_previous_pin(modules, monkeypatch):
+    _, _, setup, rt = modules
+    rt.prepare()
+    old = rt.WORK / "state/online-image.txt"
+    old.write_text("previous")
+    monkeypatch.setattr(
+        setup, "probe", lambda _: (_ for _ in ()).throw(ValueError("incompatible"))
+    )
+    monkeypatch.setattr(setup, "inspect_image", lambda _: "sha256:" + "1" * 64)
+    with pytest.raises(ValueError, match="incompatible"):
+        setup.browser("sha256:" + "1" * 64)
+    assert old.read_text() == "previous"
+
+
+def test_no_docker_never_writes_a_client(modules, monkeypatch):
+    cli, clients, setup, _ = modules
+    monkeypatch.setattr(setup.shutil, "which", lambda _: None)
+    assert cli.main(["setup", "--client", "codex"]) == 1
+    assert not clients.locations()["codex"][0].exists()
+
+
+def test_staged_release_failure_preserves_previous_and_rollback(modules, monkeypatch):
+    from belljar_web.installer import upgrades
+
+    _, _, _, rt = modules
+    rt.prepare()
+
+    def stage(version):
+        if version == "1.4.0":
+            raise subprocess.CalledProcessError(1, ["uv"])
+        return version
+
+    monkeypatch.setattr(upgrades, "stage", stage)
+    monkeypatch.setattr(upgrades, "verify", lambda name: None)
+    upgrades.update("1.2.0")
+    upgrades.update("1.3.0")
+    with pytest.raises(subprocess.CalledProcessError):
+        upgrades.update("1.4.0")
+    assert upgrades.active() == "1.3.0"
+    upgrades.rollback()
+    assert upgrades.active() == "1.2.0"
+    with pytest.raises(ValueError):
+        upgrades.update("../bad")
+
+
+def test_cli_runs_from_any_directory(tmp_path):
+    result = subprocess.run(
+        [sys.executable, "-m", "belljar_web.installer.cli", "--version"],
+        check=False,
+        text=True,
+        capture_output=True,
+        cwd=tmp_path,
+    )
+    assert result.returncode == 0 and "1.1.0" in result.stdout
+
+
+def test_uninstall_defaults_to_managed_clients(modules):
+    cli, clients, _, _ = modules
+    assert cli.main(["install", "codex", "cursor"]) == 0
+    assert cli.main(["uninstall"]) == 0
+    for name in ("codex", "cursor"):
+        assert clients.SERVER not in clients.locations()[name][0].read_text()
+
+
+def test_release_metadata_is_consistent():
+    root = Path(__file__).resolve().parents[1]
+    from belljar_web import runtime, session_limits
+
+    info = json.loads((root / "server.json").read_text())
+    manifest = json.loads((root / "packaging/browser.json").read_text())
+    npm = json.loads((root / "packaging/npm/package.json").read_text())
+    assert npm["mcpName"] == info["name"] == "io.github.vaknir/belljar"
+    assert f"<!-- mcp-name: {info['name']} -->" in (root / "README.md").read_text()
+    assert info["version"] == npm["version"] == manifest["version"] == runtime.VERSION
+    assert manifest["protocol"] == session_limits.PROTOCOL_VERSION
+    assert {p["identifier"] for p in info["packages"]} == {"belljar-web", npm["name"]}
+    assert all(p["version"] == runtime.VERSION for p in info["packages"])
+    assert "scripts" not in npm
+
+
+def test_publish_guard_requires_a_pinned_wheel(tmp_path):
+    import zipfile
+
+    root = Path(__file__).resolve().parents[1]
+    wheel = tmp_path / "belljar_web-1.1.0-py3-none-any.whl"
+    with zipfile.ZipFile(wheel, "w") as z:
+        z.write(
+            root / "packaging/browser.json",
+            "belljar_web/_assets/packaging/browser.json",
+        )
+    result = subprocess.run(
+        [
+            sys.executable,
+            root / "scripts/build-release.py",
+            "portable",
+            wheel,
+            tmp_path / "outputs",
+        ],
+        check=False,
+        text=True,
+        capture_output=True,
+    )
+    assert result.returncode and "unpinned" in result.stderr
+
+
+def test_launcher_rejects_tampered_wheel_before_start(tmp_path):
+    import shutil
+
+    if not shutil.which("node"):
+        pytest.skip("Node missing")
+    script = Path(__file__).resolve().parents[1] / "packaging/npm/belljar.cjs"
+    shutil.copy(script, tmp_path)
+    (tmp_path / "wheel.json").write_text('{"wheel":"wheel.whl","sha256":"incorrect"}')
+    (tmp_path / "wheel.whl").write_text("tampered")
+    result = subprocess.run(
+        ["node", tmp_path / script.name], check=False, text=True, capture_output=True
+    )
+    assert (
+        result.returncode and "checksum mismatch" in result.stderr and not result.stdout
+    )
+
+
+def test_setup_after_update_keeps_stable_launcher(modules, monkeypatch):
+    from belljar_web.installer import upgrades
+
+    cli, clients, _, _ = modules
+    commands = []
+    monkeypatch.setattr(upgrades, "active", lambda: "1.3.0")
+    monkeypatch.setattr(
+        subprocess, "run", lambda command, **kw: commands.append(command)
+    )
+    monkeypatch.setattr(
+        upgrades.os, "execv", lambda *_: pytest.fail("replaced stable launcher")
+    )
+    assert cli.main(["setup", "--client", "codex", "--skip-feed"]) == 0
+    assert commands[0][0] == upgrades.interpreter("1.3.0")
+    assert "--prepare-only" in commands[0] and "--skip-feed" in commands[0]
+    assert "codex" not in commands[0]
+    path, key = clients.locations()["codex"]
+    assert tomllib.loads(path.read_text())[key][clients.SERVER]["command"] == str(
+        Path(sys.executable).with_name("belljar")
+    )
+
+
+def test_invalid_release_state_refuses_to_launch(modules):
+    from belljar_web.installer import upgrades
+
+    _, _, _, rt = modules
+    rt.prepare()
+    (rt.HOME / "active.json").write_text('{"current":"../untrusted"}')
+    with pytest.raises(ValueError):
+        upgrades.active()

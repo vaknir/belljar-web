@@ -1,0 +1,51 @@
+#!/usr/bin/env node
+// npm, Homebrew and native packages use the same wheel. Never write to the package directory.
+'use strict';
+const fs = require('node:fs');
+const {join} = require('node:path');
+const {homedir} = require('node:os');
+const {createHash} = require('node:crypto');
+const {spawn, spawnSync} = require('node:child_process');
+
+function prepare() {
+  const {wheel, sha256} = require('./wheel.json');
+  const file = join(__dirname, wheel);
+  if (createHash('sha256').update(fs.readFileSync(file)).digest('hex') !== sha256)
+    throw new Error('Bundled wheel checksum mismatch');
+  const base = join(homedir(), '.local', 'share', 'belljar-web');
+  fs.mkdirSync(base, {recursive: true, mode: 0o700});
+  const info = fs.lstatSync(base);
+  if (!info.isDirectory() || info.uid !== process.getuid() || (info.mode & 0o077))
+    throw new Error('Expected a private directory at ' + base);
+  const dest = join(base, 'bootstrap', sha256);
+  const ready = join(dest, 'ready');
+  const binary = join(dest, 'bin', 'belljar');
+  if (!fs.existsSync(ready)) {
+    fs.mkdirSync(join(base, 'bootstrap'), {recursive: true, mode: 0o700});
+    const lock = dest + '.lock';
+    if (process.getuid() === 0) throw new Error('Run Belljar as your regular user');
+    fs.mkdirSync(lock, {mode: 0o700});
+    try {
+      function uv(...args) {
+        const p = spawnSync('uv', ['--no-config', ...args], {stdio: ['ignore', 2, 2], timeout: 600000});
+        if (p.error || p.status !== 0) throw new Error('Install uv and check the Python installation above');
+      }
+      uv('venv', '--allow-existing', '--python', '>=3.13.15,<3.14', dest);
+      uv('pip', 'install', '--only-binary', ':all:', '--python', join(dest, 'bin', 'python'), file);
+      fs.writeFileSync(ready, '', {mode: 0o600});
+    } finally {
+      fs.rmdirSync(lock);
+    }
+  }
+  return binary;
+}
+
+try {
+  const child = spawn(prepare(), process.argv.length > 2 ? process.argv.slice(2) : ['serve'], {stdio: 'inherit'});
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => child.kill(signal));
+  child.on('exit', code => { process.exitCode = code ?? 1; });
+  child.on('error', err => { console.error(err.message); process.exitCode = 1; });
+} catch (err) {
+  console.error('belljar:', err.message);
+  process.exitCode = 1;
+}

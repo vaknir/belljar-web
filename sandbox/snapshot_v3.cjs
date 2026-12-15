@@ -1,0 +1,532 @@
+// Session snapshot v3 (opt-in, BELLJAR_SNAPSHOT_V3=1). See docs/design/snapshot-api.md, "Snapshot v3".
+//
+// v3 is snapshot v2 plus a layout pass, never instead of it:
+//   * snapshot_v2.cjs still walks the page in Patchright's isolated world and is the ONLY source of refs, element and
+//     document identity and every fact the host's guards read (resolveRef, session_act.cjs and the guards are unchanged).
+//   * This file asks Blink for its own layout and accessibility trees over the session's CDP connection
+//     (DOMSnapshot.captureSnapshot, then Accessibility.queryAXTree for dialogs only, time-capped), joins them to the v2
+//     nodes of the MAIN frame by element path from <body> (checked by tag), and then:
+//       1. drops text nodes the layout shows are invisible (zero-area text, transparent text, off the document,
+//          clipped by an `overflow: hidden|clip` ancestor): hidden text never leaves the container;
+//       2. finds the active overlay (a modal dialog, or the listbox of an expanded combobox) that is on top in paint
+//          order at its own centre, and marks the nodes inside it (`ov`);
+//       3. finds repeated cards (>= 3 sibling elements with the same structural skeleton and similar width) and marks
+//          each node with its card (`cg: [group, item]`);
+//       4. marks interactive nodes the layout shows are invisible (`lh`).
+//   Interactive nodes are only ever MARKED, never dropped: the host's payment and login guards must keep seeing every
+//   control and frame. Modal focus, card folding and row text are drawn by the host renderer (snapshot.py) from these
+//   marks.
+// Same-site frames are still inlined by v2 (a same-site payment or login iframe must stay visible to the guards), and
+// cross-site frames are still one marker node. v3 annotates the main frame only.
+// Anything that goes wrong (no CDP, timeout, a too-large document, the page changing between the two captures) leaves
+// the v2 snapshot as it is, with `layout.degraded` saying why.
+const v2 = require('./snapshot_v2.cjs');
+
+const CAPTURE_MS = 3000;          // both CDP calls together; the action cap is 25 s
+const MAX_DOM_NODES = 250_000;    // a larger main document is not analysed
+const MAX_GROUPS = 40;
+const MIN_ITEMS = 3;
+const MAX_DRIFT = 0.1;            // more than 10% of joined nodes with another tag: the page changed, analyse nothing
+const MAX_ANCESTORS = 40;
+const STYLES = ['display', 'visibility', 'opacity', 'color', 'background-color', 'font-size', 'pointer-events', 'overflow',
+  'position'];
+// v2's ownText merges these inline children into the parent's text (snapshot_v2.cjs INLINE): the text boxes judged for a
+// text node are the ones of its own text and of these, never deeper.
+const INLINE = new Set(['span', 'b', 'strong', 'em', 'small', 'sup', 'sub', 'abbr', 'time', 'i', 'u', 'mark', 'bdi', 'bdo']);
+// v2's structuralRole (snapshot_v2.cjs): an inline child with one of these roles, or an editable one, is a control of its
+// own and NOT merged into its parent's text. Any other role (role="text", "presentation"...) is merged.
+const WIDGET_ROLES = new Set(['button', 'link', 'tab', 'option', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'switch',
+  'checkbox', 'radio', 'combobox', 'listbox', 'slider', 'spinbutton', 'treeitem', 'textbox', 'searchbox']);
+const MAX_DOM_COUNTER_NODES = 150_000;  // Memory.getDOMCounters: every node of the renderer (text, shadow trees, frames)
+const MAX_OVERLAY_CANDIDATES = 20;      // the highest in paint order; each costs a pass over the layout
+const S = Object.fromEntries(STYLES.map((name, i) => [name, i]));
+
+class Degraded extends Error {
+  constructor(kind) {super(kind); this.kind = kind;}
+}
+
+// ---------------------------------------------------------------------------------------------
+// The DOM snapshot of one document, indexed
+// ---------------------------------------------------------------------------------------------
+
+function indexDocument(dom, docIndex = 0) {
+  const doc = dom && Array.isArray(dom.documents) ? dom.documents[docIndex] : null;
+  if (!doc || !doc.nodes || !Array.isArray(doc.nodes.parentIndex)) throw new Degraded('no_document');
+  const strings = Array.isArray(dom.strings) ? dom.strings : [];
+  const str = i => (Number.isInteger(i) && i >= 0 && i < strings.length ? strings[i] : '');
+  const n = doc.nodes.parentIndex.length;
+  if (n > MAX_DOM_NODES) throw new Degraded('size');
+  const parent = doc.nodes.parentIndex, type = doc.nodes.nodeType || [], nameIdx = doc.nodes.nodeName || [];
+  const valueIdx = doc.nodes.nodeValue || [];
+  const backend = doc.nodes.backendNodeId || [];
+  const pseudo = new Set(doc.nodes.pseudoType?.index || []);
+  const attrsRaw = doc.nodes.attributes || [];
+  const attrs = i => {
+    const list = attrsRaw[i] || [], out = {};
+    for (let k = 0; k + 1 < list.length; k += 2) out[str(list[k]).toLowerCase()] = str(list[k + 1]);
+    return out;
+  };
+  const tagOf = i => (type[i] === 1 ? str(nameIdx[i]).toLowerCase() : '');
+  const valueOf = i => str(valueIdx[i]);
+  const isElement = i => type[i] === 1 && !pseudo.has(i);
+  const children = Array.from({length: n}, () => []);
+  for (let i = 0; i < n; i++) if (parent[i] >= 0 && parent[i] < n) children[parent[i]].push(i);
+  // The layout object of each node, and the layout objects of its direct text children.
+  const layout = doc.layout || {};
+  const layoutOf = new Map(), textLayouts = new Map();
+  (layout.nodeIndex || []).forEach((nodeIdx, l) => {
+    layoutOf.set(nodeIdx, l);
+    if (type[nodeIdx] === 3 && parent[nodeIdx] >= 0) {
+      const list = textLayouts.get(parent[nodeIdx]) || [];
+      list.push(l);
+      textLayouts.set(parent[nodeIdx], list);
+    }
+  });
+  // <body>: the element child of <html> that v2 walks from.
+  let body = -1;
+  for (let i = 0; i < n && body < 0; i++) if (tagOf(i) === 'body' && tagOf(parent[i]) === 'html') body = i;
+  // Element-child paths from <body>, exactly as snapshot_v2.cjs counts them (element children only: no text, comment,
+  // pseudo-element or shadow-root node). Shadow content is under a shadow root, so it gets no path. A SHADOW HOST is a join
+  // barrier: Blink lists its children in composed order (shadow content first, light children under their <slot>), so
+  // v2's light-DOM paths below it cannot be matched. Its path is kept in `barriers`; nothing below it is joined.
+  const pathOf = new Map(), path = new Array(n).fill(null), barriers = new Set();
+  if (body >= 0) {
+    path[body] = '';
+    pathOf.set('', body);
+    const stack = [body];
+    while (stack.length) {
+      const at = stack.pop();
+      if (children[at].some(c => type[c] === 11)) {barriers.add(path[at]); continue;}
+      let k = 0;
+      for (const child of children[at]) {
+        if (!isElement(child)) continue;
+        const p = path[at] === '' ? String(k) : `${path[at]}.${k}`;
+        k++;
+        path[child] = p;
+        pathOf.set(p, child);
+        stack.push(child);
+      }
+    }
+  }
+  const bounds = l => (l === undefined ? null : (layout.bounds || [])[l] || null);
+  const style = (l, name) => (l === undefined ? '' : str(((layout.styles || [])[l] || [])[S[name]]));
+  const paint = l => (l === undefined ? -1 : (layout.paintOrders || [])[l] ?? -1);
+  const textOpacity = l => (layout.textColorOpacities || [])[l];
+  return {n, parent, type, backend, children, attrs, tagOf, valueOf, isElement, layoutOf, textLayouts, path, pathOf, body, barriers,
+    bounds, style, paint, textOpacity, layoutCount: (layout.nodeIndex || []).length, layout,
+    contentWidth: doc.contentWidth, contentHeight: doc.contentHeight};
+}
+
+// ---------------------------------------------------------------------------------------------
+// Visibility from layout
+// ---------------------------------------------------------------------------------------------
+
+const area = box => (box ? Math.max(0, box[2]) * Math.max(0, box[3]) : 0);
+const overlaps = (a, b, axis) => (axis === 'x' ? a[0] < b[0] + b[2] && b[0] < a[0] + a[2] : a[1] < b[1] + b[3] && b[1] < a[1] + a[3]);
+
+function effectiveOpacity(D, i) {
+  let alpha = 1;
+  for (let at = i, hops = 0; at >= 0 && hops < MAX_ANCESTORS; at = D.parent[at], hops++) {
+    const value = parseFloat(D.style(D.layoutOf.get(at), 'opacity'));
+    if (Number.isFinite(value)) alpha *= value;
+  }
+  return alpha;
+}
+
+// Is this box hidden by its own style, the opacity of its ancestors, the edges of the document or an ancestor that
+// clips its overflow? `i` is the element that owns the box.
+function inScroller(D, i) {
+  for (let at = D.parent[i], hops = 0; at >= 0 && hops < MAX_ANCESTORS && at !== D.body; at = D.parent[at], hops++) {
+    const [ox, oy = ox] = D.style(D.layoutOf.get(at), 'overflow').split(/\s+/);
+    if ([ox, oy].some(v => v === 'auto' || v === 'scroll')) return true;
+  }
+  return false;
+}
+
+function boxHidden(D, i, box) {
+  const l = D.layoutOf.get(i);
+  if (l !== undefined) {
+    if (D.style(l, 'display') === 'none' || ['hidden', 'collapse'].includes(D.style(l, 'visibility'))) return 'style';
+  }
+  if (effectiveOpacity(D, i) < 0.05) return 'opacity';
+  // Off the document: only for a box no ancestor can scroll into view. Inside a scroll container (an app shell's main
+  // area, a carousel) a box past the edge is content the user scrolls to, never "hidden".
+  if (!inScroller(D, i)) {
+    if (box[0] + box[2] <= 0 || box[1] + box[3] <= 0) return 'off_document';
+    if (Number.isFinite(D.contentWidth) && D.contentWidth > 0 && box[0] >= D.contentWidth + 1) return 'off_document';
+    if (Number.isFinite(D.contentHeight) && D.contentHeight > 0 && box[1] >= D.contentHeight + 1) return 'off_document';
+  }
+  // Clipped by an ancestor, up to the first ancestor that scrolls (its content can be scrolled into view, an app shell's
+  // main area included). A fixed-position element (a top-layer modal <dialog> or popover among them) is never clipped by
+  // its ancestors. An absolutely positioned one escapes the ancestors between it and its containing block (the nearest
+  // positioned ancestor): those are skipped, and the containing block and what is above it still clip it.
+  // `escaping`: the nearest out-of-flow box so far (the element or an ancestor) is absolutely positioned and its
+  // containing block has not been reached yet.
+  let escaping = false;
+  for (let at = i, hops = 0; at >= 0 && hops < MAX_ANCESTORS && at !== D.body; at = D.parent[at], hops++) {
+    const position = D.style(D.layoutOf.get(at), 'position');
+    if (position === 'fixed') return null;
+    if (at === i) {escaping = position === 'absolute'; continue;}
+    if (escaping && (!position || position === 'static')) continue;   // between an absolute box and its containing block
+    escaping = position === 'absolute';                                // this box clips; an absolute one escapes further up
+    const al = D.layoutOf.get(at);
+    const outer = D.bounds(al);
+    if (!outer) continue;
+    const [ox, oy = ox] = D.style(al, 'overflow').split(/\s+/);
+    if ([ox, oy].some(v => v === 'auto' || v === 'scroll')) return null;
+    const clipX = ['hidden', 'clip'].includes(ox), clipY = ['hidden', 'clip'].includes(oy);
+    if ((clipX && !overlaps(box, outer, 'x')) || (clipY && !overlaps(box, outer, 'y'))) return 'clipped';
+  }
+  return null;
+}
+
+function structural(D, i) {
+  const a = D.attrs(i);
+  if ('contenteditable' in a && String(a.contenteditable).toLowerCase() !== 'false') return true;
+  const roles = String(a.role || '').toLowerCase().split(/\s+/);
+  return roles.some(r => WIDGET_ROLES.has(r)) || (roles.includes('gridcell') && 'tabindex' in a);
+}
+
+// The text boxes behind a v2 text node: its own non-blank text and that of the inline children v2's ownText merges.
+function textBoxes(D, i, depth = 0, out = []) {
+  for (const c of D.children[i]) {
+    if (D.type[c] === 3) {
+      if (D.valueOf(c).trim()) out.push({owner: i, l: D.layoutOf.get(c)});
+    } else if (depth < 6 && D.isElement(c) && INLINE.has(D.tagOf(c)) && !structural(D, c)) {
+      textBoxes(D, c, depth + 1, out);
+    }
+  }
+  return out;
+}
+
+// A v2 text node (an element with its own text): hidden only on POSITIVE evidence, i.e. every non-blank text box it shows
+// is laid out and unreadable (empty, transparent, off the document, clipped). No laid-out text box at all is "unknown":
+// kept (v2's own checks already removed what is not rendered).
+function textHidden(D, i) {
+  const boxes = textBoxes(D, i).filter(b => b.l !== undefined);
+  if (!boxes.length) return null;
+  let reason = null;
+  for (const {owner, l} of boxes) {
+    const box = D.bounds(l);
+    const opacity = D.textOpacity(l);
+    const why = !box || box[2] <= 1 || box[3] <= 1 ? 'zero_area'
+      : (Number.isFinite(opacity) && opacity < 0.05) ? 'transparent' : boxHidden(D, owner, box);
+    if (!why) return null;  // one readable box is enough
+    reason = reason || why;
+  }
+  return reason;
+}
+
+// An interactive v2 node: only strong evidence marks it (an inline element can have a zero-area box of its own while its
+// content shows, so area alone never does).
+function controlHidden(D, i) {
+  const box = D.bounds(D.layoutOf.get(i));
+  if (!box || area(box) === 0) return null;
+  const why = boxHidden(D, i, box);
+  return why === 'opacity' || why === 'off_document' || why === 'clipped' || why === 'style' ? why : null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Overlay: a modal dialog, or the listbox of an expanded combobox, that is on top where it stands
+// ---------------------------------------------------------------------------------------------
+
+function axIndex(ax) {
+  const byBackend = new Map();
+  for (const node of (ax && Array.isArray(ax.nodes) ? ax.nodes : [])) {
+    if (!node || node.ignored || !Number.isInteger(node.backendDOMNodeId)) continue;
+    const props = {};
+    for (const p of node.properties || []) if (p && p.name) props[p.name] = p.value?.value;
+    byBackend.set(node.backendDOMNodeId, {role: String(node.role?.value || ''), name: String(node.name?.value || ''), props});
+  }
+  return byBackend;
+}
+
+// The element that owns the topmost painted box at (x, y), document coordinates; -1 when nothing is painted there.
+function topmostAt(D, x, y) {
+  let best = -1, owner = -1;
+  for (let l = 0; l < D.layoutCount; l++) {
+    const b = D.bounds(l);
+    if (!b || x < b[0] || x > b[0] + b[2] || y < b[1] || y > b[1] + b[3]) continue;
+    const order = D.paint(l);
+    if (order > best) {best = order; owner = D.layout.nodeIndex[l];}
+  }
+  if (owner < 0) return -1;
+  return D.isElement(owner) ? owner : D.parent[owner];
+}
+
+const within = (D, i, root) => {
+  const p = D.path[i], prefix = D.path[root];
+  return p !== null && prefix !== null && (p === prefix || p.startsWith(prefix === '' ? '' : prefix + '.'));
+};
+
+// Is the topmost painted box at the centre of `i`'s box part of `i`'s subtree?
+function onTop(D, i) {
+  const box = D.bounds(D.layoutOf.get(i));
+  if (!box || box[2] < 20 || box[3] < 20) return false;
+  const owner = topmostAt(D, box[0] + box[2] / 2, box[1] + box[3] / 2);
+  return owner >= 0 && within(D, owner, i);
+}
+
+// Does the dialog keep the page behind it from being used? Probed just OUTSIDE its box: what is on top there must be the
+// dialog itself (a ::backdrop), or a positioned layer that is not one of its ancestors (a scrim). A cookie bar marked
+// aria-modal that leaves the page usable is not an overlay.
+function blocksPage(D, i) {
+  const box = D.bounds(D.layoutOf.get(i));
+  // Four probes, one on each side. At least two sides must have something painted, and every side that does must agree
+  // the page is covered: one stray layer next to a cookie bar is not a modal.
+  const probes = [[box[0] - 24, box[1] + box[3] / 2], [box[0] + box[2] / 2, box[1] - 24],
+    [box[0] + box[2] + 24, box[1] + box[3] / 2], [box[0] + box[2] / 2, box[1] + box[3] + 24]];
+  const html = D.bounds(D.layoutOf.get(D.parent[D.body]));
+  const pageWidth = html ? html[2] : 0;
+  const covers = (outer, inner) => outer && inner[0] >= outer[0] && inner[1] >= outer[1] &&
+    inner[0] + inner[2] <= outer[0] + outer[2] && inner[1] + inner[3] <= outer[1] + outer[3];
+  let judged = 0, largeScrim = false;
+  for (const [x, y] of probes) {
+    if (x < 0 || y < 0) continue;
+    const owner = topmostAt(D, x, y);
+    // Nothing painted, or only the page's own background (<html>, <body>: often a spot past the viewport): no evidence.
+    if (owner < 0 || owner === D.body || owner === D.parent[D.body]) continue;
+    judged++;
+    if (within(D, owner, i)) continue;
+    let scrim = false;
+    for (let at = owner, hops = 0; at >= 0 && hops < 3 && !scrim; at = D.parent[at], hops++) {
+      if (at === D.body || within(D, i, at)) break;   // the body, or an ancestor of the dialog: page content
+      scrim = ['absolute', 'fixed'].includes(D.style(D.layoutOf.get(at), 'position'));
+      const layer = D.bounds(D.layoutOf.get(at));
+      // A full-width fixed layer that covers the dialog's own box: the dimmed page behind a bottom sheet.
+      if (scrim && D.style(D.layoutOf.get(at), 'position') === 'fixed' && layer && pageWidth &&
+          layer[2] >= 0.9 * pageWidth && covers(layer, box)) largeScrim = true;
+    }
+    if (!scrim) return false;
+  }
+  // Two sides agreeing, or one side covered by a full-width fixed scrim under the whole dialog (a bottom sheet).
+  return judged >= 2 || (judged === 1 && largeScrim);
+}
+
+function findOverlay(D, axByBackend) {
+  const candidates = [];
+  const controlled = new Map();  // listbox id -> the expanded elements that control it (the combobox being typed into)
+  for (let i = 0; i < D.n; i++) {
+    if (!D.isElement(i)) continue;
+    const a = D.attrs(i);
+    if (a['aria-expanded'] !== 'true') continue;
+    for (const id of `${a['aria-controls'] || ''} ${a['aria-owns'] || ''}`.split(/\s+/)) {
+      if (!id) continue;
+      if (!controlled.has(id)) controlled.set(id, []);
+      controlled.get(id).push(i);
+    }
+  }
+  for (let i = 0; i < D.n; i++) {
+    if (!D.isElement(i) || D.path[i] === null) continue;
+    const a = D.attrs(i);
+    const node = axByBackend.get(D.backend[i]);
+    // An open <dialog> has the dialog role; one opened with showModal() sits in the top layer with the user agent's
+    // `position: fixed`, which a dialog opened with show() does not have. Both facts come from Blink, not the page's words.
+    const topLayerDialog = D.tagOf(i) === 'dialog' && 'open' in a && D.style(D.layoutOf.get(i), 'position') === 'fixed';
+    const role = node?.role || a.role || (D.tagOf(i) === 'dialog' && 'open' in a ? 'dialog' : '');
+    // Modal per the accessibility tree or the top layer (the rest of the page is inert), or an author's aria-modal that
+    // really blocks the page (blocksPage, judged below).
+    // The accessibility tree's `modal` is also set by an author's aria-modal: only the top layer is trusted as inert.
+    const inert = topLayerDialog || (node?.props?.modal === true && a['aria-modal'] !== 'true');
+    const modal = inert || a['aria-modal'] === 'true';
+    let kind = null;
+    if ((role === 'dialog' || role === 'alertdialog') && modal) kind = role;
+    else if (role === 'listbox' && a.id && controlled.has(a.id)) kind = 'listbox';
+    if (!kind) continue;
+    const box = D.bounds(D.layoutOf.get(i));
+    if (!box || area(box) === 0 || boxHidden(D, i, box)) continue;
+    candidates.push({i, kind, name: node?.name || a['aria-label'] || '', paint: D.paint(D.layoutOf.get(i)),
+      also: kind === 'listbox' ? controlled.get(a.id) : [], authorOnly: kind !== 'listbox' && !inert});
+  }
+  candidates.sort((x, y) => y.paint - x.paint);
+  // Each candidate costs passes over the whole layout: only the highest few in paint order are judged.
+  for (const c of candidates.slice(0, MAX_OVERLAY_CANDIDATES)) if (onTop(D, c.i) && (!c.authorOnly || blocksPage(D, c.i))) return c;
+  return null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Repeated cards
+// ---------------------------------------------------------------------------------------------
+
+function skeleton(D, i) {
+  const a = D.attrs(i);
+  const kids = D.children[i].filter(D.isElement);
+  const level1 = new Set(kids.map(D.tagOf));
+  const level2 = new Set();
+  for (const k of kids) for (const g of D.children[k]) if (D.isElement(g)) level2.add(D.tagOf(g));
+  return `${D.tagOf(i)}|${a.role || ''}|${[...level1].sort().join(',')}|${[...level2].sort().join(',')}`;
+}
+
+// `nodePaths`: the main-frame v2 nodes as [{index, path}]. Returns [{parent, items: [elementIndex...], members: Map(v2
+// index -> item number)}], outermost-first, never nested.
+function findGroups(D, nodePaths) {
+  const ancestors = new Set();
+  for (const {path} of nodePaths) {
+    const parts = path === '' ? [] : path.split('.');
+    for (let k = 0; k <= parts.length; k++) ancestors.add(parts.slice(0, k).join('.'));
+  }
+  const candidates = [];
+  for (const parentPath of ancestors) {
+    const parent = D.pathOf.get(parentPath);
+    if (parent === undefined) continue;
+    const kids = D.children[parent].filter(D.isElement);
+    if (kids.length < MIN_ITEMS) continue;
+    const bySignature = new Map();
+    for (const kid of kids) {
+      const box = D.bounds(D.layoutOf.get(kid));
+      if (!box || area(box) === 0 || boxHidden(D, kid, box)) continue;
+      const sig = skeleton(D, kid);
+      if (!bySignature.has(sig)) bySignature.set(sig, []);
+      bySignature.get(sig).push(kid);
+    }
+    for (const members of bySignature.values()) {
+      if (members.length < MIN_ITEMS) continue;
+      const widths = members.map(k => D.bounds(D.layoutOf.get(k))[2]).sort((x, y) => x - y);
+      const median = widths[Math.floor(widths.length / 2)];
+      const items = members.filter(k => Math.abs(D.bounds(D.layoutOf.get(k))[2] - median) <= 0.2 * Math.max(median, 1));
+      if (items.length < MIN_ITEMS) continue;
+      // Which v2 node falls in which item: the path segment just below the parent.
+      const itemOf = new Map(items.map((k, number) => [D.path[k], number]));
+      const members2 = new Map();
+      const depth = parentPath === '' ? 0 : parentPath.split('.').length;
+      for (const {index, path} of nodePaths) {
+        const parts = path === '' ? [] : path.split('.');
+        if (parts.length <= depth || parts.slice(0, depth).join('.') !== parentPath) continue;
+        const itemPath = parts.slice(0, depth + 1).join('.');
+        if (itemOf.has(itemPath)) members2.set(index, itemOf.get(itemPath));
+      }
+      const used = new Set(members2.values());
+      if (used.size < MIN_ITEMS) continue;
+      candidates.push({parentPath, items, members: members2, coverage: members2.size, depth});
+    }
+  }
+  candidates.sort((x, y) => y.coverage - x.coverage || x.depth - y.depth);
+  const chosen = [], taken = new Set();
+  for (const c of candidates) {
+    if (chosen.length >= MAX_GROUPS) break;
+    if ([...c.members.keys()].some(index => taken.has(index))) continue;  // nested in (or overlapping) a chosen group
+    chosen.push(c);
+    for (const index of c.members.keys()) taken.add(index);
+  }
+  return chosen;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Joining and annotating
+// ---------------------------------------------------------------------------------------------
+
+// Mutates `snapshot` (a v2 snapshot) and returns its `layout`. `paths`: Map(ref -> path) from collectSnapshot.
+function annotate(snapshot, paths, dom, ax, {redact = value => value, framePaths = new Map(), markerPaths = new Map()} = {}) {
+  const D = indexDocument(dom, 0);
+  if (D.body < 0) throw new Degraded('no_body');
+  const joined = [];
+  let mismatched = 0;
+  snapshot.nodes.forEach((node, index) => {
+    if (node.frame !== 0 || node.frame_host) return;
+    const path = paths.get(node.id);
+    if (typeof path !== 'string') return;
+    // Below a shadow host the two trees are ordered differently: not joinable, and not drift either.
+    for (const barrier of D.barriers) if (barrier === '' || path.startsWith(barrier + '.')) return;
+    const i = D.pathOf.get(path);
+    if (i === undefined || D.tagOf(i) !== node.tag) {mismatched++; return;}
+    joined.push({index, path, i});
+  });
+  if (joined.length + mismatched > 0 && mismatched / (joined.length + mismatched) > MAX_DRIFT) throw new Degraded('drift');
+  // 1. Hidden text out, hidden controls marked.
+  const drop = new Set();
+  let pruned = 0;
+  for (const {index, i} of joined) {
+    const node = snapshot.nodes[index];
+    if (node.id[0] === 't') {
+      if (node.text && textHidden(D, i)) {drop.add(index); pruned++;}
+    } else if (controlHidden(D, i)) node.lh = true;
+  }
+  // 2. Overlay.
+  const overlay = findOverlay(D, axIndex(ax));
+  let overlayOut = null;
+  if (overlay) {
+    // The overlay's subtree, plus (for a listbox) the combobox that opened it: the agent keeps seeing what it types into.
+    const prefixes = [overlay.i, ...overlay.also].map(i => D.path[i]).filter(p => p !== null);
+    const within = path => prefixes.some(prefix => path === prefix || path.startsWith(prefix === '' ? '' : prefix + '.'));
+    let inside = 0;
+    for (const {index, path} of joined) {
+      if (drop.has(index)) continue;
+      if (within(path)) {snapshot.nodes[index].ov = true; inside++;}
+    }
+    // What a frame inside the overlay holds (a sign-in form in a same-site iframe, a CAPTCHA's frame marker) belongs to
+    // it too: judged by the path of the main-frame <iframe> it sits in. Never for a cross-site frame's content (v2 does
+    // not inline it), only for its one marker node.
+    snapshot.nodes.forEach((node, index) => {
+      if (drop.has(index)) return;
+      const path = node.frame_host ? markerPaths.get(node.id) : node.frame !== 0 ? framePaths.get(node.frame) : undefined;
+      if (typeof path === 'string' && within(path)) node.ov = true;
+    });
+    if (inside) overlayOut = {role: overlay.kind, name: String(redact(String(overlay.name))).slice(0, 200)};
+    else for (const {index} of joined) delete snapshot.nodes[index].ov;
+  }
+  // 3. Cards.
+  const groups = findGroups(D, joined.filter(j => !drop.has(j.index)).map(({index, path}) => ({index, path})));
+  const groupsOut = groups.map((g, id) => {
+    for (const [index, item] of g.members) snapshot.nodes[index].cg = [id, item];
+    return {id, items: Math.min(g.items.length, 100_000)};
+  });
+  if (drop.size) snapshot.nodes = snapshot.nodes.filter((_, index) => !drop.has(index));
+  return {engine: 'v3', overlay: overlayOut, groups: groupsOut, pruned, degraded: null};
+}
+
+const withTimeout = (promise, ms) => new Promise((resolve, reject) => {
+  const timer = setTimeout(() => reject(new Degraded('timeout')), ms);
+  promise.then(value => {clearTimeout(timer); resolve(value);}, error => {clearTimeout(timer); reject(error);});
+});
+
+// The DOM snapshot, then the accessibility tree asked only about the document's dialogs (Accessibility.queryAXTree): the full
+// tree of a large page is hundreds of MB and only the dialogs' role, name and `modal` are needed. A query that fails
+// leaves the author's aria-modal, judged by blocksPage.
+async function capture(cdp, ms = CAPTURE_MS) {
+  return withTimeout((async () => {
+    const dom = await cdp.send('DOMSnapshot.captureSnapshot', {computedStyles: STYLES, includePaintOrder: true,
+      includeDOMRects: true, includeTextColorOpacities: true});
+    const ax = {nodes: []};
+    try {
+      const D = indexDocument(dom, 0);
+      const root = D.backend[0];   // the document: a top-layer dialog is not under <body> in the accessibility tree
+      if (Number.isInteger(root)) {
+        for (const role of ['dialog', 'alertdialog']) {
+          const found = await cdp.send('Accessibility.queryAXTree', {backendNodeId: root, role}).catch(() => ({nodes: []}));
+          for (const node of found.nodes || []) if (ax.nodes.length < 50) ax.nodes.push(node);
+        }
+      }
+    } catch { /* annotate() reports the document problem itself */ }
+    return [dom, ax];
+  })(), ms);
+}
+
+// GlassView: the semantic (v3) snapshot, what the agent sees through the glass.
+// Drop-in for hooks.snapshot when the session asked for v3. `opts` are collectSnapshot's (sameSite, secrets).
+async function collectGlassView(page, session, opts = {}) {
+  const paths = new Map(), framePaths = new Map(), markerPaths = new Map();
+  const snapshot = await v2.collectSnapshot(page, {...opts, paths, framePaths, markerPaths});
+  try {
+    // Cost first, before a single CDP call: a page v2 already had to cut, or one with very many elements, is not analysed.
+    if (snapshot.limited_by || snapshot.omitted) throw new Degraded('size');
+    const cdp = session && typeof session.cdp === 'function' ? await session.cdp() : null;
+    if (!cdp) throw new Degraded('no_cdp');
+    // Every node the renderer holds (text, closed shadow trees and other frames included): counted by Blink, out of the
+    // page's reach. A count that cannot be read is no green light (fail closed).
+    const counters = await withTimeout(cdp.send('Memory.getDOMCounters'), 1000).catch(() => null);
+    if (!counters || !Number.isFinite(counters.nodes) || counters.nodes > MAX_DOM_COUNTER_NODES) throw new Degraded('size');
+    const [dom, ax] = await capture(cdp, opts.captureMs ?? CAPTURE_MS);
+    const redact = opts.secrets ? v2.makeRedactor(opts.secrets) : (value => value);
+    snapshot.layout = annotate(snapshot, paths, dom, ax, {redact, framePaths, markerPaths});
+  } catch (error) {
+    // The v2 snapshot stands as it is; nothing above has touched it unless annotate() returned.
+    for (const node of snapshot.nodes) {delete node.lh; delete node.ov; delete node.cg;}
+    snapshot.layout = {engine: 'v3', overlay: null, groups: [], pruned: 0,
+      degraded: error instanceof Degraded ? error.kind : 'error'};
+  }
+  return snapshot;
+}
+
+module.exports = {collectGlassView, annotate, indexDocument, findOverlay, findGroups, textHidden, controlHidden, axIndex,
+  blocksPage, textBoxes, STYLES, LIMITS: {CAPTURE_MS, MAX_DOM_NODES, MAX_DOM_COUNTER_NODES, MAX_OVERLAY_CANDIDATES,
+    MAX_GROUPS, MIN_ITEMS, MAX_DRIFT}, Degraded};

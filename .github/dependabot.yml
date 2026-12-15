@@ -1,0 +1,89 @@
+# Dependabot: weekly version updates, grouped to keep the PR count low, plus security updates (which are raised
+# as soon as an advisory exists, outside this schedule and without the cooldown).
+#
+# Every update PR runs the same CI and security workflows as any other PR, including dependency-review. Merge a
+# dependency bump only when those are green; do not batch-merge on trust.
+#
+# `cooldown` waits a week before proposing a freshly published version, so a malicious release that is yanked within
+# days never reaches a PR. Security updates ignore the cooldown.
+#
+# Labels must exist in the repository (Issues > Labels): dependencies, python, javascript, docker, github_actions.
+# Dependabot creates its default ones on first use if they are missing.
+#
+# NOT covered by Dependabot, bump by hand (each is pinned by digest or version on purpose):
+#   * the scanner images in .github/workflows (actionlint, gitleaks, hadolint, osv-scanner) and `version:` of the
+#     Trivy steps in security.yml;
+#   * `version:` of setup-uv ("0.13.9") in the workflows.
+version: 2
+
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    labels: [dependencies, python]
+    groups:
+      python-routine:
+        applies-to: version-updates
+        update-types: [minor, patch]
+      python-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    labels: [dependencies, javascript]
+    groups:
+      # patchright and playwright must move together, and with the Playwright base image: the browser the base
+      # ships has to match the library version. After merging, move the image tag in scripts/setup-render.sh and the
+      # digest in both Dockerfiles, then rebuild (the PR checklist asks for it).
+      browser-stack:
+        applies-to: version-updates
+        patterns: ["patchright", "playwright", "playwright-core"]
+      npm-routine:
+        applies-to: version-updates
+        update-types: [minor, patch]
+        exclude-patterns: ["patchright", "playwright", "playwright-core"]
+      npm-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  # The Playwright base image is pinned by digest without a tag (FROM ${BASE_IMAGE} with an ARG default), which
+  # Dependabot may not be able to track. Where it can, it only proposes; the base, the playwright npm version and
+  # the tag in scripts/setup-render.sh are bumped together by hand. The Trivy image scan in security.yml is the
+  # signal that a base bump is due.
+  - package-ecosystem: docker
+    directory: /sandbox
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    cooldown:
+      default-days: 7
+    labels: [dependencies, docker]
+    groups:
+      docker-all:
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    labels: [dependencies, github_actions]
+    groups:
+      actions-all:
+        patterns: ["*"]

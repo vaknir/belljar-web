@@ -1,0 +1,34 @@
+ARG BASE_IMAGE=mcr.microsoft.com/playwright@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
+FROM ${BASE_IMAGE}
+WORKDIR /opt/app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force \
+ && rm -rf /usr/lib/node_modules/npm /usr/bin/npm /usr/bin/npx /root/.npm
+# npm installs the dependencies above and is never run again: it is removed, with its own bundled packages (tar,
+# undici, brace-expansion), which image scanners report. The OS packages with a published security fix the base
+# image does not have yet are upgraded in place (only these; the base stays pinned by digest). Remove a name here once
+# the base image ships the fix.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends --only-upgrade \
+      dbus=1.14.10-4ubuntu4.2 dbus-bin=1.14.10-4ubuntu4.2 dbus-daemon=1.14.10-4ubuntu4.2 \
+      dbus-session-bus-common=1.14.10-4ubuntu4.2 dbus-system-bus-common=1.14.10-4ubuntu4.2 \
+      dbus-user-session=1.14.10-4ubuntu4.2 libdbus-1-3=1.14.10-4ubuntu4.2 \
+      libc6=2.39-0ubuntu8.13 libc-bin=2.39-0ubuntu8.13 \
+ && apt-get clean && rm -rf /var/lib/apt/lists/*
+# Explicit browser install only; dependency lifecycle scripts stay disabled.
+RUN node node_modules/patchright/cli.js install chromium
+# Chromium's managed policy. It switches off speculative loading (speculation-rules prefetch, preconnect), which no
+# launch switch does, and the way past a certificate warning. Chrome for Testing reads /etc/opt/chrome_for_testing, not /etc/chromium. Root-owned and read-only: the browser's
+# user cannot change it. net_guard.cjs refuses to browse unless the running browser itself reports the preloading setting in effect,
+# so a Chromium update that looks elsewhere stops every start instead of silently browsing without it.
+COPY --chown=root:root sandbox/chromium-policy.json /etc/opt/chrome_for_testing/policies/managed/belljar.json
+RUN chmod 0444 /etc/opt/chrome_for_testing/policies/managed/belljar.json
+# Every module online.cjs can reach must be listed: snapshot.cjs requires visibility.cjs and
+# session.cjs (loaded only when the first host frame is session_start) requires the snapshot_v2, snapshot_v3,
+# session_guards and session_act modules. Append new .cjs here: a missing file fails at runtime.
+COPY sandbox/readiness.cjs sandbox/online.cjs sandbox/snapshot.cjs sandbox/visibility.cjs sandbox/snapshot_v2.cjs sandbox/snapshot_v3.cjs sandbox/session.cjs sandbox/session_guards.cjs sandbox/session_act.cjs sandbox/session_handoff.cjs sandbox/private_login.cjs sandbox/net_guard.cjs /opt/app/
+# Chrome for Testing writes crash metadata and caches even with a temporary profile.
+# Keep them in the container's existing per-run tmpfs on the read-only root.
+ENV XDG_CONFIG_HOME=/tmp/chrome-config XDG_CACHE_HOME=/tmp/chrome-cache
+USER pwuser
+ENTRYPOINT ["node", "/opt/app/online.cjs"]

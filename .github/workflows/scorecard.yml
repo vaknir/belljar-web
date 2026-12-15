@@ -1,0 +1,46 @@
+# OpenSSF Scorecard: a weekly, independent grade of the repository's security practices (pinned dependencies,
+# token permissions, branch protection, dependency updates, SECURITY.md, ...), uploaded to the Security tab.
+#
+# Kept in its own file on purpose. With `publish_results: true` Scorecard verifies the workflow and rejects it if it
+# has other jobs, top-level env/defaults, or shell steps in the Scorecard job; it also must not run on pull requests.
+# Publishing (the badge and the public scorecard.dev page) needs `id-token: write` and a PUBLIC repository, and the
+# SARIF upload needs code scanning. So the job is skipped on a private repository and runs by itself once it is public.
+# The condition skips only on a positive statement that the repository is private; where the event payload does not say
+# (it is not assumed that `schedule` carries `repository`), the job runs.
+name: Scorecard
+
+on:
+  branch_protection_rule:   # re-grade when someone changes branch protection
+  schedule:
+    - cron: "41 4 * * 2"    # Tuesdays 04:41 UTC
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  scorecard:
+    name: Scorecard analysis
+    if: github.event.repository.private != true && github.repository_visibility != 'private'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      security-events: write   # upload SARIF to code scanning
+      id-token: write          # publish results and the badge (OIDC, no secret involved)
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The default GITHUB_TOKEN cannot read branch-protection settings, so that one check may report "inconclusive"
+      # until a fine-grained read-only token is supplied. No token is configured here on purpose.
+      - uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
+        with:
+          results_file: results.sarif
+          results_format: sarif
+          publish_results: true
+      - uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        with:
+          sarif_file: results.sarif
+          category: scorecard
