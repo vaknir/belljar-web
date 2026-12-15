@@ -9,7 +9,7 @@ Belljar runs locally on macOS and Linux. Install [uv](https://docs.astral.sh/uv/
 
 ## Choose one distribution
 
-These commands target the upcoming 1.1.0 release. They require the corresponding packages to be published. Until then, use the [source quick start](https://github.com/vaknir/belljar-web#quick-start) with repository access.
+These commands target the upcoming 1.1.0 release. They require the corresponding packages to be published. Until then, use the [source quick start](https://github.com/vaknir/belljar-web#quick-start).
 
 ```sh
 uv tool install --python '>=3.13.15,<3.14' belljar-web==1.1.0

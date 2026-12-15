@@ -16,8 +16,8 @@ latest release (or on `main`) before reporting it.
 
 ## Reporting a vulnerability
 
-**Email [security@belljar.dev](mailto:security@belljar.dev) privately.** During the private preview,
-please keep vulnerability details out of issues, pull requests and discussions. If you are unsure whether a
+**Email [security@belljar.dev](mailto:security@belljar.dev) privately.** Please
+keep vulnerability details out of issues, pull requests and discussions. If you are unsure whether a
 bug has security implications, use this address. Omit credentials, cookies and personal data.
 
 A good report has:
