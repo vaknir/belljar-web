@@ -7,7 +7,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Security
 
-- Updated FastMCP to 4.2.9 and the development dependency filelock to 4.6.1 to address published advisories.
+- Updated FastMCP to 4.2.10 and the development dependency filelock to 4.6.1 to address published advisories.
 
 ### Added
 
