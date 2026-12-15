@@ -1,5 +1,5 @@
 {
-  "name": "@belljar/web",
+  "name": "belljar-web",
   "version": "1.1.0",
   "description": "Belljar Web local browser MCP launcher for macOS and Linux",
   "license": "Apache-2.0",

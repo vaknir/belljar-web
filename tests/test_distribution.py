@@ -227,7 +227,10 @@ def test_release_metadata_is_consistent():
     assert f"<!-- mcp-name: {info['name']} -->" in (root / "README.md").read_text()
     assert info["version"] == npm["version"] == manifest["version"] == runtime.VERSION
     assert manifest["protocol"] == session_limits.PROTOCOL_VERSION
-    assert {p["identifier"] for p in info["packages"]} == {"belljar-web", npm["name"]}
+    assert npm["name"] == "belljar-web"
+    assert {(p["registryType"], p["identifier"]) for p in info["packages"]} == {
+        ("pypi", "belljar-web"), ("npm", npm["name"])
+    }
     assert all(p["version"] == runtime.VERSION for p in info["packages"])
     assert "scripts" not in npm
 

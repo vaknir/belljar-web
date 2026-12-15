@@ -41,7 +41,7 @@ Choose one installer, select your client and keep the default `optimized` profil
 **npm**
 
 ```sh
-npx -y @belljar/web@1.1.0 setup
+npx -y belljar-web@1.1.0 setup
 ```
 
 **PyPI**

@@ -19,7 +19,7 @@ belljar doctor
 
 Other choices use the same wheel and create a private Python environment with uv on first launch.
 
-- For npm, run `npx -y @belljar/web@1.1.0 setup` or `npm install -g @belljar/web@1.1.0` and then `belljar setup`.
+- For npm, run `npx -y belljar-web@1.1.0 setup` or `npm install -g belljar-web@1.1.0` and then `belljar setup`.
 - For Homebrew, run `brew install vaknir/tap/belljar` and then `belljar setup`.
 - For Debian or Ubuntu, verify the downloaded file against the release checksums and run `sudo apt install ./belljar-web_1.1.0_all.deb`. The package expects Node.js 20+ from a package visible to apt.
 - On macOS, verify the package signature and open the notarized `belljar-1.1.0.pkg`. The installer places the launcher in `/usr/local/bin`.
@@ -72,4 +72,4 @@ Run `belljar setup --search` to start the optional local SearXNG service on 127.
 
 Belljar refuses unmanaged or edited entries. Review them first, then use `belljar install codex --replace` to take over an entry. `belljar uninstall codex` restores the replaced entry or removes a new one. `belljar uninstall` restores all managed clients. Other client settings are retained. Private backups and receipts under `~/.local/share/belljar-web` can contain credentials. Keep this directory private.
 
-After restoring clients, remove the launcher through its original package manager, for example `uv tool uninstall belljar-web`, `npm uninstall -g @belljar/web`, `brew uninstall belljar`, or `sudo apt remove belljar-web`. For the macOS package, inspect `pkgutil --files io.github.vaknir.belljar` and remove only its installed files. Runtime versions, browser images, backups, search state and connected accounts are retained. Disconnect accounts explicitly before removing the server.
+After restoring clients, remove the launcher through its original package manager, for example `uv tool uninstall belljar-web`, `npm uninstall -g belljar-web`, `brew uninstall belljar`, or `sudo apt remove belljar-web`. For the macOS package, inspect `pkgutil --files io.github.vaknir.belljar` and remove only its installed files. Runtime versions, browser images, backups, search state and connected accounts are retained. Disconnect accounts explicitly before removing the server.
