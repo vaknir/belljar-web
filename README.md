@@ -29,10 +29,10 @@ belljar setup
 belljar doctor
 ```
 
-**npm using the GitHub release archive**
+**npm**
 
 ```sh
-npm install -g https://github.com/vaknir/belljar-web/releases/download/v1.1.0/belljar-web-1.1.0.tgz
+npm install -g belljar-web@1.1.0
 belljar setup
 belljar doctor
 ```
