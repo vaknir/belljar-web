@@ -20,19 +20,25 @@ function prepare() {
   const dest = join(base, 'bootstrap', sha256);
   const ready = join(dest, 'ready');
   const binary = join(dest, 'bin', 'belljar');
-  if (!fs.existsSync(ready)) {
+  function installed() {
+    const marker = fs.lstatSync(ready, {throwIfNoEntry: false});
+    if (marker && !marker.isFile()) throw new Error('Invalid ready marker');
+    return Boolean(marker);
+  }
+  if (!installed()) {
     fs.mkdirSync(join(base, 'bootstrap'), {recursive: true, mode: 0o700});
     const lock = dest + '.lock';
     if (process.getuid() === 0) throw new Error('Run Belljar as your regular user');
     fs.mkdirSync(lock, {mode: 0o700});
     try {
+      if (installed()) return binary;
       function uv(...args) {
         const p = spawnSync('uv', ['--no-config', ...args], {stdio: ['ignore', 2, 2], timeout: 600000});
         if (p.error || p.status !== 0) throw new Error('Install uv and check the Python installation above');
       }
       uv('venv', '--allow-existing', '--python', '>=3.13.15,<3.14', dest);
       uv('pip', 'install', '--only-binary', ':all:', '--python', join(dest, 'bin', 'python'), file);
-      fs.writeFileSync(ready, '', {mode: 0o600});
+      fs.writeFileSync(ready, '', {flag: 'wx', mode: 0o600});
     } finally {
       fs.rmdirSync(lock);
     }

@@ -95,8 +95,13 @@ const safeHost = host => (typeof host === 'string' && /^[a-z0-9][a-z0-9._-]{0,25
 const CCTLD = '(?:[a-z]{2,3}|(?:com?|org|net|gov|edu)\\.[a-z]{2})';
 
 function domainRegex(domains, labels = []) {
-  const alt = [...domains.map(d => d.replace(/\./g, '\\.')), ...labels.map(l => `${l.replace(/\./g, '\\.')}\\.${CCTLD}`)].join('|');
-  return new RegExp(`(^|\\.)(${alt})$`);
+  function literalLabel(label) {
+    if (typeof label !== 'string' || !/^[a-z0-9-]{1,63}$/.test(label)) throw new TypeError('Invalid cookie label');
+    return label;
+  }
+  const names = domains.map(domain => domain.split('.').map(literalLabel).join('[.]'));
+  const variants = labels.map(label => `${literalLabel(label)}[.]${CCTLD}`);
+  return new RegExp(`^(?:.*[.])?(?:${names.concat(variants).join('|')})$`);
 }
 
 const SNAPSHOT_KEY = 'belljar.snapshot.v2';        // the isolated-world registry snapshot_v2.cjs keeps (secretEls lives there)

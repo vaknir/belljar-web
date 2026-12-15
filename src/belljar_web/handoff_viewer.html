@@ -402,6 +402,7 @@
     try { m = JSON.parse(event.data); } catch (e) { return; }
     if (!m || typeof m.t !== 'string') { return; }
     if (m.t === 'ready') {
+      if (!Number.isSafeInteger(m.arming_ms) || m.arming_ms < 0 || m.arming_ms > 60000) { return; }
       armedAt = Date.now() + m.arming_ms;
       applyState(m);
       setTimeout(updateControls, m.arming_ms + 20);
@@ -505,6 +506,10 @@
     if (!boot.private_credentials || !inputEnabled || ended) { return; }
     clearCredentials();
     if (m.status === 'offer') {
+      if (!Array.isArray(m.fields) || !m.fields.length || m.fields.length > 2 ||
+          !m.fields.every(function (field, i) {
+            return (field === 'username' || field === 'password') && m.fields.indexOf(field) === i;
+          })) { updateControls(); return; }
       credentialId = m.request_id;
       credentialFields = m.fields;
       setText($('credential-origin'), m.origin);
@@ -553,9 +558,8 @@
     e.preventDefault();
     if (!e.isTrusted || !inputEnabled || !credentialId) { return; }
     var values = {};
-    credentialFields.forEach(function (field) {
-      values[field] = $(field === 'username' ? 'credential-username' : 'credential-password').value;
-    });
+    if (credentialFields.indexOf('username') >= 0) { values.username = $('credential-username').value; }
+    if (credentialFields.indexOf('password') >= 0) { values.password = $('credential-password').value; }
     var request = credentialId;
     clearCredentials(); credentialsBusy = true; updateControls();
     credentialNote('Filling the approved page…');
