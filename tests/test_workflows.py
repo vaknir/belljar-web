@@ -259,3 +259,24 @@ def test_npm_publish_uses_an_explicit_local_archive():
     jobs = FILES['release.yml']['jobs']
     upload = jobs['npm']['steps'][-1]['run']
     assert 'npm publish --access public --provenance --ignore-scripts ./assets/*.tgz' in upload
+
+
+def test_provenance_and_offline_install_are_required_before_publication():
+    jobs = FILES['release.yml']['jobs']
+    draft = jobs['draft']
+    assert draft['environment'] == 'release' and draft['if'] == 'inputs.publish'
+    assert draft['permissions']['attestations'] == draft['permissions']['id-token'] == 'write'
+    steps = draft['steps']
+    sign = next(i for i, s in enumerate(steps) if s.get('uses', '').startswith('actions/attest@'))
+    assert steps[sign]['with']['subject-path'] == 'assets/*'
+    assert 'sha256sum' in steps[sign - 1]['run']
+    assert 'gh release create' in steps[sign + 1]['run']
+    assert 'bundle-path' in steps[sign + 1]['env']['BUNDLE']
+    assert 'npm ci --offline --ignore-scripts' in json.dumps(jobs['packages'])
+
+
+def test_text_properties_run_under_the_existing_ci_gate():
+    job = FILES['ci.yml']['jobs']['python']
+    check = next(s for s in job['steps'] if 'fuzz/text.py' in s.get('run', ''))
+    assert '--require-hashes' in check['run'] and '-runs=' in check['run']
+    assert 'python' in FILES['ci.yml']['jobs']['ci-ok']['needs']
