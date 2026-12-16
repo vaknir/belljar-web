@@ -35,6 +35,7 @@ from .session_limits import (
 )
 
 # Main settings
+READER = 'BELLJAR_READER'
 SESSIONS = 'BELLJAR_SESSIONS'
 LOGIN = 'BELLJAR_LOGIN'
 SECRET_DIR = 'BELLJAR_SECRET_DIR'
@@ -60,7 +61,7 @@ SITE_NAVIGATE = 'BELLJAR_SITE_NAVIGATE'
 SESSION_MAX_S = 'BELLJAR_SESSION_MAX_S'
 SESSION_MAX_REQUESTS = 'BELLJAR_SESSION_MAX_REQUESTS'
 
-KNOWN = frozenset({SESSIONS, LOGIN, SECRET_DIR, PACK_DIR, TAILSCALE_PHONE, SESSION_SLOTS, SESSION_IDLE_S, SESSION_AUTH_MODE,
+KNOWN = frozenset({READER, SESSIONS, LOGIN, SECRET_DIR, PACK_DIR, TAILSCALE_PHONE, SESSION_SLOTS, SESSION_IDLE_S, SESSION_AUTH_MODE,
                    CONNECTIONS, CONNECTION_DIR, CONNECTION_KEY_FILE, HANDOFF_CREDENTIALS, PREFER_ELICITATION,
                    HANDOFF_PAYMENT, COMPACT, TEXT_ONLY, ADAPTIVE_READY, SNAPSHOT_V3, SITE_TOOLS, SITE_NAVIGATE, SESSION_MAX_S,
                    SESSION_MAX_REQUESTS})
@@ -143,6 +144,7 @@ class Settings:
     connection_dir: str | None = field(default=None, repr=False)
     connection_key_file: str | None = field(default=None, repr=False)
     snapshot_v3: bool = False
+    reader: bool = False
     compact: bool = False
     text_only: bool = False
     adaptive_ready: bool = False
@@ -274,6 +276,7 @@ def load(env: Mapping[str, str] | None = None, *, platform: str | None = None) -
     handoff_payment = flag(HANDOFF_PAYMENT)
     connections = flag(CONNECTIONS)
     snapshot_v3 = flag(SNAPSHOT_V3)
+    reader = flag(READER)
     compact = flag(COMPACT)
     text_only = flag(TEXT_ONLY)
     adaptive_ready = flag(ADAPTIVE_READY)
@@ -307,6 +310,7 @@ def load(env: Mapping[str, str] | None = None, *, platform: str | None = None) -
     if not problems:
         handoff = LOGIN_HANDOFF in methods
         needs = (
+            (READER, reader and sessions, f'cannot be combined with {SESSIONS}=1.'),
             (LOGIN, bool(methods) and not sessions, f'requires {SESSIONS}=1.'),
             (SECRET_DIR, secret_dir is not None and not sessions, f'requires {SESSIONS}=1.'),
             (PACK_DIR, pack_dir is not None and not sessions, f'requires {SESSIONS}=1.'),
@@ -341,7 +345,7 @@ def load(env: Mapping[str, str] | None = None, *, platform: str | None = None) -
                     prefer_elicitation=prefer_elicitation, handoff_credentials=handoff_credentials,
                     handoff_payment=handoff_payment,
                     connections=connections, connection_dir=connection_dir, connection_key_file=connection_key_file,
-                    compact=compact, text_only=text_only, adaptive_ready=adaptive_ready,
+                    reader=reader, compact=compact, text_only=text_only, adaptive_ready=adaptive_ready,
                     snapshot_v3=snapshot_v3, site_tools=site_tools, site_navigate=site_navigate, session_max_s=session_max_s,
                     session_max_requests=session_max_requests)
 

@@ -62,6 +62,19 @@ def _brief(result):
     result.pop("timings", None)
 
 
+def needs_render(page, links, find):
+    """A requested passage or destination can be absent even on a text-rich shell."""
+    if page.get("_dynamic"):
+        return True
+    if not page.get("_scripted"):
+        return False
+    if find:
+        return re.search(re.escape(find), page["markdown"], re.IGNORECASE) is None
+    if links is not None:
+        return not any(links.casefold() in label.casefold() for label, _ in page["_links"])
+    return False
+
+
 def excerpt(url, token, offset, links, find, details=False):
     entry = _pages.get(token)
     if not entry or entry[0] != url:

@@ -345,3 +345,19 @@ def test_default_client_configs_enable_only_public_navigation(modules, capsys):
     for option in ("handoff", "connections", "prompt", "payment"):
         with pytest.raises(ValueError, match="advanced"):
             clients.profile("optimized", **{option: True})
+
+
+def test_reader_setup_skips_docker(modules, monkeypatch):
+    cli, clients, setup, rt = modules
+    monkeypatch.setattr(rt, "INSTALLED", False)
+    monkeypatch.setattr(setup.shutil, "which", lambda name: None if name == "docker" else "/usr/bin/" + name)
+    monkeypatch.setattr(setup.subprocess, "check_output", lambda *a, **kw: "24")
+    monkeypatch.setattr(setup, "browser", lambda *a: pytest.fail("started Docker"))
+    calls = []
+    monkeypatch.setattr(setup, "helpers", lambda: calls.append("helpers"))
+    cli._execute(cli.parser().parse_args(["setup","--prepare-only","--profile","reader","--skip-feed"]))
+    assert calls == ["helpers"]
+    env = clients.profile("reader")
+    assert config.load(env).reader and not config.load(env).sessions
+    with pytest.raises(config.ConfigError):
+        config.load({**env, config.SESSIONS: "1"})

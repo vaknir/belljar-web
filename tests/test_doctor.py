@@ -94,3 +94,13 @@ def test_check_retire_feed_handles_missing_and_fresh(tmp_path):
     now = datetime(2026, 11, 23, 12, 0, tzinfo=UTC).timestamp()
     assert doctor.check_retire_feed(tmp_path, now=now).status == "ok"
     assert doctor.check_retire_feed(tmp_path, now=now + 8 * 86400).status == "warn"
+
+
+def test_reader_doctor_skips_browser_and_generates_static_config(monkeypatch, capsys):
+    monkeypatch.setattr(doctor, "check_docker", lambda *a: pytest.fail("Docker probe"))
+    monkeypatch.setattr(doctor, "check_searxng", lambda: pytest.fail("search probe"))
+    doctor.main(["--reader", "--json"])
+    report = json.loads(capsys.readouterr().out)
+    env = report["mcp_config"]["mcpServers"]["belljar_web"]["env"]
+    assert config.load(env).reader and not config.load(env).sessions
+    assert not {"docker","sandbox_image","searxng"} & {c["name"] for c in report["checks"]}

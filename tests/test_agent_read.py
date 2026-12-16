@@ -214,3 +214,71 @@ def test_auto_does_not_reload_a_long_article_for_a_secondary_table():
     assert to_markdown(table, URL, True)["_dynamic"]
     article = "<main><p>" + "Long article paragraph. " * 80 + "</p>" + table + "</main>"
     assert not to_markdown(article, URL, True)["_dynamic"]
+
+
+async def test_auto_retries_only_for_missing_requested_evidence(monkeypatch):
+    from belljar_web import server
+
+    html = (
+        "<main>" + "Visible article " * 50 + "<script src='/bundle.js'></script></main>"
+    )
+    calls = []
+
+    async def static(url, compact):
+        return {"status": "ok", "source_url": url, **to_markdown(html, url, compact)}
+
+    async def live(url, compact):
+        calls.append(url)
+        loaded = html.replace("</main>", "<a href='/new'>Late detail</a></main>")
+        return {"status": "ok", "source_url": url, **to_markdown(loaded, url, compact)}
+
+    monkeypatch.setattr(server, "page", static)
+    monkeypatch.setattr(server, "render_page", live)
+    hit = await server.agent_fetch(URL, mode="auto", find="Visible article")
+    assert hit["found"] and not calls
+    assert (await server.agent_fetch(URL, mode="auto", find="Late detail"))["found"]
+    assert (await server.agent_fetch(URL, mode="auto", links="Late detail"))[
+        "matched_links"
+    ] == 1
+    assert not (
+        await server.agent_fetch(URL, snapshot=hit["snapshot"], find="Late detail")
+    )["found"]
+    assert calls == [URL, URL]
+
+
+def test_busy_region_on_mixed_page():
+    html = (
+        "<main>"
+        + "Static section " * 40
+        + '<div aria-busy="true">Loading</div><script src="/app.js"></script></main>'
+    )
+    assert to_markdown(html, URL, True)["_dynamic"]
+    assert not to_markdown(
+        html.replace('aria-busy="true"', 'hidden aria-busy="true"'), URL, True
+    )["_dynamic"]
+
+
+async def test_reader_cannot_render(monkeypatch):
+    from belljar_web import server
+
+    async def page(url, compact):
+        return {
+            "status": "ok",
+            "source_url": url,
+            **to_markdown("<script src='app'></script>", url, compact),
+        }
+
+    monkeypatch.setattr(server, "page", page)
+    monkeypatch.setattr(server, "render_page", lambda *a: 1 / 0)
+    result = await server.static_read(URL)
+    assert result["rendering"] == "static" and result["may_need_javascript"]
+
+
+def test_auto_recognizes_header_only_ajax_table_without_site_selectors():
+    intro = "<p>" + "A fully readable introduction. " * 20 + "</p>"
+    table = "<table><thead><tr><th>Name</th><th>Office</th></tr></thead><tbody></tbody></table>"
+    script = "<script src='/list.js'></script>"
+    assert to_markdown(intro + table + script, URL, True)["_dynamic"]
+    filled = table.replace("<tbody>", "<tbody><tr><td>Ann</td><td>London</td></tr>")
+    assert not to_markdown(intro + filled + script, URL, True)["_dynamic"]
+    assert not to_markdown(intro + table, URL, True)["_dynamic"]

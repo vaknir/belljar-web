@@ -7,6 +7,19 @@ Your agent uses a disposable browser separate from your personal browser. [Watch
 
 Belljar runs locally on macOS and Linux. Install [uv](https://docs.astral.sh/uv/), Node.js 24 with npm and Docker first. Start Docker as your regular user. The Python host talks to the isolated Chromium container over standard input and output. No Docker socket goes into the browser.
 
+## Static Reader preview from source
+
+For text, links and local follow-up queries without Docker, use the development checkout with uv, Node.js 24 and npm. This option is not available in the 1.1.1 packages below. Close your client before setup and restart it afterwards.
+
+```sh
+uv sync --frozen
+.venv/bin/belljar setup --profile reader --client codex --dry-run
+.venv/bin/belljar setup --profile reader --client codex
+.venv/bin/belljar doctor --reader
+```
+
+Reader exposes static `fetch` and the optional search interface. Reader setup does not start a search engine. Page JavaScript, interactive sessions and sign-in are unavailable. A `may_need_javascript` hint means a static read may be insufficient. Its absence cannot guarantee completeness. To switch to Chromium, start Docker and run setup again with the optimized profile. Review the proposed client entry before using `--replace`.
+
 ## Choose one distribution
 
 Install Belljar Web 1.1.1 with uv or npm. For a source checkout, see the [source instructions](https://github.com/vaknir/belljar-web#quick-start). Use one installation method per machine.

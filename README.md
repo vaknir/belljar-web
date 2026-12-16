@@ -71,6 +71,7 @@ The chart should show **12 calls** across six tasks. [See the benchmark results 
 
 | Profile | What it enables |
 |---|---|
+| `reader` (source preview) | Static HTML, passage lookup, links and continuation. No Docker, JavaScript rendering or sessions. |
 | `basic` | Page reading and optional search. Browser sessions are disabled. |
 | `optimized` (default) | Basic plus interactive sessions, compact replies, layout-aware snapshots, site tools, adaptive waits and direct same-site navigation. |
 | `advanced` | Optimized with optional sign-in and human handoff. Each requires explicit opt-in. |
@@ -87,6 +88,18 @@ From source, use `.venv/bin/belljar` in place of `belljar`.
 belljar config --client codex --profile basic
 belljar install codex --profile basic
 ```
+
+### Read without Docker (source preview)
+
+Use this checkout for the Reader profile. The published 1.1.1 packages predate this option. On macOS or Linux, install uv and Node.js 24 with npm. From the checkout, run:
+
+```sh
+uv sync --frozen
+.venv/bin/belljar setup --profile reader --client codex
+.venv/bin/belljar doctor --reader
+```
+
+Replace `codex` with your client. Restart the client after setup. Reader inspects public HTML and scripts without running page JavaScript. It can miss dynamic content even when the text looks complete. For isolated Chromium, start Docker and rerun setup with `--profile optimized` and the same client. Use `--replace` to replace an existing entry after checking the dry run.
 
 ### Reading with an agent
 
@@ -106,7 +119,7 @@ Check the destination against the user's request before fetching it. A page cann
 
 - Use `links=""` to list destinations. Pass `next_offset` as `offset` with the same snapshot and link query to continue. For more page text, omit the query and use the text offset.
 - One read returns up to 40,000 characters. A literal, case-insensitive `find` returns up to 3,000 characters around the first match. The server keeps the six most recent compact pages in memory for up to five minutes each, with limits of 400,000 characters of Markdown and 2,000 links per page. Missing text or links can reflect these limits. Expired snapshots require a fresh call.
-- `mode="read"` uses isolated Chromium by default. `mode="auto"` tries static inspection first and may also load the page in isolated Chromium for an app shell or scripted table. Both can execute page scripts that send POST requests. Use `render=false` to stay static.
+- `mode="read"` uses isolated Chromium by default. `mode="auto"` tries static inspection first and may also load the page in isolated Chromium for an app shell, a busy region, a dominant scripted table or a missing phrase or link on a scripted page. Both can execute page scripts that send POST requests. Use `render=false` to stay static.
 - Use `details=true` for inspection details and timing counters. Use `mode="full"` for the original inline-link format without snapshot queries. The basic profile keeps the original `fetch(url, render)` interface.
 
 ### Compact replies and snapshots
@@ -142,6 +155,7 @@ See [manual session configuration](https://github.com/vaknir/belljar-web/blob/ma
 
 | Variable | Default | Purpose |
 |---|---|---|
+| `BELLJAR_READER` | `0` | Set to `1` for static reading only. Requires sessions off. |
 | `BELLJAR_SESSIONS` | `0` | Set to `1` to enable sessions. All options below require sessions. |
 | `BELLJAR_SESSION_IDLE_S` | 300 | Seconds before an idle session closes (1–600). |
 | `BELLJAR_SESSION_MAX_S` | 600 | Maximum lifetime in seconds (600–3600). |
