@@ -179,9 +179,11 @@ async def static_read(url: str, snapshot: str = "", offset: int = 0, links: str 
 
 
 async def research(url: str, query: str = "", action: Literal["read", "find", "links", "follow"] = "read",
-                   snapshot: str = "", offset: int = 0) -> dict:
+                   snapshot: str = "", offset: int = 0, refresh: bool = False) -> dict:
     """Start here to open and read a public page, including JavaScript pages, without a session.
-    Pass url alone for a short read, or query for a literal passage.
+    Pass url alone for a fresh short read. Use a literal query to find a passage.
+    Queries and link lists reuse the same URL for 30 seconds unless refresh=true.
+    Use action="links" with the label to get a destination directly. Avoid repeated reads.
 
     action="links" lists destinations matching query. Read a returned URL directly, or use
     action="follow" with the original url, snapshot and exact link label as query for a unique
@@ -190,6 +192,8 @@ async def research(url: str, query: str = "", action: Literal["read", "find", "l
     profiles try static HTML first, then isolated Chromium for likely dynamic content. Scripts
     may POST. Reader only reads static HTML.
     """
+    if refresh and snapshot:
+        return {"status": "blocked", "reason": "For a fresh read omit snapshot and offset."}
     if len(query) > 300 or (action == "find" and not query.strip()):
         return {"status": "blocked", "reason": "Provide a literal query of 1 to 300 characters."}
     if action == "follow":
@@ -198,9 +202,18 @@ async def research(url: str, query: str = "", action: Literal["read", "find", "l
             return {"status": "blocked", "reason": "Use action=links, then read the selected URL directly. "
                     "Follow needs the original url, snapshot and one exact same-origin link label."}
         url, snapshot, query = target, "", ""
-    return await agent_fetch(url, render=not SETTINGS.reader, mode="auto", snapshot=snapshot, offset=offset,
-                             links=query if action == "links" else None,
-                             find="" if action == "links" else query, max_chars=3600)
+    reused = False
+    if not snapshot and not refresh and not offset and (query or action == "links"):
+        snapshot = reader.recent_research(url)
+        reused = bool(snapshot)
+    result = await agent_fetch(url, render=not SETTINGS.reader, mode="auto", snapshot=snapshot, offset=offset,
+                               links=query if action == "links" else None,
+                               find="" if action == "links" else query, max_chars=3600)
+    if not snapshot and result.get("status") == "ok":
+        reader.mark_research(result.get("snapshot"))
+    if reused:
+        result["reused_snapshot"] = True
+    return result
 
 
 if SETTINGS.compact or SETTINGS.reader:

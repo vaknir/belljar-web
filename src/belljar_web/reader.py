@@ -4,6 +4,7 @@ import asyncio
 import re
 import secrets
 from collections import Counter, OrderedDict
+from time import monotonic
 from urllib.parse import urlsplit
 
 from .outbound import markdown_line
@@ -21,6 +22,21 @@ def remember(url, result):
     _pages[token] = (url, result)
     asyncio.get_running_loop().call_later(TTL, _pages.pop, token, None)
     return token
+
+
+def mark_research(token):
+    entry = _pages.get(token)
+    if entry:
+        entry[1]["_research_time"] = monotonic()
+
+
+def recent_research(url):
+    """Only the newest successful research read of this exact URL in this stdio process."""
+    for token, (original, page) in reversed(_pages.items()):
+        if original == url:
+            stamp = page.get("_research_time")
+            return token if stamp is not None and 0 <= monotonic() - stamp < 30 else ""
+    return ""
 
 
 def _brief(result):

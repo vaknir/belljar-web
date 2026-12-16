@@ -121,3 +121,52 @@ async def test_research_preserves_static_code_and_renders_dynamic_tables(monkeyp
     assert "example: 123" in (await server.research(URL))["markdown"]
     assert "Lisbon" in (await server.research(URL + "table"))["markdown"]
     assert calls == [URL + "table"]
+
+
+async def test_research_reuses_only_recent_exact_queries_and_refreshes(monkeypatch):
+    from collections import OrderedDict
+
+    from belljar_web import reader
+
+    monkeypatch.setattr(reader, "_pages", OrderedDict())
+    now = [100.0]
+    monkeypatch.setattr(reader, "monotonic", lambda: now[0])
+    calls = []
+
+    async def static(url, compact):
+        calls.append(url)
+        return {
+            "status": "ok",
+            "source_url": url,
+            "markdown": f"answer {len(calls)}",
+            "_links": [("Chapter", URL + "chapter")],
+        }
+
+    monkeypatch.setattr(server, "page", static)
+    first = await server.research(URL)
+    cached = await server.research(URL, query="answer")
+    assert cached["snapshot"] == first["snapshot"] and cached["reused_snapshot"]
+    assert (
+        "answer 1" in cached["markdown"]
+        and "<untrusted_page_evidence" in cached["markdown"]
+    )
+    assert (await server.research(URL, action="links"))["matched_links"] == 1
+    assert len(calls) == 1
+    assert (
+        "answer 2" in (await server.research(URL + "?q=2", query="answer"))["markdown"]
+    )
+    assert (
+        "answer 3"
+        in (await server.research(URL, query="answer", refresh=True))["markdown"]
+    )
+    assert "answer 3" in (await server.research(URL, query="answer"))["markdown"]
+    now[0] += 31
+    assert "answer 4" in (await server.research(URL, query="answer"))["markdown"]
+    assert "answer 5" in (await server.research(URL))["markdown"]
+    assert (await server.research(URL, snapshot=first["snapshot"], refresh=True))[
+        "status"
+    ] == "blocked"
+    assert (await server.research(URL, snapshot="invalid", query="answer"))[
+        "status"
+    ] != "ok"
+    assert len(calls) == 5

@@ -110,6 +110,8 @@ Replace `codex` with your client. Restart the client after setup. Reader inspect
 {"url":"https://docs.python.org/3/tutorial/","action":"links","query":"Control Flow"}
 ```
 
+For 30 seconds, research queries and link lists can reuse a recent read of the exact same URL in this server process. Check `reused_snapshot` and pass `refresh=true` without a snapshot when you need current evidence. A URL-only read always reloads.
+
 Check the returned destination against the task, then call `research` with the selected URL. For one exact same-origin HTTPS label, you can also pass `action="follow"`, the original URL, the original snapshot token and the label as `query`. This loads a new page. Reader stays static. For research, browser profiles try static HTML first and use disposable Chromium when the page looks dynamic. See the [tool reference](docs/tools.md) for local follow-ups.
 
 With Reader and the optimized and advanced profiles, `fetch` keeps link labels in the text and returns destinations on request. Ask for a passage directly when you know a phrase on the page.
