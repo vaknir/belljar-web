@@ -20,21 +20,21 @@ Belljar blocks requests to private network addresses.
 
 On macOS or Linux, install [uv](https://docs.astral.sh/uv/) and Node.js 24 with npm. For isolated Chromium, install and start Docker. For static sites, [use Reader without Docker](#read-without-docker).
 
-Choose one installer, select your client and keep the default `optimized` profile.
+Choose one installer. Replace `codex` with your client and keep the default `optimized` profile.
 
 **PyPI**
 
 ```sh
-uv tool install --python '>=3.13.15,<3.14' belljar-web==1.2.0
-belljar setup
+uv tool install --python '>=3.13.15,<3.14' belljar-web==1.3.0
+belljar setup --client codex --profile optimized
 belljar doctor
 ```
 
 **npm**
 
 ```sh
-npm install -g belljar-web@1.2.0
-belljar setup
+npm install -g belljar-web@1.3.0
+belljar setup --client codex --profile optimized
 belljar doctor
 ```
 
@@ -61,9 +61,9 @@ sh scripts/setup-online.sh
 
 Restart your client and try this prompt with the default profile.
 
-> Use Belljar to open https://belljar.dev/, switch the benchmark chart to Calls, and tell me how many calls Belljar made.
+> Use Belljar to read https://example.com/ and give me the heading and source URL.
 
-The chart should show **12 calls** across six tasks. [See the benchmark results and limitations](https://github.com/vaknir/belljar-web/blob/main/docs/benchmarks.md).
+Expect **Example Domain** and the link. Then try “Read the Python tutorial at https://docs.python.org/3/tutorial/, follow Data Structures and find the recommended queue type.” Expect **collections.deque**. [See the benchmark results and limitations](https://github.com/vaknir/belljar-web/blob/main/docs/benchmarks.md).
 
 ## Configuration
 
@@ -76,11 +76,11 @@ The chart should show **12 calls** across six tasks. [See the benchmark results 
 | `optimized` (default) | Basic plus interactive sessions, compact replies, layout-aware snapshots, site tools, adaptive waits and direct same-site navigation. |
 | `advanced` | Optimized with optional sign-in and human handoff. Each requires explicit opt-in. |
 
-Upgrading from 1.1.0? After installing 1.2.0, rerun `belljar install codex --profile optimized` for your client and restart it to enable same-site navigation. Existing client settings stay unchanged until you reconfigure them.
+Upgrading from an earlier release? After installing 1.3.0, rerun `belljar install codex --profile optimized` for your client and restart it to enable same-site navigation. Existing client settings stay unchanged until you reconfigure them.
 
-**Try your first read.** Reopen the client and ask it to “Use Belljar to read https://example.com/ and give me the heading and source URL.” Expect **Example Domain** and the link. If the tool is missing, run `belljar status --json` and check the client entry. Run `belljar doctor` for the browser or `belljar doctor --reader` for Reader.
+If the tool is missing, run `belljar status --json` and check the client entry. Run `belljar doctor` for the browser or `belljar doctor --reader` for Reader.
 
-**Search is optional.** Enable SearXNG with `belljar setup --search` or follow the [source instructions](https://github.com/vaknir/belljar-web/blob/main/docs/development.md#running-from-source).
+**Search is optional.** Enable SearXNG with `belljar setup --prepare-only --search` or follow the [source instructions](https://github.com/vaknir/belljar-web/blob/main/docs/development.md#running-from-source).
 Without it, `web_search` returns `unavailable`. Reading and browsing still work.
 
 To switch profiles, preview the configuration with `config`, apply it with `install`, then restart your client.

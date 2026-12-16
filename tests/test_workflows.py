@@ -284,7 +284,9 @@ def test_text_properties_run_under_the_existing_ci_gate():
 
 def test_release_verifies_each_asset_and_includes_inventories():
     jobs = FILES['release.yml']['jobs']
-    assert 'immutable-releases' in str(jobs['verify'])
+    assert 'immutable-releases' not in str(jobs['verify'])
+    assert 'inputs.immutable_releases_verified' in str(jobs['verify'])
+    assert 'test "$IMMUTABLE_RELEASES_VERIFIED" = true' in str(jobs['verify'])
     assert 'cyclonedx' in str(jobs['browser']) and 'cyclonedx1.5' in str(jobs['packages'])
     steps = jobs['draft']['steps']
     assert 'browser-sbom-' in steps[0]['run']

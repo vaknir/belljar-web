@@ -326,6 +326,9 @@ def soup_to_markdown(soup, url, compact=False):
                                {"", "module", "text/javascript", "application/javascript"}
                                for node in soup.find_all("script"))
     busy = []
+    # Remember structural DocBook markers before dropping all attributes.
+    sections = soup.select("div.sect1, div.chapter, div.refentry", limit=2) if compact else []
+    doc = sections[0] if len(sections) == 1 and sections[0].select_one(".titlepage") else None
     for tag in soup(["script", "style", "iframe", "object", "embed", "form", "input", "button", "img", "svg", "link", "meta", "template"]):
         tag.decompose()
     for node in list(soup.find_all(True)):
@@ -352,6 +355,8 @@ def soup_to_markdown(soup, url, compact=False):
     # A list of article cards is a collection, not a single story.
     articles = soup.find_all("article", limit=2)
     body = soup.find("main") or (articles[0] if len(articles) == 1 else None) or soup.body or soup
+    if doc is not None and doc.parent is not None and body is soup.body and not articles:
+        body = doc
     links = {}
     omitted = False
     if compact:
@@ -360,7 +365,9 @@ def soup_to_markdown(soup, url, compact=False):
         # main (e.g. a book sidebar). Never mix that extra text into the article.
         def anchors():
             yield from body.find_all("a", href=True)
-            if body.name in {"main", "article"}:
+            if body is doc:
+                yield from soup.find_all("a", href=True)
+            elif body.name in {"main", "article"}:
                 # Article hrefs have already been popped, including nested navs.
                 yield from soup.select("nav a[href], aside a[href]")
 

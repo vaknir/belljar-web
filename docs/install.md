@@ -23,21 +23,21 @@ Reader exposes static `fetch` and the optional search interface. Reader setup do
 
 ## Choose one distribution
 
-Install Belljar Web 1.2.0 with uv or npm. For a source checkout, see the [source instructions](https://github.com/vaknir/belljar-web#quick-start). Use one installation method per machine.
+Install Belljar Web 1.3.0 with uv or npm. For a source checkout, see the [source instructions](https://github.com/vaknir/belljar-web#quick-start). Use one installation method per machine.
 
 ```sh
-uv tool install --python '>=3.13.15,<3.14' belljar-web==1.2.0
-belljar setup
+uv tool install --python '>=3.13.15,<3.14' belljar-web==1.3.0
+belljar setup --client codex --profile optimized
 belljar doctor
 ```
 
 Other choices use the same wheel and create a private Python environment with uv on first launch.
 
-- For npm, run `npm install -g belljar-web@1.2.0` and then `belljar setup`.
-- For Debian or Ubuntu, verify the downloaded file against the release checksums and run `sudo apt install ./belljar-web_1.2.0_all.deb`. The package expects Node.js 20+ from a package visible to apt.
-- For a portable copy, verify and extract `belljar-1.2.0.tar.gz` and run `./belljar-1.2.0/belljar.cjs setup`.
+- For npm, run `npm install -g belljar-web@1.3.0` and then `belljar setup --client codex --profile optimized`.
+- For Debian or Ubuntu, verify the downloaded file against the release checksums and run `sudo apt install ./belljar-web_1.3.0_all.deb`. The package expects Node.js 20+ from a package visible to apt.
+- For a portable copy, verify and extract `belljar-1.3.0.tar.gz` and run `./belljar-1.3.0/belljar.cjs setup --client codex`.
 
-Run setup without sudo. Pick the clients you want to change. Standard browser setup downloads the release's browser by digest, checks the protocol in isolation, installs the locked JS helpers with npm lifecycle scripts disabled, then downloads the public Retire.js feed. Run setup again to refresh the feed within seven days. Use `--skip-feed` if offline and accept reduced script analysis. Without a preinstalled image, npm packages and Python dependencies, setup still needs internet access.
+Run setup without sudo. Replace `codex` with your client. Use `--prepare-only` to download dependencies without configuring a client. Standard browser setup downloads the release's browser by digest, checks the protocol in isolation, installs the locked JS helpers with npm lifecycle scripts disabled, then downloads the public Retire.js feed. Run setup again to refresh the feed within seven days. Use `--skip-feed` if offline and accept reduced script analysis. Without a preinstalled image, npm packages and Python dependencies, setup still needs internet access.
 
 ## Clients and profiles
 
@@ -84,11 +84,11 @@ only if the client reads text exclusively. See [response examples](https://githu
 
 Advanced options require explicit selection. `--handoff` enables a human step, `--handoff --payment` allows manual payment handoff, and `--connections` or `--prompt` require macOS. Review the security documentation before enabling them. Existing environment variables inherited from a client still apply.
 
-Run `belljar setup --search` to start the optional local SearXNG service on 127.0.0.1 port 9727. Skip it if another service is already there. Stop this installation's search with `docker compose -p belljar-installed -f ~/.local/share/belljar-web/search/compose.yml down`.
+Run `belljar setup --prepare-only --search` to start the optional local SearXNG service on 127.0.0.1 port 9727. Skip it if another service is already there. Stop this installation's search with `docker compose -p belljar-installed -f ~/.local/share/belljar-web/search/compose.yml down`.
 
 ## Update and remove
 
-`belljar update` prepares a PyPI release in a separate environment. Use `belljar update 1.2.0` for a specific release, or `belljar rollback` to switch to the previous one. Restart clients. Keep the original installation and Docker images for rollback. Use a single installation method per account. The managed switch applies to `belljar serve` and generated client entries. The direct `belljar-web-mcp` and `belljar-web` executables continue to run their installed version with sessions off by default.
+`belljar update` prepares a PyPI release in a separate environment. Use `belljar update 1.3.0` for a specific release, or `belljar rollback` to switch to the previous one. Restart clients. Keep the original installation and Docker images for rollback. Use a single installation method per account. The managed switch applies to `belljar serve` and generated client entries. The direct `belljar-web-mcp` and `belljar-web` executables continue to run their installed version with sessions off by default.
 
 Belljar refuses unmanaged or edited entries. Review them first, then use `belljar install codex --replace` to take over an entry. `belljar uninstall codex` restores the replaced entry or removes a new one. `belljar uninstall` restores all managed clients. Other client settings are retained. Private backups and receipts under `~/.local/share/belljar-web` can contain credentials. Keep this directory private.
 

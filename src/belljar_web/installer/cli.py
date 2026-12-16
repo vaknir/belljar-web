@@ -122,7 +122,7 @@ def _execute(a):
     ):
         print("Detected:", ", ".join(clients.detected()) or "none")
         print("Choices:", ", ".join(clients.locations()), "or all detected")
-        a.client = input("Clients separated by spaces [prepare only]: ").split()
+        a.client = input("Clients separated by spaces [required]: ").split()
         if any(name not in [*clients.locations(), "all"] for name in a.client):
             raise ValueError("Unknown client")
         if a.client and not a.profile:
@@ -130,6 +130,8 @@ def _execute(a):
                 input("Profile reader/basic/optimized/advanced [optimized]: ").strip()
                 or None
             )
+    if a.action == "setup" and not (a.client or a.prepare_only or a.dry_run):
+        raise ValueError("Choose --client codex (or another client), or use --prepare-only to skip configuration")
     env = clients.profile(
         a.profile or "optimized",
         handoff=a.handoff,

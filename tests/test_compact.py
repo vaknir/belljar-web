@@ -352,7 +352,8 @@ async def test_table_projection_returns_matched_row_and_visible_next_ref(use_set
                       {**fx.text('t3', 'Other'), 'tag': 'td', 'cg': [0, 1]},
                       {**fx.text('t4', 'Paris'), 'tag': 'td', 'cg': [0, 1]},
                       {**fx.text('t5', 'Third'), 'tag': 'td', 'cg': [0, 2]},
-                      fx.node('e99', 'a', 'link', 'Next', href='/page2')], fx.PLAIN_URL, groups=[{'id':0,'items':3}])
+                      {**fx.node('e99', 'a', 'link', 'Next', href='/page2'), 'page_group': 0}],
+                     fx.PLAIN_URL, groups=[{'id':0,'items':3}])
     service, container = harness(opened=table('Alice'), script=[{'snapshot': table('Robin')}])
     async with client_for(service) as client:
         projection = {'fields': ['table'], 'contains': 'Robin', 'brief': True}
@@ -380,3 +381,23 @@ async def test_table_projection_requires_visible_grouped_cells(use_settings, har
     async with client_for(service) as client:
         result = await call(client, 'browse_open', url=fx.FLIGHT_URL, extract={'fields': ['table']})
         assert result['snapshot']['table_unavailable'] and result['snapshot']['rows'] == 0
+
+
+def test_table_navigation_requires_one_associated_control():
+    from belljar_web.session_output import Extract, extract_snapshot
+    from belljar_web.snapshot import validate_snapshot
+
+    rows = [{**fx.text(f't{i+1}', 'example'), 'tag': 'td', 'cg': [0, i]} for i in range(3)]
+    control = fx.node('e10', 'a', 'link', 'Next', href='/carousel')
+    pager = {**fx.node('e11', 'a', 'link', 'Next', href='/page2'), 'page_group': 0}
+
+    def render(nodes):
+        raw = fx.v3(nodes, fx.PLAIN_URL, groups=[{'id': 0, 'items': 3}] if len(nodes)>2 else [])
+        return extract_snapshot(validate_snapshot(raw), Extract(fields=['table'], include_links=['Next']))
+
+    assert '[e10]' not in render([control])['text']
+    assert '[e10]' not in render(rows + [control])['text']
+    chosen = render(rows + [control, pager])
+    assert '[e10]' not in chosen['text'] and '[e11]' in chosen['text']
+    ambiguous = render(rows + [dict(control, page_group=0), pager])
+    assert ambiguous['pagination_ambiguous'] and '[e11]' not in ambiguous['text'] and '[e10]' not in ambiguous['text']

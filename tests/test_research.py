@@ -170,3 +170,20 @@ async def test_research_reuses_only_recent_exact_queries_and_refreshes(monkeypat
         "status"
     ] != "ok"
     assert len(calls) == 5
+
+
+async def test_follow_requires_complete_index():
+    from belljar_web import reader
+
+    token = reader.remember(URL, {"links_omitted": True, "_links": [("Next", URL + "one")]})
+    assert reader.follow_target(URL, token, "Next") is None
+
+
+def test_single_docbook_section_keeps_links_and_multiple_sections_keep_text():
+    chapter = '<div class="sect1"><div class="titlepage"><h2>Topic</h2></div><pre>example()</pre></div>'
+    page = '<body><div class="navheader"><a href="/p">Prev</a></div>' + chapter + '<footer>Legal</footer></body>'
+    compact = to_markdown(page, URL, True)
+    assert "Legal" not in compact["markdown"] and "example()" in compact["markdown"]
+    assert ("Prev", URL + "p") in compact["_links"]
+    assert "Legal" in to_markdown(page, URL, False)["markdown"]
+    assert "Other" in to_markdown(page.replace(chapter, chapter + chapter.replace("Topic", "Other")), URL, True)["markdown"]

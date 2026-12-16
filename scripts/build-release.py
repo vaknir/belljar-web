@@ -25,6 +25,10 @@ def sha(path):
 
 def stage(wheel, package, candidate):
     with zipfile.ZipFile(wheel) as archive:
+        metadata = archive.read(f"belljar_web-{VERSION}.dist-info/METADATA").decode()
+        for guide in (metadata, (ROOT / "docs/install.md").read_text()):
+            if any(f"belljar-web{sep}{VERSION}" not in guide for sep in ("==", "@")):
+                raise SystemExit("Installer instructions do not match the release")
         browser = json.loads(archive.read("belljar_web/_assets/packaging/browser.json"))
     if not candidate and not re.fullmatch(
         "sha256:[0-9a-f]{64}", browser.get("digest") or ""

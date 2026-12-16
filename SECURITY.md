@@ -6,11 +6,6 @@ the user's credentials and the user's money, so security reports are welcome and
 
 ## Supported versions
 
-| Version | Supported |
-| ------- | --------- |
-| 1.2.x   | Yes |
-| < 1.2   | No |
-
 Only the latest stable release receives fixes. Please reproduce a problem on the
 latest release (or on `main`) before reporting it.
 

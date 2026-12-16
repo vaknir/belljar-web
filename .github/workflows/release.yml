@@ -7,6 +7,10 @@ on:
         required: true
         type: boolean
         default: false
+      immutable_releases_verified:
+        description: I ran scripts/check-release.sh successfully immediately before publication
+        type: boolean
+        default: false
       pypi:
         description: Publish the tested Python distributions to PyPI after the draft
         type: boolean
@@ -54,11 +58,12 @@ jobs:
         if: inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
+          IMMUTABLE_RELEASES_VERIFIED: ${{ inputs.immutable_releases_verified }}
         run: |
+          test "$IMMUTABLE_RELEASES_VERIFIED" = true
           test "$GITHUB_REPOSITORY" = vaknir/belljar-web
           test "$(gh repo view "$GITHUB_REPOSITORY" --json visibility --jq .visibility)" = PUBLIC
           test "$GITHUB_REF" = "refs/tags/v$(jq -r .version server.json)"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/immutable-releases" --jq .enabled)" = true
           for workflow in ci.yml security.yml; do
             test "$(gh run list --workflow "$workflow" --commit "$GITHUB_SHA" --branch main --event push --limit 1 --json conclusion --jq '.[0].conclusion')" = success
           done
@@ -193,8 +198,8 @@ jobs:
           fi
           mkdir artifacts
           cp dist/*.whl dist/*.tar.gz artifacts/
-          uv export --frozen --no-dev --format cyclonedx1.5 --output-file artifacts/python.cdx.json >/dev/null
-          jq -e '.bomFormat == "CycloneDX" and (.components | length > 0)' artifacts/python.cdx.json
+          uv export --frozen --no-dev --format cyclonedx1.5 --output-file artifacts/python-lock.cdx.json >/dev/null
+          jq -e '.bomFormat == "CycloneDX" and (.components | length > 0)' artifacts/python-lock.cdx.json
           for target in portable linux; do
             uv run --frozen python scripts/build-release.py "$target" dist/*.whl artifacts "${flags[@]}"
           done

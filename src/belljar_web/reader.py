@@ -110,7 +110,7 @@ def needs_render(page, links, find):
 def follow_target(url, token, label):
     """Only an unambiguous same-origin HTTPS link from this exact snapshot."""
     entry = _pages.get(token)
-    if not entry or entry[0] != url or not label.strip():
+    if not entry or entry[0] != url or not label.strip() or entry[1].get("links_omitted"):
         return None
     targets = {href for name, href in entry[1].get("_links", ())
                if name.casefold() == label.casefold()}

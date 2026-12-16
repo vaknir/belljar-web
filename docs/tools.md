@@ -150,6 +150,6 @@ live view that only you can see. See [docs/session-mode.md](session-mode.md) and
 
 ### Interactive tables in the 1.3 development build
 
-In an Optimized session, call `browse_open` with `extract={"fields":["table"],"brief":true}`. Each row contains visible, grouped text cells in document order. Use `contains` inside the extract object to filter rows on the current page. If a Next or Previous link or button is visible, its reference is returned separately. To change pages, pass its current reference to `browse_act` with the same extract option. Close the session when finished.
+In an Optimized session, call `browse_open` with `extract={"fields":["table"],"brief":true}`. Each row contains visible, grouped text cells in document order. Use `contains` inside the extract object to filter rows on the current page. Pagination references require one identifiable table and controls explicitly associated through aria-controls. Unrelated or ambiguous controls are omitted. Inspect ordinary controls when no reference is returned. To change pages, pass its current reference to `browse_act` with the same extract option. Close the session when finished.
 
 The projection does not click controls, load all pages, or reconstruct missing cells. It can omit linked text and complex layouts. If `table_unavailable` is set, inspect normal visible text and controls. A zero-match filter only describes the current snapshot.

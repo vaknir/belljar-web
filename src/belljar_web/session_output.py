@@ -87,12 +87,28 @@ def extract_snapshot(snapshot: Snapshot, query: Extract, *, groups: tuple[int, .
     links = []
     wanted = {label.casefold() for label in query.include_links}
     table = "table" in fields
+    pagers = set()
     if table:
-        wanted.update(("next", "previous"))
-        if not any(n.kind == "t" and n.tag == "td" and n.card is not None for n in visible):
+        if query.from_heading:
+            heading = query.from_heading.casefold()
+            start = next((i for i, n in enumerate(visible) if _is_heading(n) and n.text.casefold() == heading), len(visible))
+            visible = visible[start:]
+        wanted.difference_update(("next", "previous"))
+        tables = {n.card[0] for n in visible if n.kind == "t" and n.tag == "td" and n.card is not None}
+        if not tables:
             meta["table_unavailable"] = True
+        for label in ("next", "previous"):
+            matches = [node for node in visible if node.role in {"link", "button"}
+                       and node.name.casefold() == label and node.page_group in tables]
+            if len(tables) == 1 and len(matches) == 1 and not snapshot.truncated:
+                wanted.add(label)
+                pagers.add(matches[0].id)
+            elif matches or len(tables) > 1:
+                meta["pagination_ambiguous"] = True
     if wanted:
         for node in visible:
+            if table and node.name.casefold() in {"next", "previous"} and node.id not in pagers:
+                continue
             if (node.role == "link" or (table and node.role == "button")) and node.name.casefold() in wanted:
                 line = render_node(_without_value(node), page_url=snapshot.url, indent=False)
                 if len(line) + 1 > remaining:
@@ -103,7 +119,7 @@ def extract_snapshot(snapshot: Snapshot, query: Extract, *, groups: tuple[int, .
                 wanted.remove(node.name.casefold())
                 if not wanted:
                     break
-    if query.from_heading:
+    if not table and query.from_heading:
         heading = query.from_heading.casefold()
         start = next((i for i, n in enumerate(visible) if _is_heading(n) and n.text.casefold() == heading), len(visible))
         visible = visible[start:]
