@@ -32,6 +32,12 @@ your MCP client, the Docker daemon or the host kernel; or a malicious operator o
 
 Each of these is enforced in code and covered by tests (offline unit tests, plus Docker-gated integration tests).
 
+**Compact reading snapshots**
+
+When compact mode is enabled, each successful compact `fetch` retains sanitized text, link destinations, the requested URL and inspection results in the local stdio server process. It discards them after five minutes or when six newer reads have replaced them. Closing the disposable browser does not erase this in-memory snapshot. The reader writes no snapshot files. Treat the opaque snapshot string and original URL as private to that client. Anyone with both and access to the same process can request the retained text. Keep a separate process for each trust boundary.
+
+A snapshot lookup performs no navigation. The agent chooses whether a returned link is relevant and authorized before requesting its URL. A new request goes through the normal network checks. Automatic mode can load a URL twice, first through the static path and then in isolated Chromium. Use `render=false` if scripts must not run. Use `mode="full"` to avoid the compact snapshot cache.
+
 **Isolation (fetch and sessions)**
 
 - The browser runs as an unprivileged user in a disposable Docker container with Chromium's own sandbox enabled, no

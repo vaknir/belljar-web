@@ -2669,3 +2669,14 @@ async def test_desktop_login_message_omits_phone_viewer_unless_remote_enabled(ha
     assert opened['decision']['desktop_login_available'] is True
     assert 'phone viewer' not in opened['decision']['message']
     await service.close(opened['session_id'])
+
+
+def test_compact_fetch_advertises_read_queries_without_an_extra_tool():
+    normal = probe('1')['tools']
+    compact = probe('1', BELLJAR_COMPACT='1', BELLJAR_SNAPSHOT_V3='1')['tools']
+    assert set(compact) == set(normal) | {'browse_extract'}  # existing session snapshot reader
+    schema = compact['fetch']['schema']
+    assert schema['required'] == ['url']
+    fields = schema['properties']
+    assert fields['mode']['default'] == 'read' and fields['render']['default'] is True
+    assert {'snapshot', 'links', 'find', 'offset', 'details'} <= fields.keys()
