@@ -43,6 +43,19 @@ def _brief(result):
         if len(warnings) < len(findings):
             security["info_count"] = len(findings) - len(warnings)
             security["findings"] = warnings
+        # Only collapse repeated diagnostics. The underlying snapshot stays intact.
+        counts = Counter((f.get("rule"), f.get("severity")) for f in warnings)
+        if len(counts) < len(warnings):
+            grouped = {}
+            for f in warnings:
+                key = f.get("rule"), f.get("severity")
+                grouped[key] = (
+                    f
+                    if counts[key] == 1
+                    else {"rule": key[0], "severity": key[1], "count": counts[key]}
+                )
+            security["findings"] = list(grouped.values())
+            security["details_available"] = True
         result["security"] = security
     if "network" in result:
         result["network"] = {
@@ -71,7 +84,9 @@ def needs_render(page, links, find):
     if find:
         return re.search(re.escape(find), page["markdown"], re.IGNORECASE) is None
     if links is not None:
-        return not any(links.casefold() in label.casefold() for label, _ in page["_links"])
+        return not any(
+            links.casefold() in label.casefold() for label, _ in page["_links"]
+        )
     return False
 
 

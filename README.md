@@ -18,14 +18,14 @@ Belljar blocks requests to private network addresses.
 
 ## Quick start
 
-On macOS or Linux, install [uv](https://docs.astral.sh/uv/), Node.js 24 with npm and Docker. Start Docker.
+On macOS or Linux, install [uv](https://docs.astral.sh/uv/) and Node.js 24 with npm. For isolated Chromium, install and start Docker. For static sites, [use Reader without Docker](#read-without-docker).
 
 Choose one installer, select your client and keep the default `optimized` profile.
 
 **PyPI**
 
 ```sh
-uv tool install --python '>=3.13.15,<3.14' belljar-web==1.1.1
+uv tool install --python '>=3.13.15,<3.14' belljar-web==1.2.0
 belljar setup
 belljar doctor
 ```
@@ -33,7 +33,7 @@ belljar doctor
 **npm**
 
 ```sh
-npm install -g belljar-web@1.1.1
+npm install -g belljar-web@1.2.0
 belljar setup
 belljar doctor
 ```
@@ -71,12 +71,12 @@ The chart should show **12 calls** across six tasks. [See the benchmark results 
 
 | Profile | What it enables |
 |---|---|
-| `reader` (source preview) | Static HTML, passage lookup, links and continuation. No Docker, JavaScript rendering or sessions. |
+| `reader` | Static HTML, passage lookup, links and continuation. No Docker, JavaScript rendering or sessions. |
 | `basic` | Page reading and optional search. Browser sessions are disabled. |
 | `optimized` (default) | Basic plus interactive sessions, compact replies, layout-aware snapshots, site tools, adaptive waits and direct same-site navigation. |
 | `advanced` | Optimized with optional sign-in and human handoff. Each requires explicit opt-in. |
 
-Upgrading from 1.1.0? After installing 1.1.1, rerun `belljar install codex --profile optimized` for your client and restart it to enable same-site navigation. Existing client settings stay unchanged until you reconfigure them.
+Upgrading from 1.1.0? After installing 1.2.0, rerun `belljar install codex --profile optimized` for your client and restart it to enable same-site navigation. Existing client settings stay unchanged until you reconfigure them.
 
 **Search is optional.** Enable SearXNG with `belljar setup --search` or follow the [source instructions](https://github.com/vaknir/belljar-web/blob/main/docs/development.md#running-from-source).
 Without it, `web_search` returns `unavailable`. Reading and browsing still work.
@@ -89,21 +89,22 @@ belljar config --client codex --profile basic
 belljar install codex --profile basic
 ```
 
-### Read without Docker (source preview)
+### Read without Docker
 
-Use this checkout for the Reader profile. The published 1.1.1 packages predate this option. On macOS or Linux, install uv and Node.js 24 with npm. From the checkout, run:
+Install the package using uv or npm as above. Replace the standard setup and doctor commands with these.
 
 ```sh
-uv sync --frozen
-.venv/bin/belljar setup --profile reader --client codex
-.venv/bin/belljar doctor --reader
+belljar setup --profile reader --client codex
+belljar doctor --reader
 ```
+
+For a Reader-only installation, use `belljar update --reader` and `belljar rollback --reader`. Both versions must support Reader. Keep standard browser verification when any configured client needs Chromium.
 
 Replace `codex` with your client. Restart the client after setup. Reader inspects public HTML and scripts without running page JavaScript. It can miss dynamic content even when the text looks complete. For isolated Chromium, start Docker and rerun setup with `--profile optimized` and the same client. Use `--replace` to replace an existing entry after checking the dry run.
 
 ### Reading with an agent
 
-With the optimized and advanced profiles, `fetch` keeps link labels in the text and returns destinations on request. Ask for a passage directly when you know a phrase on the page.
+With Reader and the optimized and advanced profiles, `fetch` keeps link labels in the text and returns destinations on request. Ask for a passage directly when you know a phrase on the page.
 
 ```json
 {"url":"https://docs.python.org/3/tutorial/","find":"Control Flow"}

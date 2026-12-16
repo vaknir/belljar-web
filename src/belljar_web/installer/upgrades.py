@@ -101,36 +101,49 @@ def prepare(name, extra=()):
     )
 
 
-def check_local():
+def check_local(*, reader=False):
     from ..guards import load_psl
     from ..online import pinned_image
     from .setup import probe
 
     load_psl()
+    if reader:
+        from .. import config
+
+        config.load({config.READER: "1"})
+        if (
+            not (rt.WORK / "node_modules/acorn/package.json").is_file()
+            or not (rt.WORK / "scripts/inspect-js.mjs").is_file()
+        ):
+            raise ValueError("Reader helpers missing for this release")
+        if not shutil.which("node"):
+            raise ValueError("Reader requires Node.js")
+        return
     image = pinned_image()
     if not image:
         raise ValueError("Browser missing for previous release")
     probe(image)
 
 
-def verify(name):
+def verify(name, *, reader=False):
     # A rollback must work even when the registries are unavailable.
     if name is None:
-        check_local()
+        check_local(reader=reader)
     else:
         subprocess.run(
             [
                 interpreter(name),
                 "-I",
                 "-c",
-                "from belljar_web.installer.upgrades import check_local; check_local()",
+                "from belljar_web.installer.upgrades import check_local; "
+                + ("check_local(reader=True)" if reader else "check_local()"),
             ],
             check=True,
             timeout=100,
         )
 
 
-def _switch(version=None, *, undo=False):
+def _switch(version=None, *, undo=False, reader=False):
     rt.prepare()
     lease = locks.try_lock(rt.HOME / "upgrade.lock")
     if not lease:
@@ -147,8 +160,11 @@ def _switch(version=None, *, undo=False):
                 print("Already current.")
                 return
         if not undo and target and "-" in target:
-            prepare(target)
-        verify(target)
+            prepare(target, ["--profile", "reader"] if reader else [])
+        if reader:
+            verify(target, reader=True)
+        else:
+            verify(target)
         rt.atomic(
             rt.HOME / "active.json",
             json.dumps({"current": target, "previous": state["current"]}).encode(),
@@ -162,14 +178,14 @@ def _switch(version=None, *, undo=False):
         lease.release()
 
 
-def update(version=None):
+def update(version=None, *, reader=False):
     if version is not None and not re.fullmatch(VERSION, version):
         raise ValueError("Use an exact version such as 1.1.0")
-    _switch(version)
+    _switch(version, reader=reader)
 
 
-def rollback():
-    _switch(undo=True)
+def rollback(*, reader=False):
+    _switch(undo=True, reader=reader)
 
 
 def dispatch(args):

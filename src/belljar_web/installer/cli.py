@@ -23,6 +23,12 @@ def parser():
         "version", nargs="?"
     )
     sub.add_parser("rollback", help="Switch back to the previous installation")
+    for action in ("update", "rollback"):
+        sub.choices[action].add_argument(
+            "--reader",
+            action="store_true",
+            help="Verify a Reader-only installation without Docker",
+        )
     choices = [*clients.locations(), "all"]
     for name in ("setup", "config", "install", "uninstall"):
         p = sub.add_parser(name)
@@ -101,7 +107,9 @@ def _execute(a):
         if not rt.INSTALLED:
             raise ValueError("Use a wheel installation for managed upgrades")
         return (
-            upgrades.update(a.version) if a.action == "update" else upgrades.rollback()
+            upgrades.update(a.version, reader=a.reader)
+            if a.action == "update"
+            else upgrades.rollback(reader=a.reader)
         )
     if a.action == "uninstall":
         return clients.configure(a.clients or ["all"], None, dry=a.dry_run)

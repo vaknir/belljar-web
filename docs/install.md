@@ -5,38 +5,39 @@
 Belljar is a local MCP server for reading, searching and interacting with public websites.
 Your agent uses a disposable browser separate from your personal browser. [Watch the demo](https://belljar.dev/#demo).
 
-Belljar runs locally on macOS and Linux. Install [uv](https://docs.astral.sh/uv/), Node.js 24 with npm and Docker first. Start Docker as your regular user. The Python host talks to the isolated Chromium container over standard input and output. No Docker socket goes into the browser.
+Belljar runs locally on macOS and Linux. Install [uv](https://docs.astral.sh/uv/), and Node.js 24 with npm. Install and start Docker for Chromium profiles only. The Python host talks to the isolated Chromium container over standard input and output. No Docker socket goes into the browser.
 
-## Static Reader preview from source
+## Static Reader without Docker
 
-For text, links and local follow-up queries without Docker, use the development checkout with uv, Node.js 24 and npm. This option is not available in the 1.1.1 packages below. Close your client before setup and restart it afterwards.
+Install the Python or npm package below. Instead of the standard setup and doctor commands, run the following. Close your client before setup and restart it afterwards.
 
 ```sh
-uv sync --frozen
-.venv/bin/belljar setup --profile reader --client codex --dry-run
-.venv/bin/belljar setup --profile reader --client codex
-.venv/bin/belljar doctor --reader
+belljar setup --profile reader --client codex --dry-run
+belljar setup --profile reader --client codex
+belljar doctor --reader
 ```
+
+For Reader-only upgrades use `belljar update --reader`. Use `belljar rollback --reader` to verify and activate the previous installation offline. The target needs Reader support and prepared helpers. If any client requires Chromium, use normal updates and rollback with Docker.
 
 Reader exposes static `fetch` and the optional search interface. Reader setup does not start a search engine. Page JavaScript, interactive sessions and sign-in are unavailable. A `may_need_javascript` hint means a static read may be insufficient. Its absence cannot guarantee completeness. To switch to Chromium, start Docker and run setup again with the optimized profile. Review the proposed client entry before using `--replace`.
 
 ## Choose one distribution
 
-Install Belljar Web 1.1.1 with uv or npm. For a source checkout, see the [source instructions](https://github.com/vaknir/belljar-web#quick-start). Use one installation method per machine.
+Install Belljar Web 1.2.0 with uv or npm. For a source checkout, see the [source instructions](https://github.com/vaknir/belljar-web#quick-start). Use one installation method per machine.
 
 ```sh
-uv tool install --python '>=3.13.15,<3.14' belljar-web==1.1.1
+uv tool install --python '>=3.13.15,<3.14' belljar-web==1.2.0
 belljar setup
 belljar doctor
 ```
 
 Other choices use the same wheel and create a private Python environment with uv on first launch.
 
-- For npm, run `npm install -g belljar-web@1.1.1` and then `belljar setup`.
-- For Debian or Ubuntu, verify the downloaded file against the release checksums and run `sudo apt install ./belljar-web_1.1.1_all.deb`. The package expects Node.js 20+ from a package visible to apt.
-- For a portable copy, verify and extract `belljar-1.1.1.tar.gz` and run `./belljar-1.1.1/belljar.cjs setup`.
+- For npm, run `npm install -g belljar-web@1.2.0` and then `belljar setup`.
+- For Debian or Ubuntu, verify the downloaded file against the release checksums and run `sudo apt install ./belljar-web_1.2.0_all.deb`. The package expects Node.js 20+ from a package visible to apt.
+- For a portable copy, verify and extract `belljar-1.2.0.tar.gz` and run `./belljar-1.2.0/belljar.cjs setup`.
 
-Run setup without sudo. Pick the clients you want to change. Setup downloads the release's browser by digest, checks the protocol in isolation, installs the locked JS helpers with npm lifecycle scripts disabled, then downloads the public Retire.js feed. Run setup again to refresh the feed within seven days. Use `--skip-feed` if offline and accept reduced script analysis. Without a preinstalled image, npm packages and Python dependencies, setup still needs internet access.
+Run setup without sudo. Pick the clients you want to change. Standard browser setup downloads the release's browser by digest, checks the protocol in isolation, installs the locked JS helpers with npm lifecycle scripts disabled, then downloads the public Retire.js feed. Run setup again to refresh the feed within seven days. Use `--skip-feed` if offline and accept reduced script analysis. Without a preinstalled image, npm packages and Python dependencies, setup still needs internet access.
 
 ## Clients and profiles
 
@@ -79,7 +80,7 @@ Run `belljar setup --search` to start the optional local SearXNG service on 127.
 
 ## Update and remove
 
-`belljar update` prepares a PyPI release in a separate environment. Use `belljar update 1.1.1` for a specific release, or `belljar rollback` to switch to the previous one. Restart clients. Keep the original installation and Docker images for rollback. Use a single installation method per account. The managed switch applies to `belljar serve` and generated client entries. The direct `belljar-web-mcp` and `belljar-web` executables continue to run their installed version with sessions off by default.
+`belljar update` prepares a PyPI release in a separate environment. Use `belljar update 1.2.0` for a specific release, or `belljar rollback` to switch to the previous one. Restart clients. Keep the original installation and Docker images for rollback. Use a single installation method per account. The managed switch applies to `belljar serve` and generated client entries. The direct `belljar-web-mcp` and `belljar-web` executables continue to run their installed version with sessions off by default.
 
 Belljar refuses unmanaged or edited entries. Review them first, then use `belljar install codex --replace` to take over an entry. `belljar uninstall codex` restores the replaced entry or removes a new one. `belljar uninstall` restores all managed clients. Other client settings are retained. Private backups and receipts under `~/.local/share/belljar-web` can contain credentials. Keep this directory private.
 

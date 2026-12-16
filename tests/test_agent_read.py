@@ -282,3 +282,23 @@ def test_auto_recognizes_header_only_ajax_table_without_site_selectors():
     filled = table.replace("<tbody>", "<tbody><tr><td>Ann</td><td>London</td></tr>")
     assert not to_markdown(intro + filled + script, URL, True)["_dynamic"]
     assert not to_markdown(intro + table, URL, True)["_dynamic"]
+
+
+async def test_repeated_inspection_findings_are_recoverable():
+    from belljar_web import reader
+
+    items = [{"severity": "medium", "rule": "warning", "line": i} for i in range(20)]
+    items.append({"severity": "high", "rule": "warning", "line": 1})
+    page = {
+        "markdown": "text",
+        "security": {"decision": "text_only", "findings": items},
+    }
+    token = reader.remember(URL, page)
+    result = reader.excerpt(URL, token, 0, None, "")
+    assert result["security"]["findings"] == [
+        {"rule": "warning", "severity": "medium", "count": 20},
+        items[-1],
+    ]
+    assert (
+        reader.excerpt(URL, token, 0, None, "", True)["security"]["findings"] == items
+    )
