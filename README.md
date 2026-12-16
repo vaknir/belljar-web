@@ -105,6 +105,8 @@ With compact replies, the agent can also request specific content directly. This
 {"url":"https://belljar.dev/","extract":{"fields":["buttons"],"contains":"Calls","limit":1}}
 ```
 
+For smaller targeted replies, add `"brief": true` inside `extract`. Belljar returns site tool names in place of full schemas and omits routine network counters. To retrieve the schemas locally, call `browse_extract` without `brief` or `catalog_version`.
+
 [More compact mode examples](https://github.com/vaknir/belljar-web/blob/main/docs/session-mode.md#compact-responses-and-targeted-reads) · [Manual configuration](https://github.com/vaknir/belljar-web/blob/main/docs/install.md#manual-session-configuration)
 
 ## Environment variables

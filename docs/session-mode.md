@@ -488,6 +488,21 @@ To read only matching content on open or after a batch, supply an optional `extr
 - A projected open or action resets the delta baseline. The next ordinary snapshot is full. A standalone
   `browse_extract` leaves the baseline intact. Decisions, blocked actions and payment contexts keep their normal views.
 
+For a targeted read that needs no tool schemas, add `"brief": true` inside `extract`. For example, to get
+just the first matching link and keep site tools available for later:
+
+```json
+{"url":"https://docs.python.org/3/tutorial/","extract":{"fields":["links"],"contains":"1. ","limit":1,"brief":true}}
+```
+
+On a successful extraction, this omits routine network timings and traffic counts. When Belljar would send
+`available_site_tools`, it sends `site_tool_names` instead. Treat these names as discovery hints. Discard
+stale schemas when the catalog changes, including when the list becomes empty. Pack schemas are unchanged.
+To get the current site schemas before a tool call, run `browse_extract` with the session ID and
+`extract={"fields":["headings"],"limit":1}`, omitting both `brief` and `catalog_version`. This reads
+the saved snapshot locally. If you already need a site tool, leave `brief` off to avoid the extra call.
+The option applies to one request. An explicit full refresh, refusal or decision keeps the usual reply.
+
 With site tools or packs, cache both lists by session. Send back the latest `catalog_version` on act, extract,
 site-tool and pack calls to omit unchanged lists. An empty list clears the old one. If a response was lost or cut
 short, omit the version on a standalone extraction to refresh. A stale version on a site-tool or pack call stops the

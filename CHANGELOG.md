@@ -5,6 +5,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Targeted reads can request `extract.brief` to defer site tool schemas and omit routine network telemetry. The default response stays unchanged.
+
 ## [1.1.1] - 2026-12-16
 
 ### Changed
