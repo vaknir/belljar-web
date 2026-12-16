@@ -342,3 +342,41 @@ async def test_flat_query_and_short_action_correction(use_settings, harness):
                                        raise_on_error=False)
         assert error.is_error and 'actions' in error.content[0].text
         assert 'SENSITIVE' not in error.content[0].text and not container.acts()
+
+
+async def test_table_projection_returns_matched_row_and_visible_next_ref(use_settings, harness):
+    use_settings(BELLJAR_COMPACT='1', BELLJAR_SESSIONS='1')
+    def table(name):
+        return fx.v3([{**fx.text('t1', name), 'tag': 'td', 'cg': [0, 0]},
+                      {**fx.text('t2', 'Tokyo'), 'tag': 'td', 'cg': [0, 0]},
+                      {**fx.text('t3', 'Other'), 'tag': 'td', 'cg': [0, 1]},
+                      {**fx.text('t4', 'Paris'), 'tag': 'td', 'cg': [0, 1]},
+                      {**fx.text('t5', 'Third'), 'tag': 'td', 'cg': [0, 2]},
+                      fx.node('e99', 'a', 'link', 'Next', href='/page2')], fx.PLAIN_URL, groups=[{'id':0,'items':3}])
+    service, container = harness(opened=table('Alice'), script=[{'snapshot': table('Robin')}])
+    async with client_for(service) as client:
+        projection = {'fields': ['table'], 'contains': 'Robin', 'brief': True}
+        opened = await call(client, 'browse_open', url=fx.PLAIN_URL, extract=projection)
+        assert "snapshot" in opened, opened
+        assert opened['snapshot']['rows'] == 0 and '[e99]' in opened['snapshot']['text']
+        out = await call(client, 'browse_act', session_id=opened['session_id'],
+                         actions=[{'type':'click','ref':'e99'}], extract=projection)
+        text = out['snapshot']['text']
+        assert out['snapshot']['rows'] == 1 and 'Robin' in text and 'Tokyo' in text
+        assert 'Paris' not in text and text.count(CLOSE_TAG) == 1 and len(container.acts()) == 1
+
+
+def test_table_projection_rejects_other_fields():
+    import pytest
+
+    from belljar_web.session_output import Extract
+    with pytest.raises(ValueError, match="use table alone"):
+        Extract(fields=["text", "table"])
+
+
+async def test_table_projection_requires_visible_grouped_cells(use_settings, harness):
+    use_settings(BELLJAR_COMPACT='1', BELLJAR_SESSIONS='1')
+    service, _ = harness(opened=fx.session_page())
+    async with client_for(service) as client:
+        result = await call(client, 'browse_open', url=fx.FLIGHT_URL, extract={'fields': ['table']})
+        assert result['snapshot']['table_unavailable'] and result['snapshot']['rows'] == 0

@@ -1,5 +1,13 @@
 # Browser benchmarks
 
+## Agent-selected tools in the 1.3 preview
+
+On 16 December 2026, Claude Haiku 5.5, Claude Sonnet 5.5 and Gemini 4 Neon Low each tried four questions three times per browser. Both tools produced correct, sourced answers for all 27 PostgreSQL, Django and hockey attempts. On DataTables the agents answered 9/9 with Belljar and 5/9 with Vercel agent-browser 0.45.1. Three Gemini runs with Vercel read saved browser output. Counting those answers gives 36/36 versus 32/36. Under the earlier rule excluding extra file reads the result is 36/36 versus 29/36.
+
+Across the 32 pairs with two correct responses, Belljar returned 67,875 browser reply tokens and Vercel returned 140,238, a 51.6% reduction. Paired median times were 13.35 and 13.50 seconds. Vercel was faster with Sonnet across all attempts. The batches ran separately on one laptop. Inference, network timing, task choice and concurrency affect the results. Counts use o200k_base on MCP reply text only.
+
+See [all three studies](https://belljar.dev/#agent-trials) and the [72 trial records](https://belljar.dev/agent-trials-tables.csv). The scripted comparison below measures a different workload.
+
 ## Six matched tasks across five browser configurations
 
 On 15 December 2026, all five configurations completed six tasks with page JavaScript enabled. Belljar

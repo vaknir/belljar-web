@@ -78,6 +78,8 @@ The chart should show **12 calls** across six tasks. [See the benchmark results 
 
 Upgrading from 1.1.0? After installing 1.2.0, rerun `belljar install codex --profile optimized` for your client and restart it to enable same-site navigation. Existing client settings stay unchanged until you reconfigure them.
 
+**Try your first read.** Reopen the client and ask it to “Use Belljar to read https://example.com/ and give me the heading and source URL.” Expect **Example Domain** and the link. If the tool is missing, run `belljar status --json` and check the client entry. Run `belljar doctor` for the browser or `belljar doctor --reader` for Reader.
+
 **Search is optional.** Enable SearXNG with `belljar setup --search` or follow the [source instructions](https://github.com/vaknir/belljar-web/blob/main/docs/development.md#running-from-source).
 Without it, `web_search` returns `unavailable`. Reading and browsing still work.
 
@@ -187,6 +189,8 @@ Unknown settings and invalid combinations stop startup. Check the client’s env
 
 **Suspected vulnerability or exposed data?** Email [security@belljar.dev](mailto:security@belljar.dev) privately.
 Keep details out of GitHub Issues and pull requests. See the [security policy](SECURITY.md) for what to include.
+
+See the [contribution guide](CONTRIBUTING.md) for development and testing requirements.
 
 For ordinary bugs and feature requests, [search existing issues](https://github.com/vaknir/belljar-web/issues) first.
 If there is no match, choose **New issue** and select a form.

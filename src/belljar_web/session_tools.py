@@ -2978,7 +2978,8 @@ def register_session_tools(mcp, service: SessionService | None = None) -> None:
                     "returns grouped rows. Add include_links=[\"Next\"] for navigation. Stop once you have enough rows.")
     if compact:
         @session_tool(annotations=annotations, description=(
-            "Interaction only. For reading or following links, start with research(url) without a session. "
+            'Interaction only. For paginated tables start here with extract={"fields":["table"],"brief":true}. '
+            'Returns visible rows and Next/Previous refs. For documents start with research(url). '
             + description + extract_help))
         async def browse_open(url: str, extract: Extract | None = None) -> dict:
             return compact_result(await bounded(svc().open(url, extract=extract)), brief=bool(extract and extract.brief))
@@ -3014,6 +3015,8 @@ def register_session_tools(mcp, service: SessionService | None = None) -> None:
                          "properties": {**press["properties"], "key": {"type": "string", "enum": sorted(guards.SUBMIT_KEYS)}}})
     act_items = Annotated[list[dict[str, Any]], WithJsonSchema(schema)]
     if compact:
+        act_text = ('For paginated tables click the visible Next ref with extract={"fields":["table"],"brief":true} '
+                    'in this call. Return the answer with the URL as soon as verified. ' + act_text)
         act_text += (' Use actions=[{"type":"click","ref":"e1"}] with an actual returned ref.'
                      " Enter and Space require the target ref, even on a focused date field. "
                      "For date ranges fill both fields, then inspect the result before submitting." + extract_help + catalog_help)

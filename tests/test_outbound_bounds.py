@@ -454,3 +454,18 @@ async def test_each_field_of_a_finding_is_cleaned_and_capped_even_when_the_list_
               finding['identifiers']['CVE'][0]]
     assert all(value.startswith('qzmark ') and len(value) <= 300 for value in fields), fields
     assert 'extra' not in finding and 'findings_omitted' not in shown['security']
+
+
+def test_generated_line_and_block_bounds():
+    from random import Random
+
+    from belljar_web.outbound import cap, clean_block, clean_line, markdown_line
+
+    rng = Random(130)
+    for _ in range(500):
+        raw = ''.join(rng.choices("é甲𝛼 👀\r\n\u202e\t#*[]\x00", k=rng.randrange(200)))
+        limit = rng.randrange(100)
+        for formatter in (clean_block, clean_line, markdown_line):
+            result = formatter(raw, limit)
+            assert len(result) <= limit and cap(result, limit) == result
+            assert not any(c in result for c in ('\x00', '\u202e', '\r'))

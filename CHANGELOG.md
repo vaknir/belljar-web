@@ -5,6 +5,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- Added short research reads, local follow-up queries and direct same-origin link following. Queries can reuse a recent page for 30 seconds. Use `refresh=true` to request a fresh read.
+- Overlapped bounded script inspection and browser preparation. Interactive sessions briefly wait when slots are busy.
+- Added compact visible table rows with pagination references and literal filtering.
+- Added release inventories for Python and both browser platforms, verified signed provenance before drafting, and required immutable releases for publication.
+- Added first-read instructions, a contribution guide and the current stable support policy.
+
 ## [1.2.0] - 2026-12-16
 
 ### Changed
