@@ -4,6 +4,7 @@ import asyncio
 import re
 import secrets
 from collections import Counter, OrderedDict
+from urllib.parse import urlsplit
 
 from .outbound import markdown_line
 
@@ -90,7 +91,23 @@ def needs_render(page, links, find):
     return False
 
 
-def excerpt(url, token, offset, links, find, details=False):
+def follow_target(url, token, label):
+    """Only an unambiguous same-origin HTTPS link from this exact snapshot."""
+    entry = _pages.get(token)
+    if not entry or entry[0] != url or not label.strip():
+        return None
+    targets = {href for name, href in entry[1].get("_links", ())
+               if name.casefold() == label.casefold()}
+    if len(targets) != 1:
+        return None
+    target = targets.pop()
+    source, dest = urlsplit(url), urlsplit(target)
+    if source.scheme == dest.scheme == "https" and source.netloc == dest.netloc:
+        return target
+    return None
+
+
+def excerpt(url, token, offset, links, find, details=False, max_chars=WINDOW):
     entry = _pages.get(token)
     if not entry or entry[0] != url:
         return {
@@ -115,7 +132,7 @@ def excerpt(url, token, offset, links, find, details=False):
         size = 0
         for label, href in matches[offset : offset + 25]:
             line = f"{markdown_line(label, 240)} — {href}"
-            if size + len(line) + 1 > WINDOW:
+            if lines and size + len(line) + 1 > max_chars:
                 break
             lines.append(line)
             size += len(line) + 1
@@ -138,7 +155,7 @@ def excerpt(url, token, offset, links, find, details=False):
             result["next_match_offset"] = following.start()
         offset = max(offset, match.start() - 260)
         result["match_offset"] = match.start()
-    end = offset + (1200 if find else WINDOW)
+    end = offset + (1200 if find else max_chars)
     if end < len(text):
         # Keep whole lines when practical, and preserve every character across windows.
         end = max(text.rfind("\n", end - 500, end) + 1, 0) or end

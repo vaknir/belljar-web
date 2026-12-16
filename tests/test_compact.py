@@ -328,3 +328,17 @@ async def test_brief_actions_invalidate_old_schemas_and_can_refresh(use_settings
         full = await call(client, 'browse_act', **args, snapshot='full')
         assert [t['name'] for t in full['available_site_tools']] == changed['site_tool_names']
         assert 'site_tool_names' not in full
+
+
+async def test_flat_query_and_short_action_correction(use_settings, harness):
+    use_settings(BELLJAR_COMPACT='1', BELLJAR_SESSIONS='1')
+    service, container = harness(opened=fx.flight_page())
+    async with client_for(service) as client:
+        opened = await call(client, 'browse_open', url=fx.FLIGHT_URL)
+        sid = opened['session_id']
+        out = await call(client, 'browse_extract', session_id=sid, query='nonstop #')
+        assert '#0' in out['snapshot']['text'] and 'Leaving from' not in out['snapshot']['text']
+        error = await client.call_tool('browse_act', {'session_id': sid, 'action':'click', 'ref':'SENSITIVE'},
+                                       raise_on_error=False)
+        assert error.is_error and 'actions' in error.content[0].text
+        assert 'SENSITIVE' not in error.content[0].text and not container.acts()

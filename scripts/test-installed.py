@@ -41,7 +41,7 @@ def probe():
     checks = {c["name"]: c["status"] for c in json.loads(doctor.stdout)["checks"]}
     assert checks.get("public_suffix_list") == "ok", checks
     asyncio.run(check_profiles(cli.with_name("belljar-web-mcp")))
-    print(f"Installed wheel passed ({label}): assets, PSL, doctor and both stdio profiles")
+    print(f"Installed wheel passed ({label}): assets, PSL, doctor and basic, reader and optimized stdio profiles")
 
 
 async def check_profiles(server: Path):
@@ -49,16 +49,16 @@ async def check_profiles(server: Path):
     from fastmcp.client.transports import StdioTransport
 
     basic = {"fetch", "web_search"}
-    optimized = basic | {"browse_open", "browse_act", "browse_close", "browse_site_tool", "browse_extract"}
+    optimized = basic | {"research", "browse_open", "browse_act", "browse_close", "browse_site_tool", "browse_extract"}
     from belljar_web.installer.clients import profile
 
     flags = profile("optimized")
-    for options, expected in (({}, basic), (flags, optimized)):
+    for options, expected in (({}, basic), (profile("reader"), basic | {"research"}), (flags, optimized)):
         transport = StdioTransport(command=str(server), args=[], cwd=str(Path.cwd()), env={**os.environ, **options})
         async with Client(transport, timeout=30) as client:
             advertised = await client.list_tools()
             tools = {t.name for t in advertised}
-            if options:
+            if expected == optimized:
                 action = next(t for t in advertised if t.name == "browse_act")
                 assert '"navigate"' in json.dumps(action.input_schema), "Missing same-site navigation"
             assert tools == expected, (tools, expected)

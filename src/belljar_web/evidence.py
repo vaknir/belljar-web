@@ -37,7 +37,7 @@ from bisect import bisect_right
 from functools import lru_cache
 from urllib.parse import quote
 
-from fastmcp.exceptions import ToolError
+from fastmcp.exceptions import ToolError, ValidationError
 from fastmcp.server.middleware import Middleware
 from fastmcp.tools.base import ToolResult
 from mcp_types import TextContent
@@ -48,7 +48,7 @@ TAG = 'untrusted_page_evidence'
 CLOSE_TAG = f'</{TAG}>'
 
 # The only places a genuine wrapper is returned: tool name -> path of that field in the result.
-EVIDENCE_FIELDS = {'fetch': ('markdown',), 'browse_open': ('snapshot', 'text'), 'browse_act': ('snapshot', 'text'),
+EVIDENCE_FIELDS = {'research': ('markdown',), 'fetch': ('markdown',), 'browse_open': ('snapshot', 'text'), 'browse_act': ('snapshot', 'text'),
                    'browse_pack_call': ('snapshot', 'text'), 'browse_site_tool': ('snapshot', 'text'),
                    'browse_extract': ('snapshot', 'text')}
 
@@ -251,6 +251,16 @@ def seal_result(tool: str, result: dict) -> dict:
     return _sealed(result, _evidence_path(tool, result))
 
 
+# Keep failed arguments (potentially page text or secrets) out of model-visible corrections.
+_ARGUMENT_HELP = {
+    "research": 'Use url and optional query. For links use action="links", query="chapter".',
+    "fetch": 'Use url alone to read a page. Check the active profile before adding optional fields.',
+    "browse_open": 'Use url alone to open an interactive session.',
+    "browse_extract": 'Use session_id and query="phrase", or extract={"fields":["text"],"contains":"phrase"}.',
+    "browse_act": 'Use session_id and actions=[{"type":"click","ref":"e1"}] with the actual visible ref.',
+}
+
+
 class VacuumSeal(Middleware):
     """Every tool result and tool error of the server passes through here, whatever tool or field produced it: first
     the size backstop, then the seal (in that order, so that nothing is cut after it was judged).
@@ -262,6 +272,8 @@ class VacuumSeal(Middleware):
         try:
             result = await call_next(context)
         except Exception as exc:
+            if isinstance(exc, ValidationError) and context.message.name in _ARGUMENT_HELP:
+                raise ToolError("Invalid arguments. " + _ARGUMENT_HELP[context.message.name]) from None
             # An error text reaches the model too, and a parser's message can quote the page (urllib quotes hosts).
             message = str(exc)
             clean = defuse(clean_block(message, ERROR_CHARS))

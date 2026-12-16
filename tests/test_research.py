@@ -1,0 +1,123 @@
+from fastmcp import Client, FastMCP
+
+from belljar_web import server
+from belljar_web.analysis import to_markdown
+from belljar_web.evidence import VacuumSeal
+
+URL = "https://example.org/"
+
+
+async def test_research_reads_pages_finds_and_follows_only_selected_links(monkeypatch):
+    calls = []
+
+    async def render(url, compact):
+        calls.append(url)
+        html = (
+            '<nav><a href="/book">Book</a><a href="/other">Book</a>'
+            '<a href="https://external.org/">External</a><a href="/next">Next</a></nav>'
+            "<main>" + "one " * 2000 + "rare term</main>"
+        )
+        return dict(status="ok", source_url=url, **to_markdown(html, url, compact))
+
+    monkeypatch.setattr(server, "page", render)
+    first = await server.research(URL)
+    assert first["next_offset"] <= 4000 and "rare term" not in first["markdown"]
+    token = first["snapshot"]
+    second = await server.research(URL, snapshot=token, offset=first["next_offset"])
+    assert second["offset"] == first["next_offset"]
+    match = await server.research(URL, query="rare", snapshot=token)
+    assert match["found"] and "rare term" in match["markdown"]
+    links = await server.research(URL, action="links", query="book", snapshot=token)
+    assert links["matched_links"] == 2 and URL + "book" in links["markdown"]
+    for label in ["External", "Book", "Unknown", ""]:
+        refused = await server.research(
+            URL, action="follow", query=label, snapshot=token
+        )
+        assert refused["status"] != "ok"
+    assert (
+        await server.research(
+            URL + "wrong", action="follow", query="Next", snapshot=token
+        )
+    )["status"] != "ok"
+    assert (await server.research(URL, action="follow", query="Next"))["status"] != "ok"
+    assert calls == [URL]
+    followed = await server.research(URL, action="follow", query="Next", snapshot=token)
+    assert followed["source_url"] == URL + "next"
+    assert calls == [URL, URL + "next"]
+
+
+async def test_research_reader_never_runs_chromium(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(server, "SETTINGS", SimpleNamespace(reader=True))
+
+    async def static(url, compact):
+        return dict(
+            status="ok",
+            source_url=url,
+            **to_markdown("<script></script><main>Hi</main>", url, compact),
+        )
+
+    async def forbidden(*args):
+        raise AssertionError("unexpected browser")
+
+    monkeypatch.setattr(server, "page", static)
+    monkeypatch.setattr(server, "render_page", forbidden)
+    r = await server.research(URL)
+    assert r["rendering"] == "static" and r["may_need_javascript"]
+
+
+async def test_research_mcp_validation_and_evidence(monkeypatch):
+    async def render(url, compact):
+        return {"status": "ok", "source_url": url, "markdown": "Some evidence " * 500}
+
+    monkeypatch.setattr(server, "render_page", render)
+    monkeypatch.setattr(server, "page", render)
+    app = FastMCP("research-test")
+    app.add_middleware(VacuumSeal())
+    app.tool(server.research)
+    app.tool(server.agent_fetch, name="fetch")
+    async with Client(app) as client:
+        out = await client.call_tool("research", {"url": URL})
+        assert out.structured_content["markdown"].startswith(
+            "<untrusted_page_evidence "
+        )
+        error = await client.call_tool(
+            "research", {"url": URL, "selector": "SENSITIVE"}, raise_on_error=False
+        )
+        assert error.is_error
+        assert (
+            "query" in error.content[0].text
+            and "SENSITIVE" not in error.content[0].text
+        )
+        out = await client.call_tool("fetch", {"url": URL, "query": "Some"})
+        assert out.structured_content["found"]
+        out = await client.call_tool("fetch", {"url": URL, "max_chars": 1500})
+        assert out.structured_content["next_offset"] == 1500
+
+
+async def test_research_preserves_static_code_and_renders_dynamic_tables(monkeypatch):
+    calls = []
+
+    async def static(url, compact):
+        html = (
+            "<script></script><main>"
+            + "Introduction " * 20
+            + (
+                "<table><tr><th>City</th></tr></table>"
+                if url.endswith("table")
+                else "<pre><code>example: 123</code></pre>"
+            )
+            + "</main>"
+        )
+        return dict(status="ok", source_url=url, **to_markdown(html, url, compact))
+
+    async def rendered(url, compact):
+        calls.append(url)
+        return {"status": "ok", "source_url": url, "markdown": "City | Lisbon"}
+
+    monkeypatch.setattr(server, "page", static)
+    monkeypatch.setattr(server, "render_page", rendered)
+    assert "example: 123" in (await server.research(URL))["markdown"]
+    assert "Lisbon" in (await server.research(URL + "table"))["markdown"]
+    assert calls == [URL + "table"]
