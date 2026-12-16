@@ -131,3 +131,13 @@ CI. `scripts/evaluate-session-etihad.py` takes the route, dates and party as opt
 output holds the searches you ran and is git-ignored; see [audits/README.md](../audits/README.md).
 
 More: [docs/](README.md) has the architecture, session mode and handoff references and the design records.
+
+### Generated text formatting checks
+
+The existing Linux Python 3.13 CI job runs 10,000 generated cases against the text formatter with a fixed seed. The checks cover Unicode round trips, single-line output and truncation boundaries. Atheris is hash-pinned separately and is never part of the installed application. To reproduce on x86-64 Linux after `uv sync --frozen` with Python 3.13, run the following commands.
+
+```sh
+target=$(mktemp -d)
+uv pip install --require-hashes --only-binary :all: --target "$target" -r fuzz/requirements.txt
+PYTHONPATH="$target:src" .venv/bin/python fuzz/text.py -runs=10000 -max_len=1024 -seed=42
+```

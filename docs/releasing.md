@@ -48,3 +48,19 @@ Use a disposable user for actual client edits. Test setup and uninstall with exi
 - Edit the draft notes, remove pre-release wording from the installation docs when channels become available, and publish the GitHub release. Put the generated belljar.rb in Formula/belljar.rb in vaknir/homebrew-tap. Test `brew install vaknir/tap/belljar` and `brew test vaknir/tap/belljar` on a clean machine.
 - Once both packages resolve publicly, authenticate as vaknir with the official [MCP publisher](https://modelcontextprotocol.io/registry/quickstart). From a clean directory with the released server.json, run `mcp-publisher login github` and `mcp-publisher publish`. Verify the entry and both package launch commands with setup complete. The workflow leaves this public submission and the tap change to the maintainer.
 - For a broken release, stop promotion, document the issue, yank the affected Python release or deprecate its npm version as appropriate, and publish the fix under a fresh patch version. Preserve older immutable images for rollback.
+
+## Verify the release provenance
+
+For releases built with the attestation step, download the release assets together into an empty directory. Set `TAG` to the protected version tag that you intended to install. Verify the checksum manifest against the repository, workflow and tag before trusting its file hashes.
+
+```sh
+gh attestation verify SHA256SUMS --repo vaknir/belljar-web \
+  --signer-workflow vaknir/belljar-web/.github/workflows/release.yml \
+  --source-ref "refs/tags/${TAG:?Set the expected release tag}" \
+  --deny-self-hosted-runners --bundle provenance.sigstore.json
+sha256sum --check SHA256SUMS
+```
+
+Run the checksum command only after verification succeeds. On macOS, use `shasum -a 256 -c SHA256SUMS`. The bundle signs the manifest and release artifacts. It is created after the manifest and is not listed inside it. Older releases without a bundle cannot be verified this way.
+
+The npm smoke test installs a locally built tarball using a temporary SHA-512 lockfile, offline and with lifecycle scripts disabled. This tests the exact archive built by the job. The independently verifiable origin comes from the protected release attestation.
