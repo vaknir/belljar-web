@@ -157,6 +157,11 @@ jobs:
           exit 1
       # Includes the flag-off byte-identity pins: they are skipped by nothing, so they gate every PR.
       - run: uv run --frozen pytest -q -rs
+      - name: Check text formatting properties with generated inputs
+        if: matrix.python == '3.13.18'
+        run: |
+          uv pip install --require-hashes --only-binary :all: --target "$RUNNER_TEMP/format-check" -r fuzz/requirements.txt
+          PYTHONPATH="$RUNNER_TEMP/format-check:src" .venv/bin/python fuzz/text.py -runs=10000 -max_len=1024 -seed=42
       - name: Smoke test the installed wheel outside the checkout
         run: |
           uv build
