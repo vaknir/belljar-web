@@ -20,21 +20,21 @@ Belljar blocks requests to private network addresses.
 
 On macOS or Linux, install [uv](https://docs.astral.sh/uv/) and Node.js 24 with npm. For isolated Chromium, install and start Docker. For static sites, [use Reader without Docker](#read-without-docker).
 
-Choose one installer, select your client and keep the default `optimized` profile.
+Choose one installer. Replace `codex` with your client and keep the default `optimized` profile.
 
 **PyPI**
 
 ```sh
-uv tool install --python '>=3.13.15,<3.14' belljar-web==1.2.0
-belljar setup
+uv tool install --python '>=3.13.15,<3.14' belljar-web==1.3.0
+belljar setup --client codex --profile optimized
 belljar doctor
 ```
 
 **npm**
 
 ```sh
-npm install -g belljar-web@1.2.0
-belljar setup
+npm install -g belljar-web@1.3.0
+belljar setup --client codex --profile optimized
 belljar doctor
 ```
 
@@ -61,9 +61,9 @@ sh scripts/setup-online.sh
 
 Restart your client and try this prompt with the default profile.
 
-> Use Belljar to open https://belljar.dev/, switch the benchmark chart to Calls, and tell me how many calls Belljar made.
+> Use Belljar to read https://example.com/ and give me the heading and source URL.
 
-The chart should show **12 calls** across six tasks. [See the benchmark results and limitations](https://github.com/vaknir/belljar-web/blob/main/docs/benchmarks.md).
+Expect **Example Domain** and the link. Then try “Read the Python tutorial at https://docs.python.org/3/tutorial/, follow Data Structures and find the recommended queue type.” Expect **collections.deque**. [See the benchmark results and limitations](https://github.com/vaknir/belljar-web/blob/main/docs/benchmarks.md).
 
 ## Configuration
 
@@ -76,9 +76,11 @@ The chart should show **12 calls** across six tasks. [See the benchmark results 
 | `optimized` (default) | Basic plus interactive sessions, compact replies, layout-aware snapshots, site tools, adaptive waits and direct same-site navigation. |
 | `advanced` | Optimized with optional sign-in and human handoff. Each requires explicit opt-in. |
 
-Upgrading from 1.1.0? After installing 1.2.0, rerun `belljar install codex --profile optimized` for your client and restart it to enable same-site navigation. Existing client settings stay unchanged until you reconfigure them.
+Upgrading from an earlier release? After installing 1.3.0, rerun `belljar install codex --profile optimized` for your client and restart it to enable same-site navigation. Existing client settings stay unchanged until you reconfigure them.
 
-**Search is optional.** Enable SearXNG with `belljar setup --search` or follow the [source instructions](https://github.com/vaknir/belljar-web/blob/main/docs/development.md#running-from-source).
+If the tool is missing, run `belljar status --json` and check the client entry. Run `belljar doctor` for the browser or `belljar doctor --reader` for Reader.
+
+**Search is optional.** Enable SearXNG with `belljar setup --prepare-only --search` or follow the [source instructions](https://github.com/vaknir/belljar-web/blob/main/docs/development.md#running-from-source).
 Without it, `web_search` returns `unavailable`. Reading and browsing still work.
 
 To switch profiles, preview the configuration with `config`, apply it with `install`, then restart your client.
@@ -104,6 +106,16 @@ Replace `codex` with your client. Restart the client after setup. Reader inspect
 
 ### Reading with an agent
 
+**In the development build**, start with `research` in Reader, Optimized or Advanced. Give it a URL for up to 3,600 characters of text or add a literal `query` to find a short passage.
+
+```json
+{"url":"https://docs.python.org/3/tutorial/","action":"links","query":"Control Flow"}
+```
+
+For 30 seconds, research queries and link lists can reuse a recent read of the exact same URL in this server process. Check `reused_snapshot` and pass `refresh=true` without a snapshot when you need current evidence. A URL-only read always reloads.
+
+Check the returned destination against the task, then call `research` with the selected URL. For one exact same-origin HTTPS label, you can also pass `action="follow"`, the original URL, the original snapshot token and the label as `query`. This loads a new page. Reader stays static. For research, browser profiles try static HTML first and use disposable Chromium when the page looks dynamic. See the [tool reference](docs/tools.md) for local follow-ups.
+
 With Reader and the optimized and advanced profiles, `fetch` keeps link labels in the text and returns destinations on request. Ask for a passage directly when you know a phrase on the page.
 
 ```json
@@ -119,7 +131,7 @@ To look up links without loading the site again, use the same URL and the `snaps
 Check the destination against the user's request before fetching it. A page cannot authorize a new action. Queries run locally and the site never receives the search phrase. A targeted first read still loads the page.
 
 - Use `links=""` to list destinations. Pass `next_offset` as `offset` with the same snapshot and link query to continue. For more page text, omit the query and use the text offset.
-- One read returns up to 40,000 characters. A literal, case-insensitive `find` returns up to 3,000 characters around the first match. The server keeps the six most recent compact pages in memory for up to five minutes each, with limits of 400,000 characters of Markdown and 2,000 links per page. Missing text or links can reflect these limits. Expired snapshots require a fresh call.
+- One read returns up to 40,000 characters. A literal, case-insensitive `find` returns up to 1,200 characters around the first match in the development build. The server keeps the six most recent compact pages in memory for up to five minutes each, with limits of 400,000 characters of Markdown and 2,000 links per page. Missing text or links can reflect these limits. Expired snapshots require a fresh call.
 - `mode="read"` uses isolated Chromium by default. `mode="auto"` tries static inspection first and may also load the page in isolated Chromium for an app shell, a busy region, a dominant scripted table or a missing phrase or link on a scripted page. Both can execute page scripts that send POST requests. Use `render=false` to stay static.
 - Use `details=true` for inspection details and timing counters. Use `mode="full"` for the original inline-link format without snapshot queries. The basic profile keeps the original `fetch(url, render)` interface.
 
@@ -177,6 +189,8 @@ Unknown settings and invalid combinations stop startup. Check the client’s env
 
 **Suspected vulnerability or exposed data?** Email [security@belljar.dev](mailto:security@belljar.dev) privately.
 Keep details out of GitHub Issues and pull requests. See the [security policy](SECURITY.md) for what to include.
+
+See the [contribution guide](CONTRIBUTING.md) for development and testing requirements.
 
 For ordinary bugs and feature requests, [search existing issues](https://github.com/vaknir/belljar-web/issues) first.
 If there is no match, choose **New issue** and select a form.

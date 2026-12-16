@@ -132,44 +132,65 @@ async def inspect(url, html, headers, *, include_sources=False, return_soup=Fals
     collected = []   # (index, shown_url, source)
     remaining = 1_500_000
 
-    def charge(size: int) -> None:
-        nonlocal remaining
-        remaining -= size
+    async def download(address, limit):
+        charged = 0
 
-    for index, script in enumerate(scripts[:8]):
-        if script.get("type", "").lower() in {"application/ld+json", "application/json", "importmap"}:
-            continue
+        def charge(size):
+            nonlocal charged
+            charged += size
+
         try:
-            source_url = urljoin(url, script["src"]) if script.get("src") else url
-        except ValueError:  # an address no parser accepts (an unclosed IPv6 bracket): never requested
-            complete = False
-            details[index] = {"url": safe_address(str(script["src"])), "complete": False,
-                              "reason": "script_fetch_blocked_or_failed"}
-            continue
-        shown_url = safe_address(source_url)  # what the report says; the fetch below uses the real address
-        if remaining <= 0:
-            complete = False
-            details[index] = {"url": shown_url, "complete": False, "reason": "script_fetch_blocked_or_failed"}
-            continue
-        try:
-            before = remaining
-            if script.get("src"):
-                _, source, _ = await fetch(source_url, types=(
-                    "text/javascript", "application/javascript", "application/x-javascript", "text/plain"
-                ), max_bytes=min(500_000, remaining), on_body_bytes=charge)
-            else:
-                source = script.get_text()
-            # Count inline bytes and any growth from decoding malformed UTF-8, without charging a download twice.
-            remaining = min(remaining, before - len(source.encode()))
-            if remaining < 0:
-                raise Blocked("Total script budget exhausted")
-            collected.append((index, shown_url, source))
+            _, source, _ = await fetch(address, types=(
+                "text/javascript", "application/javascript", "application/x-javascript", "text/plain"
+            ), max_bytes=limit, on_body_bytes=charge)
+            return source, charged, None
         except (TimeoutError, Blocked, HTTPFailure, OSError):
-            complete = False
-            details[index] = {"url": shown_url, "complete": False, "reason": "script_fetch_blocked_or_failed"}
+            return None, charged, "script_fetch_blocked_or_failed"
         except aiohttp.ClientError:
-            complete = False
-            details[index] = {"url": shown_url, "complete": False, "reason": "script_fetch_failed"}
+            return None, charged, "script_fetch_failed"
+
+    index = 0
+    while index < min(8, len(scripts)):
+        # Reserve a full allowance for every concurrent download. Inline sources
+        # are barriers so their UTF-8 cost is known before starting later requests.
+        limit = min(500_000, remaining)
+        width = max(1, remaining // 500_000)
+        batch = []
+        async with asyncio.TaskGroup() as group:
+            while index < min(8, len(scripts)) and len(batch) < width:
+                script = scripts[index]
+                if script.get("type", "").lower() in {"application/ld+json", "application/json", "importmap"}:
+                    index += 1
+                    continue
+                src = script.get("src")
+                if batch and not src:
+                    break
+                i = index
+                index += 1
+                try:
+                    address = urljoin(url, src) if src else url
+                    shown_url = safe_address(address)
+                except ValueError:
+                    complete = False
+                    details[i] = {"url": safe_address(str(src)), "complete": False,
+                                  "reason": "script_fetch_blocked_or_failed"}
+                    continue
+                task = group.create_task(download(address, limit)) if src and limit > 0 else None
+                batch.append((i, shown_url, task))
+                if not src:
+                    break
+        for i, shown_url, task in batch:
+            source, charged, error = task.result() if task else (scripts[i].get_text() if limit > 0 else "", 0, None)
+            remaining -= charged
+            if source is not None:
+                # Charge inline text and any decoding expansion, never a download twice.
+                remaining -= max(0, len(source.encode()) - charged)
+            if error or limit <= 0 or remaining < 0:
+                complete = False
+                details[i] = {"url": shown_url, "complete": False,
+                              "reason": error or "script_fetch_blocked_or_failed"}
+            else:
+                collected.append((i, shown_url, source))
     if collected:
         results = await analyze_js_batch([src for _, _, src in collected])
         for (index, shown_url, source), result in zip(collected, results, strict=True):
@@ -305,6 +326,9 @@ def soup_to_markdown(soup, url, compact=False):
                                {"", "module", "text/javascript", "application/javascript"}
                                for node in soup.find_all("script"))
     busy = []
+    # Remember structural DocBook markers before dropping all attributes.
+    sections = soup.select("div.sect1, div.chapter, div.refentry", limit=2) if compact else []
+    doc = sections[0] if len(sections) == 1 and sections[0].select_one(".titlepage") else None
     for tag in soup(["script", "style", "iframe", "object", "embed", "form", "input", "button", "img", "svg", "link", "meta", "template"]):
         tag.decompose()
     for node in list(soup.find_all(True)):
@@ -331,11 +355,23 @@ def soup_to_markdown(soup, url, compact=False):
     # A list of article cards is a collection, not a single story.
     articles = soup.find_all("article", limit=2)
     body = soup.find("main") or (articles[0] if len(articles) == 1 else None) or soup.body or soup
+    if doc is not None and doc.parent is not None and body is soup.body and not articles:
+        body = doc
     links = {}
     omitted = False
     if compact:
         budget = 240_000
-        for anchor in body.find_all("a", href=True):
+        # Index article destinations first. Visible navigation can live outside
+        # main (e.g. a book sidebar). Never mix that extra text into the article.
+        def anchors():
+            yield from body.find_all("a", href=True)
+            if body is doc:
+                yield from soup.find_all("a", href=True)
+            elif body.name in {"main", "article"}:
+                # Article hrefs have already been popped, including nested navs.
+                yield from soup.select("nav a[href], aside a[href]")
+
+        for anchor in anchors():
             target = anchor.attrs.pop("href")
             label = clean_line(anchor.get_text(" ", strip=True), 240)
             if not label or (label, target) in links:

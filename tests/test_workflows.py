@@ -280,3 +280,17 @@ def test_text_properties_run_under_the_existing_ci_gate():
     check = next(s for s in job['steps'] if 'fuzz/text.py' in s.get('run', ''))
     assert '--require-hashes' in check['run'] and '-runs=' in check['run']
     assert 'python' in FILES['ci.yml']['jobs']['ci-ok']['needs']
+
+
+def test_release_verifies_each_asset_and_includes_inventories():
+    jobs = FILES['release.yml']['jobs']
+    assert 'immutable-releases' not in str(jobs['verify'])
+    assert 'inputs.immutable_releases_verified' in str(jobs['verify'])
+    assert 'test "$IMMUTABLE_RELEASES_VERIFIED" = true' in str(jobs['verify'])
+    assert 'cyclonedx' in str(jobs['browser']) and 'cyclonedx1.5' in str(jobs['packages'])
+    steps = jobs['draft']['steps']
+    assert 'browser-sbom-' in steps[0]['run']
+    verify = steps[-1]['run']
+    assert verify.index('gh attestation verify') < verify.index('gh release create')
+    for requirement in ('assets/*', '--source-ref', '--signer-workflow', '--deny-self-hosted-runners', '--bundle'):
+        assert requirement in verify

@@ -367,3 +367,18 @@ test('what a frame inside the overlay holds is marked with it: inlined same-site
   assert.equal(layout.overlay.role, 'dialog');
   assert.deepEqual(snapshot.nodes.map(n => [n.id, !!n.ov]), [['e1', false], ['t2', true], ['e3', true], ['t4', true]]);
 });
+
+test('pagination carries only the grouped table referenced by a unique aria-controls id', () => {
+  for (const duplicate of [false, true]) {
+    const rows = [0,1,2].map(i => el('tr', {box:[0, 30*i, 100, 24]},
+      el('td', {box:[0, 30*i, 100, 24], text:{value:'cell'}})));
+    const tree = dom([el('table', {attrs:{id:'data'}}, el('tbody', {}, ...rows)),
+      el('button', {attrs:{'aria-controls':'data'}}), el('button', {attrs:duplicate ? {id:'data'} : {}})]);
+    const {snapshot, paths} = v2snap([...[0,1,2].map(i => ['t'+(i+1),'td','0.0.'+i+'.0']),
+      ['e4','button','1',{name:'Next'}], ['e5','button','2',{name:'Next'}]]);
+    v3.annotate(snapshot, paths, tree, {nodes:[]});
+    assert.deepEqual(snapshot.nodes[0].cg, [0,0]);
+    assert.equal(snapshot.nodes[3].page_group, duplicate ? undefined : 0);
+    assert.equal(snapshot.nodes[4].page_group, undefined);
+  }
+});

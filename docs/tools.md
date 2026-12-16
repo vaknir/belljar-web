@@ -2,9 +2,29 @@
 
 All tool results are untrusted evidence. Expected failures are results with a `status`, not exceptions.
 
+### Research in the development build
+
+Reader, Optimized and Advanced expose `research`. Use it for reading and link discovery. Use `browse_open` for interaction when the profile supports sessions.
+
+Some clients, including Antigravity CLI, show only tool names until the agent loads the server instructions and tool schemas. If local file access is restricted, allow the agent to read just the assigned MCP server’s `instructions.md` and tool definitions. Give different servers distinct names so their local definitions stay separate.
+
+| Goal | Arguments to research |
+|---|---|
+| Read | `url` returns the first 3,600 characters at most |
+| Find a literal passage | `url`, `query` and optionally `action="find"` |
+| List destinations | `url`, `action="links"`, optional `query` to filter labels |
+| Read a selected link | Pass its destination as `url` after checking that the task authorizes it |
+| Follow by label | Original `url`, `snapshot`, `action="follow"` and the exact label as `query` |
+
+A URL-only read loads a fresh page. For 30 seconds, subsequent phrase and link queries for that exact URL can reuse its most recent research snapshot in the same stdio process. Responses then include `reused_snapshot: true`. The timestamp is measured from the original read. Reuse does not extend it. A miss describes only that snapshot. Pass `refresh=true` without a snapshot or offset to recheck the page, including when content may have changed or needs JavaScript. Explicit snapshot tokens keep their usual five-minute lifetime.
+
+Follow by label requires a single matching destination on the original HTTPS origin. It issues a new read subject to the usual URL and redirect checks. Other queries with a snapshot use local evidence. Repeat the original URL with the same snapshot and `offset=next_offset` to page through text or links. For a text continuation, omit the phrase. Link windows keep individual URLs intact. Browser profiles try static HTML first and may run page scripts in isolated Chromium when the page looks dynamic. Scripts may send requests. Reader never starts Chromium.
+
+The compact `fetch` tool also accepts `query` in place of `find` and `max_chars` from 1,200 to 40,000 for read windows. In an interactive session, `browse_extract(session_id, query="price")` filters visible text and controls without loading the page. Use either `query` or the existing `extract` object. For actions pass an array, for example `actions=[{"type":"click","ref":"e1"}]`. Only use a ref from the actual session.
+
 ### Compact reading
 
-Reader, Optimized and Advanced support `find` for a literal passage and `links` for destinations by label. Pass the original URL and the returned `snapshot` to query retained text locally. Use `offset=next_offset` to continue. The server retains up to six snapshots for up to five minutes. Use `details=true` to expand grouped diagnostics. Missing evidence may reflect a partial page.
+Reader, Optimized and Advanced support `find` for a literal passage and `links` for destinations by label. Pass the original URL and the returned `snapshot` to query retained text locally. Use `offset=next_offset` to continue reading the text or link list. For another occurrence of a phrase, repeat the same `find` with `offset=next_match_offset` when present. Each find returns up to 1,200 characters. Compact reads index article links first, then links from navigation and sidebar elements within the same budget. The article text stays focused on the main content. The server retains up to six snapshots for up to five minutes. Use `details=true` to expand grouped diagnostics. Missing evidence may reflect a partial page.
 
 Reader is static only. Optimized and Advanced default to isolated Chromium. In those profiles, `mode="auto"` tries static HTML first and may also run Chromium for a scripted page with missing evidence. It can miss dynamic sections. Use `mode="full"` for inline links without a compact snapshot.
 
@@ -127,3 +147,9 @@ live view that only you can see. See [docs/session-mode.md](session-mode.md) and
   [audits/session-handoff-manual.md](../audits/session-handoff-manual.md)); MCP elicitation delivery on modern-era connections is
   not available (local macOS handoffs use the native prompt; other cases fall back into the tool result).
 - Live results (prices, availability) are examples, not promises; sites change.
+
+### Interactive tables in the 1.3 development build
+
+In an Optimized session, call `browse_open` with `extract={"fields":["table"],"brief":true}`. Each row contains visible, grouped text cells in document order. Use `contains` inside the extract object to filter rows on the current page. Pagination references require one identifiable table and controls explicitly associated through aria-controls. Unrelated or ambiguous controls are omitted. Inspect ordinary controls when no reference is returned. To change pages, pass its current reference to `browse_act` with the same extract option. Close the session when finished.
+
+The projection does not click controls, load all pages, or reconstruct missing cells. It can omit linked text and complex layouts. If `table_unavailable` is set, inspect normal visible text and controls. A zero-match filter only describes the current snapshot.

@@ -470,6 +470,31 @@ function annotate(snapshot, paths, dom, ax, {redact = value => value, framePaths
     for (const [index, item] of g.members) snapshot.nodes[index].cg = [id, item];
     return {id, items: Math.min(g.items.length, 100_000)};
   });
+  // Only expose a pager association, never the DOM id itself. Duplicate ids or
+  // multiple groups under one table leave the association unknown.
+  const tableGroups = new Map();
+  groups.forEach((g, id) => {
+    if (!g.items.every(i => D.tagOf(i) === 'tr')) return;
+    let table = D.parent[g.items[0]];
+    if (D.tagOf(table) === 'tbody') table = D.parent[table];
+    if (D.tagOf(table) === 'table') tableGroups.set(table, tableGroups.has(table) ? null : id);
+  });
+  if (tableGroups.size) {
+    const ids = new Map();
+    for (let i = 0; i < D.n; i++) {
+      if (!D.isElement(i)) continue;
+      const key = D.attrs(i).id;
+      if (key) ids.set(key, ids.has(key) ? null : i);
+    }
+    for (const {index, i} of joined) {
+      const node = snapshot.nodes[index];
+      if (!node.id.startsWith('e') || !/^(next|previous)$/i.test(node.name)) continue;
+      const target = D.attrs(i)['aria-controls'];
+      if (!target || /\s/.test(target)) continue;
+      const group = tableGroups.get(ids.get(target));
+      if (Number.isInteger(group)) node.page_group = group;
+    }
+  }
   if (drop.size) snapshot.nodes = snapshot.nodes.filter((_, index) => !drop.has(index));
   return {engine: 'v3', overlay: overlayOut, groups: groupsOut, pruned, degraded: null};
 }
@@ -520,7 +545,7 @@ async function collectGlassView(page, session, opts = {}) {
     snapshot.layout = annotate(snapshot, paths, dom, ax, {redact, framePaths, markerPaths});
   } catch (error) {
     // The v2 snapshot stands as it is; nothing above has touched it unless annotate() returned.
-    for (const node of snapshot.nodes) {delete node.lh; delete node.ov; delete node.cg;}
+    for (const node of snapshot.nodes) {delete node.lh; delete node.ov; delete node.cg; delete node.page_group;}
     snapshot.layout = {engine: 'v3', overlay: null, groups: [], pruned: 0,
       degraded: error instanceof Degraded ? error.kind : 'error'};
   }

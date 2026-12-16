@@ -302,3 +302,39 @@ async def test_repeated_inspection_findings_are_recoverable():
     assert (
         reader.excerpt(URL, token, 0, None, "", True)["security"]["findings"] == items
     )
+
+
+def test_compact_navigation_is_discoverable_without_mixing_into_article():
+    page = to_markdown(
+        '<nav><a href="/chapter">Hello, Cargo!</a><a hidden href="/hidden">Secret</a>'
+        '<a href="javascript:noop()">Bad</a><a href="/next">Next</a></nav>'
+        '<main>Article <a href="/next">Next</a></main>', URL, True
+    )
+    assert page["markdown"] == "Article Next"
+    assert page["_links"] == [("Next", URL + "next"), ("Hello, Cargo!", URL + "chapter")]
+
+
+async def test_short_passages_keep_long_matches_and_support_continuation():
+    from belljar_web import reader
+
+    phrase = "x" * 300
+    text = "a" * 1200 + phrase + "b" * 4000
+    token = reader.remember(URL, {"markdown": text})
+    result = reader.excerpt(URL, token, 0, None, phrase)
+    assert phrase in result["markdown"]
+    assert len(result["markdown"]) <= 1200
+    assert result["match_offset"] == 1200
+    assert result["markdown"] + reader.excerpt(
+        URL, token, result["next_offset"], None, ""
+    )["markdown"] == text[result["offset"]:]
+
+
+async def test_find_pagination_does_not_skip_a_nearby_match():
+    from belljar_web import reader
+
+    text = "Item one, Item two " + "a" * 4000
+    token = reader.remember(URL, {"markdown": text})
+    result = reader.excerpt(URL, token, 0, None, "Item")
+    assert result["next_match_offset"] == text.index("Item", 1)
+    again = reader.excerpt(URL, token, result["next_match_offset"], None, "Item")
+    assert again["match_offset"] == text.index("Item", 1)

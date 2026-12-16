@@ -1332,20 +1332,29 @@ class SessionManager:
                 # once the first one's container exists and has loaded its page.
                 # A lock file or directory that cannot be used (wrong type, owner or mode) is a broken installation:
                 # one fixed reason, never the OSError, whose text names a local path.
-                try:
-                    self.prepare_lock_dir()
-                    gate = await wait_lock(self.admission_path, self.admission_wait_s)
-                except OSError:
-                    raise SessionUnavailable('lock_unavailable') from None
-                if gate is None:
-                    raise SessionBusy(why='sibling_starting')
-                try:
+                deadline = time.monotonic() + self.admission_wait_s
+                while True:
                     try:
-                        slot, occupied = self._claim_slot()
+                        self.prepare_lock_dir()
+                        gate = await wait_lock(self.admission_path, max(0, deadline - time.monotonic()))
+                        if gate is None:
+                            raise SessionBusy(why='sibling_starting')
+                        try:
+                            slot, occupied = self._claim_slot()
+                        except BaseException:
+                            gate.release()
+                            raise
                     except OSError:
                         raise SessionUnavailable('lock_unavailable') from None
-                    if slot is None:
+                    if slot is not None:
+                        break
+                    # A full pool must not hold up other openers or extend the admission budget.
+                    gate.release()
+                    remaining = deadline - time.monotonic()
+                    if not config.settings().compact or remaining <= 0:
                         raise SessionBusy(why='no_slot')
+                    await asyncio.sleep(min(0.2, remaining))
+                try:
                     self._slot = slot
                     slot.attach(*unclaimed)
                     unclaimed = []

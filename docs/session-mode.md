@@ -348,7 +348,9 @@ session runs on the machine; the ceiling holds whatever the processes' settings 
   has been removed. The kernel frees them if a process dies. The directory must be yours and owner-only. A lock that
   cannot be used gives `unavailable`, `reason: lock_unavailable`. An older server of the **same checkout** (it locks only
   `state/session.lock`) occupies one slot, and cannot start a session while a current one of that checkout runs.
-- **No free slot:** `session_busy` with a `hint` and no `session_id`. An agent cannot see or close another agent's
+- **No free slot.** In the development build, Optimized and Advanced wait for a slot within the existing
+  20-second admission budget. Other openers can proceed while a caller waits. When the wait expires,
+  the caller gets `session_busy` with a `hint` and no `session_id`. An agent cannot see or close another agent's
   session. `session_busy` with a `session_id` is the server's own session, as before.
 - **Opens take turns.** A second `browse_open` waits (at most 20 s, then `session_busy`) until the first has opened.
 - **Memory.** The only session is started as before. A session that would run next to another one is first checked:

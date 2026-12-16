@@ -5,6 +5,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- Required a client selection or explicit preparation for setup. Checked installer examples against the package version.
+- Scoped pagination to explicitly linked tables and refused to follow an incomplete link index. Trimmed navigation around single DocBook sections in compact reads.
+
+- Added short research reads, local follow-up queries and direct same-origin link following. Queries can reuse a recent page for 30 seconds. Use `refresh=true` to request a fresh read.
+- Overlapped bounded script inspection and browser preparation. Interactive sessions briefly wait when slots are busy.
+- Added compact visible table rows with pagination references and literal filtering.
+- Added release inventories for Python and both browser platforms, verified signed provenance before drafting, and added a maintainer preflight for immutable releases.
+- Added first-read instructions, a contribution guide and the current stable support policy.
+
 ## [1.2.0] - 2026-12-16
 
 ### Changed

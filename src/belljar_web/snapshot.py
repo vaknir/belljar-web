@@ -166,6 +166,7 @@ class Node:
     card: tuple[int, int] | None = None
     overlay: bool = False
     layout_hidden: bool = False
+    page_group: int | None = None
     # Added by the host classifier (``Snapshot.classified``).
     sensitive: str | None = None
     control: str | None = None
@@ -544,6 +545,11 @@ def _layout_marks(raw: Mapping, layout: Layout | None, kind: str, frame: int) ->
         if items is None:
             _fail("node.cg: unknown list")
         out["card"] = (group, _int(card[1], "node.cg", 0, items - 1))
+    if raw.get("page_group") is not None:
+        target = _int(raw["page_group"], "node.page_group", 0, MAX_GROUPS - 1)
+        if kind != "e" or frame != 0 or target not in dict(layout.groups):
+            _fail("page_group requires a main-frame control and a known group")
+        out["page_group"] = target
     if raw.get("ov") is not None:
         if raw.get("ov") is not True:
             _fail("node.ov: expected true")

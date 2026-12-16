@@ -1,5 +1,21 @@
 # Browser benchmarks
 
+## Agent-selected tools in the 1.3 preview
+
+In a fresh four-site run on 16 December 2026, agents answered 36/36 questions with Belljar and 31/36 with Vercel agent-browser 0.45.1. All five misses were on DataTables. Haiku could not verify the row three times. Sonnet hit its ten-turn limit twice, once with the relevant evidence already in a reply. One Gemini answer used saved browser output from Vercel. Excluding it gives 36/36 and 30/36.
+
+For the 31 pairs with two correct answers, Belljar returned fewer reply tokens in 22. Totals were 55,610 versus 131,352 (57.7% fewer), with 81 versus 142 browser calls. Median elapsed time was **longer** with Belljar at 14.99s versus 13.47s. Without DataTables the token reduction was 48.0%. On PostgreSQL Belljar returned 7,177 versus 7,129 tokens, down from 10,484 versus 7,113 in the earlier study. Runs vary and this comparison does not isolate the effect of any one change.
+
+Each browser had three concurrent workers on one laptop. Vercel ran first with about eleven seconds of overlap at the transition. Claude Code used low effort, ten turns and a 145-second limit. Antigravity CLI had 158 seconds and could read its assigned tool schemas. We allowed reading, navigation and waiting through a restricted set of browser tools. [Methods and all attempts](https://belljar.dev/benchmarks/) · [Latest trial records](https://belljar.dev/agent-trials-review.csv).
+
+### Earlier four-site run
+
+On 16 December 2026, Claude Haiku 5.5, Claude Sonnet 5.5 and Gemini 4 Neon Low each tried four questions three times per browser. Both tools produced correct, sourced answers for all 27 PostgreSQL, Django and hockey attempts. On DataTables the agents answered 9/9 with Belljar and 5/9 with Vercel agent-browser 0.45.1. Three Gemini runs with Vercel read saved browser output. Counting those answers gives 36/36 versus 32/36. Under the earlier rule excluding extra file reads the result is 36/36 versus 29/36.
+
+Across the 32 pairs with two correct responses, Belljar returned 67,875 browser reply tokens and Vercel returned 140,238, a 51.6% reduction. Paired median times were 13.35 and 13.50 seconds. Vercel was faster with Sonnet across all attempts. The batches ran separately on one laptop. Inference, network timing, task choice and concurrency affect the results. Counts use o200k_base on MCP reply text only.
+
+See [all four studies](https://belljar.dev/benchmarks/) and the [72 trial records](https://belljar.dev/agent-trials-tables.csv). The scripted comparison below measures a different workload.
+
 ## Six matched tasks across five browser configurations
 
 On 15 December 2026, all five configurations completed six tasks with page JavaScript enabled. Belljar

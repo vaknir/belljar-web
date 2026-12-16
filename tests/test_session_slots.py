@@ -732,3 +732,39 @@ async def test_the_real_memory_probe_returns_an_integer_and_leaves_no_container(
     available = await DockerCLI().available_memory_mb(image_id)
     assert type(available) is int and available > 0, available
     assert probes() - before == set()
+
+
+async def test_compact_waits_for_capacity_and_releases_gate(tmp_path, image, use_settings):
+    use_settings(BELLJAR_SESSIONS='1', BELLJAR_COMPACT='1')
+    first, _, _ = make_manager(tmp_path, limits=small_limits(slots=1))
+    second, commands, _ = make_manager(tmp_path, limits=small_limits(slots=1), admission_wait_s=2)
+    a, _ = await first.open(URL)
+    try:
+        pending = asyncio.create_task(second.open(URL))
+        await asyncio.sleep(0.15)
+        assert not pending.done() and not commands
+        gate = locks.try_lock(second.admission_path)
+        assert gate
+        gate.release()
+    finally:
+        await first.close(a.id)
+    b, _ = await pending
+    await second.close(b.id)
+    assert occupied(tmp_path) == 0
+
+
+async def test_compact_capacity_timeout_and_cancellation(tmp_path, image, use_settings):
+    use_settings(BELLJAR_SESSIONS='1', BELLJAR_COMPACT='1')
+    first, _, _ = make_manager(tmp_path)
+    other, commands, _ = make_manager(tmp_path, limits=small_limits(slots=1), admission_wait_s=0.15)
+    a, _ = await first.open(URL)
+    try:
+        assert await refused(other) == 'no_slot' and not commands
+        pending = asyncio.create_task(other.open(URL))
+        await asyncio.sleep(0.02)
+        pending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+        assert not other._opening and occupied(tmp_path) == 1
+    finally:
+        await first.close(a.id)

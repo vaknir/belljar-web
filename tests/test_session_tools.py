@@ -51,7 +51,7 @@ async def main():
     async with Client(server.mcp) as client:
         tools = await client.list_tools()
         print(json.dumps({"instructions": server.mcp.instructions,
-            "tools": {t.name: {"schema": t.input_schema, "annotations": t.annotations.model_dump() if t.annotations else None}
+            "tools": {t.name: {"schema": t.input_schema, "description": t.description, "annotations": t.annotations.model_dump() if t.annotations else None}
                       for t in tools}}))
 asyncio.run(main())
 '''
@@ -2671,12 +2671,21 @@ async def test_desktop_login_message_omits_phone_viewer_unless_remote_enabled(ha
     await service.close(opened['session_id'])
 
 
-def test_compact_fetch_advertises_read_queries_without_an_extra_tool():
+def test_compact_exposes_research_and_read_queries():
     normal = probe('1')['tools']
     compact = probe('1', BELLJAR_COMPACT='1', BELLJAR_SNAPSHOT_V3='1')['tools']
-    assert set(compact) == set(normal) | {'browse_extract'}  # existing session snapshot reader
+    assert set(compact) == set(normal) | {'browse_extract', 'research'}
+    assert compact['research']['schema']['required'] == ['url']
     schema = compact['fetch']['schema']
     assert schema['required'] == ['url']
     fields = schema['properties']
     assert fields['mode']['default'] == 'read' and fields['render']['default'] is True
-    assert {'snapshot', 'links', 'find', 'offset', 'details'} <= fields.keys()
+    assert {'snapshot', 'links', 'find', 'offset', 'details', 'query', 'max_chars'} <= fields.keys()
+
+
+def test_research_first_in_compact_discovery():
+    info = probe('1', BELLJAR_COMPACT='1', BELLJAR_SNAPSHOT_V3='1')
+    assert 'then fetch to read' not in info['instructions']
+    assert next(iter(info['tools'])) == 'research'
+    assert info['tools']['browse_open']['description'].startswith('Interaction only')
+    assert 'research' in info['tools']['fetch']['description'].split('.')[0]

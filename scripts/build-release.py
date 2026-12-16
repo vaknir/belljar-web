@@ -26,14 +26,18 @@ def sha(path):
 def stage(wheel, package, candidate):
     with zipfile.ZipFile(wheel) as archive:
         browser = json.loads(archive.read("belljar_web/_assets/packaging/browser.json"))
-    if not candidate and not re.fullmatch(
-        "sha256:[0-9a-f]{64}", browser.get("digest") or ""
-    ):
-        raise SystemExit("Refusing to ship an unpinned browser")
-    if browser != json.loads(MANIFEST.read_text()) or browser["version"] != VERSION:
-        raise SystemExit("Unexpected wheel manifest")
-    if wheel.name != f"belljar_web-{VERSION}-py3-none-any.whl":
-        raise SystemExit("Wrong wheel version")
+        if not candidate and not re.fullmatch(
+            "sha256:[0-9a-f]{64}", browser.get("digest") or ""
+        ):
+            raise SystemExit("Refusing to ship an unpinned browser")
+        if browser != json.loads(MANIFEST.read_text()) or browser["version"] != VERSION:
+            raise SystemExit("Unexpected wheel manifest")
+        if wheel.name != f"belljar_web-{VERSION}-py3-none-any.whl":
+            raise SystemExit("Wrong wheel version")
+        metadata = archive.read(f"belljar_web-{VERSION}.dist-info/METADATA").decode()
+        for guide in (metadata, (ROOT / "docs/install.md").read_text()):
+            if any(f"belljar-web{sep}{VERSION}" not in guide for sep in ("==", "@")):
+                raise SystemExit("Installer instructions do not match the release")
     shutil.copytree(ROOT / "packaging/npm", package)
     for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
         shutil.copyfile(ROOT / name, package / name)

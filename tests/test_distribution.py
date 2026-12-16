@@ -29,7 +29,7 @@ def test_packaging_is_explicit():
     assert {"belljar", "belljar-web-mcp", "belljar-web"} <= set(
         meta["project"]["scripts"]
     )
-    assert meta["project"]["version"] == "1.2.0"
+    assert meta["project"]["version"] == "1.3.0"
     assert meta["tool"]["hatch"]["build"]["targets"]["sdist"]["include"]
 
 
@@ -205,7 +205,7 @@ def test_cli_runs_from_any_directory(tmp_path):
         capture_output=True,
         cwd=tmp_path,
     )
-    assert result.returncode == 0 and "1.2.0" in result.stdout
+    assert result.returncode == 0 and "1.3.0" in result.stdout
 
 
 def test_uninstall_defaults_to_managed_clients(modules):
@@ -403,3 +403,33 @@ def test_reader_failed_rollback_does_not_activate_previous(modules, monkeypatch)
     with pytest.raises(ValueError, match="helpers"):
         upgrades.rollback(reader=True)
     assert upgrades.active() == current
+
+
+def test_release_install_commands_match_package():
+    root = Path(__file__).resolve().parents[1]
+    version = json.loads((root / "server.json").read_text())["version"]
+    for path in ("README.md", "docs/install.md"):
+        body = (root / path).read_text()
+        assert f"belljar-web=={version}" in body and f"belljar-web@{version}" in body
+
+
+@pytest.mark.parametrize("interactive", [False, True])
+def test_setup_requires_explicit_target(modules, monkeypatch, interactive):
+    cli, _, setup, _ = modules
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: interactive)
+    monkeypatch.setattr("builtins.input", lambda _: "")
+    monkeypatch.setattr(setup, "run", lambda *a, **kw: pytest.fail("unexpected preparation"))
+    with pytest.raises(ValueError, match="--client"):
+        cli._execute(cli.parser().parse_args(["setup"]))
+
+
+@pytest.mark.parametrize("output,status,ok", [("true", 0, True), ("false", 0, False), ("true", 1, False)])
+def test_release_preflight(tmp_path, monkeypatch, output, status, ok):
+    import os
+
+    stub = tmp_path / "gh"
+    stub.write_text(f"#!/bin/sh\necho {output}\nexit {status}\n")
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    result = subprocess.run(["sh", "scripts/check-release.sh"], check=False)
+    assert (result.returncode == 0) == ok

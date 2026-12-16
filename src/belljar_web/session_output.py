@@ -1,6 +1,7 @@
 """Opt-in session presentation. All evidence comes from the host's classified, scrubbed snapshot."""
 
 from dataclasses import replace
+from itertools import groupby
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -20,10 +21,10 @@ EXTRACT_CHARS = 8000
 
 
 class Extract(BaseModel):
-    """Select visible fields or use ["results"] alone for grouped rows. Match a literal substring ignoring case."""
+    """Select visible fields or use ["table"] alone for visible data rows with pagination. Match a literal substring ignoring case."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
-    fields: list[Literal["headings", "links", "buttons", "controls", "text", "results"]] = Field(min_length=1, max_length=5)
+    fields: list[Literal["headings", "links", "buttons", "controls", "text", "results", "table"]] = Field(min_length=1, max_length=5)
     brief: bool = Field(default=False, description=(
         "Omit routine telemetry and return site_tool_names instead of schemas. "
         "Before using a tool, get its schema via browse_extract without brief or catalog_version."))
@@ -37,6 +38,8 @@ class Extract(BaseModel):
     @field_validator("fields")
     @classmethod
     def standalone_results(cls, fields):
+        if "table" in fields and len(fields) != 1:
+            raise ValueError("use table alone")
         if "results" in fields and len(fields) != 1:
             raise ValueError("use results alone, with include_links for navigation")
         return fields
@@ -47,6 +50,13 @@ def _without_value(node):
 
 
 def _matches(snapshot, visible, fields, groups):
+    if "table" in fields:
+        # Never infer rows across frame, layout group or card boundaries.
+        for _, nodes in groupby(visible, key=lambda n: (n.frame, n.card)):
+            cells = [n for n in nodes if n.kind == "t" and n.tag == "td" and n.card is not None]
+            if cells:
+                yield " | ".join(render_node(_without_value(n), page_url=snapshot.url, indent=False) for n in cells)
+        return
     if "results" in fields:
         for items in result_groups(visible, groups).values():
             for index in sorted(items):
@@ -76,9 +86,30 @@ def extract_snapshot(snapshot: Snapshot, query: Extract, *, groups: tuple[int, .
     visible = view_nodes(snapshot)
     links = []
     wanted = {label.casefold() for label in query.include_links}
+    table = "table" in fields
+    pagers = set()
+    if table:
+        if query.from_heading:
+            heading = query.from_heading.casefold()
+            start = next((i for i, n in enumerate(visible) if _is_heading(n) and n.text.casefold() == heading), len(visible))
+            visible = visible[start:]
+        wanted.difference_update(("next", "previous"))
+        tables = {n.card[0] for n in visible if n.kind == "t" and n.tag == "td" and n.card is not None}
+        if not tables:
+            meta["table_unavailable"] = True
+        for label in ("next", "previous"):
+            matches = [node for node in visible if node.role in {"link", "button"}
+                       and node.name.casefold() == label and node.page_group in tables]
+            if len(tables) == 1 and len(matches) == 1 and not snapshot.truncated:
+                wanted.add(label)
+                pagers.add(matches[0].id)
+            elif matches or len(tables) > 1:
+                meta["pagination_ambiguous"] = True
     if wanted:
         for node in visible:
-            if node.role == "link" and node.name.casefold() in wanted:
+            if table and node.name.casefold() in {"next", "previous"} and node.id not in pagers:
+                continue
+            if (node.role == "link" or (table and node.role == "button")) and node.name.casefold() in wanted:
                 line = render_node(_without_value(node), page_url=snapshot.url, indent=False)
                 if len(line) + 1 > remaining:
                     meta["truncated"] = True
@@ -88,7 +119,7 @@ def extract_snapshot(snapshot: Snapshot, query: Extract, *, groups: tuple[int, .
                 wanted.remove(node.name.casefold())
                 if not wanted:
                     break
-    if query.from_heading:
+    if not table and query.from_heading:
         heading = query.from_heading.casefold()
         start = next((i for i, n in enumerate(visible) if _is_heading(n) and n.text.casefold() == heading), len(visible))
         visible = visible[start:]

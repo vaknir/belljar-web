@@ -30,7 +30,7 @@ from typing import Annotated, Any
 
 from fastmcp import Context
 from fastmcp.server.lifespan import lifespan
-from pydantic import WithJsonSchema
+from pydantic import Field, WithJsonSchema
 
 from . import config, guards, locks, secret_file, secret_prompt, tool_synth
 from . import packs as site_packs
@@ -2973,18 +2973,27 @@ def register_session_tools(mcp, service: SessionService | None = None) -> None:
     compact = service.compact if service is not None else config.settings().compact
     catalog_help = (" Pass the last received catalog_version to omit unchanged tool lists. "
                     "Omit it to refresh both lists. Replace each list on receipt, including empty lists.")
-    extract_help = (" Use extract to select up to 50 matches. With page.read_results, fields=[\"results\"] "
+    extract_help = (' For simple reading start with research(url, query). Example extract={"fields":["text"],"contains":"price"}.'
+                    " Use extract to select up to 50 matches. With page.read_results, fields=[\"results\"] "
                     "returns grouped rows. Add include_links=[\"Next\"] for navigation. Stop once you have enough rows.")
     if compact:
-        @session_tool(annotations=annotations, description=description + extract_help)
+        @session_tool(annotations=annotations, description=(
+            'Interaction only. For paginated tables start here with extract={"fields":["table"],"brief":true}. '
+            'Returns visible rows and unambiguous table-linked Next/Previous refs when available. For documents start with research(url). '
+            + description + extract_help))
         async def browse_open(url: str, extract: Extract | None = None) -> dict:
             return compact_result(await bounded(svc().open(url, extract=extract)), brief=bool(extract and extract.brief))
 
         @session_tool(annotations={"readOnlyHint": True, "openWorldHint": False}, description=(
             "Read selected visible fields of the last snapshot without contacting the page. "
-            "Text includes headings. Controls include links and buttons. Use next_offset before acting only if more matches are needed."
+            "Use query for a literal substring, or extract for advanced filters. Text includes headings. Controls include links and buttons. Use next_offset before acting only if more matches are needed."
             + catalog_help))
-        async def browse_extract(session_id: str, extract: Extract, catalog_version: str = "") -> dict:
+        async def browse_extract(session_id: str, extract: Extract | None = None, catalog_version: str = "",
+                                 query: Annotated[str, Field(max_length=100)] = "") -> dict:
+            if extract is not None and query:
+                return {"status": "blocked", "reason": "Choose query or extract, not both."}
+            if extract is None:
+                extract = Extract(fields=["text", "controls"], contains=query, brief=True)
             return compact_result(await svc().extract(session_id, extract), catalog_version, brief=extract.brief)
     else:
         @session_tool(annotations=annotations, description=description)
@@ -3006,7 +3015,10 @@ def register_session_tools(mcp, service: SessionService | None = None) -> None:
                          "properties": {**press["properties"], "key": {"type": "string", "enum": sorted(guards.SUBMIT_KEYS)}}})
     act_items = Annotated[list[dict[str, Any]], WithJsonSchema(schema)]
     if compact:
-        act_text += (" Enter and Space require the target ref, even on a focused date field. "
+        act_text = ('If the user needs another page, use the table-linked Next ref with extract={"fields":["table"],"brief":true} '
+                    'in this call. Return the answer with the URL as soon as verified. ' + act_text)
+        act_text += (' Use actions=[{"type":"click","ref":"e1"}] with an actual returned ref.'
+                     " Enter and Space require the target ref, even on a focused date field. "
                      "For date ranges fill both fields, then inspect the result before submitting." + extract_help + catalog_help)
 
         async def browse_act(session_id, actions, ctx, snapshot="delta", extract=None, catalog_version=""):

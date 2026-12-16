@@ -192,3 +192,60 @@ async def test_batched_script_report_preserves_document_order_on_partial_failure
     report = await analysis.inspect("https://example.com/", html, {}, include_sources=True)
     assert [d['url'] for d in report['scripts']] == ['https://example.com/a.js', '//[', 'https://example.com/b.js']
     assert [d['index'] for d in report['_render_scripts']] == [0, 2]
+
+
+async def test_parallel_scripts_preserve_order_and_bound_concurrency(monkeypatch):
+    from belljar_web import analysis
+
+    active = peak = 0
+    ready = asyncio.Event()
+
+    async def get(url, *, max_bytes, on_body_bytes, **kwargs):
+        nonlocal active, peak
+        assert max_bytes <= 500_000
+        active += 1
+        peak = max(active, peak)
+        if active == 3:
+            ready.set()
+        if url.endswith('/0'):
+            await asyncio.wait_for(ready.wait(), timeout=0.5)
+        await asyncio.sleep(0)
+        active -= 1
+        on_body_bytes(1)
+        return url, url[-1], {}
+
+    async def analyze(sources):
+        assert sources == list('01234567')
+        return [{'complete': True, 'findings': []} for _ in sources]
+
+    monkeypatch.setattr(analysis, 'fetch', get)
+    monkeypatch.setattr(analysis, 'analyze_js_batch', analyze)
+    html = ''.join(f'<script src="/{i}"></script>' for i in range(8))
+    result = await analysis.inspect('https://example.com/', html, {}, include_sources=True)
+    assert peak == 3 and result['complete']
+    assert [x['index'] for x in result['_render_scripts']] == list(range(8))
+
+
+async def test_cancelling_inspection_drains_all_inflight_scripts(monkeypatch):
+    from belljar_web import analysis
+
+    active = set()
+    ready = asyncio.Event()
+
+    async def get(url, **kwargs):
+        active.add(url)
+        try:
+            if len(active) == 3:
+                ready.set()
+            await asyncio.Event().wait()
+        finally:
+            active.remove(url)
+
+    monkeypatch.setattr(analysis, 'fetch', get)
+    html = ''.join(f'<script src="/{n}"></script>' for n in range(8))
+    pending = asyncio.create_task(analysis.inspect('https://example.com/', html, {}))
+    await asyncio.wait_for(ready.wait(), timeout=2)
+    pending.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await pending
+    assert not active
