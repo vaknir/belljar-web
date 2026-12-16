@@ -2977,7 +2977,9 @@ def register_session_tools(mcp, service: SessionService | None = None) -> None:
                     " Use extract to select up to 50 matches. With page.read_results, fields=[\"results\"] "
                     "returns grouped rows. Add include_links=[\"Next\"] for navigation. Stop once you have enough rows.")
     if compact:
-        @session_tool(annotations=annotations, description=description + extract_help)
+        @session_tool(annotations=annotations, description=(
+            "Interaction only. For reading or following links, start with research(url) without a session. "
+            + description + extract_help))
         async def browse_open(url: str, extract: Extract | None = None) -> dict:
             return compact_result(await bounded(svc().open(url, extract=extract)), brief=bool(extract and extract.brief))
 

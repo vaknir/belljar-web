@@ -51,7 +51,7 @@ async def main():
     async with Client(server.mcp) as client:
         tools = await client.list_tools()
         print(json.dumps({"instructions": server.mcp.instructions,
-            "tools": {t.name: {"schema": t.input_schema, "annotations": t.annotations.model_dump() if t.annotations else None}
+            "tools": {t.name: {"schema": t.input_schema, "description": t.description, "annotations": t.annotations.model_dump() if t.annotations else None}
                       for t in tools}}))
 asyncio.run(main())
 '''
@@ -2681,3 +2681,11 @@ def test_compact_exposes_research_and_read_queries():
     fields = schema['properties']
     assert fields['mode']['default'] == 'read' and fields['render']['default'] is True
     assert {'snapshot', 'links', 'find', 'offset', 'details', 'query', 'max_chars'} <= fields.keys()
+
+
+def test_research_first_in_compact_discovery():
+    info = probe('1', BELLJAR_COMPACT='1', BELLJAR_SNAPSHOT_V3='1')
+    assert 'then fetch to read' not in info['instructions']
+    assert next(iter(info['tools'])) == 'research'
+    assert info['tools']['browse_open']['description'].startswith('Interaction only')
+    assert 'research' in info['tools']['fetch']['description'].split('.')[0]

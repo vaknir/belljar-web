@@ -56,6 +56,14 @@ Use `--profile basic` for fetch and search, `--profile optimized` (default) for 
 `--profile advanced` to opt into sign-in or human handoff. To change profiles or enable navigation after upgrading the launcher from 1.1.0, run
 `belljar install codex --profile optimized` with your client and profile, then restart the client.
 
+### Antigravity CLI and lazy tool discovery
+
+If AGY shows just tool names, let it read the assigned MCP server’s local instructions and tool definitions. A blanket ban on local reads can hide descriptions and argument schemas. Use a unique MCP server name for each browser. For a restricted research task, you can include this instruction in the prompt.
+
+> Read only the assigned server’s `instructions.md` and relevant tool schemas in its MCP directory. Use the server for public web evidence. Do not access other local files or execute scripts.
+
+In the development build, the [research tool](tools.md) can read pages and follow links without reserving an interactive session.
+
 ### Manual session configuration
 
 Skip this section if you use profiles. For a direct server launch, add only the settings you need to the
