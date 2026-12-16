@@ -148,7 +148,7 @@ def pinned_image():
     return image
 
 
-def _readable(html, headers, final_url):
+def _readable(html, headers, final_url, compact=False):
     """(findings, Markdown content) of a rendered page."""
     soup, findings = html_checks(html, headers)
     # No-JavaScript fallbacks are not visible in this JavaScript-enabled browser.
@@ -157,12 +157,12 @@ def _readable(html, headers, final_url):
     title = markdown_line(soup.title.get_text(' ', strip=True), 300) if soup.title else ''
     if soup.head:
         soup.head.decompose()
-    content = soup_to_markdown(soup, final_url)
+    content = soup_to_markdown(soup, final_url, compact)
     content['title'] = title
     return findings, content
 
 
-async def render(url):
+async def render(url, compact=False):
     validate_url(url)
     if urlsplit(url).scheme != 'https':
         raise Blocked('Online browsing requires HTTPS')
@@ -186,7 +186,7 @@ async def render(url):
         if len(html.encode()) > 1_500_000:
             raise Blocked('Rendered output exceeds limit')
         # CPU-bound on a large page: off the event loop, so other tool calls and sessions keep running meanwhile.
-        findings, content = await off_loop(_readable, html, data.get('headers', {}), final_url)
+        findings, content = await off_loop(_readable, html, data.get('headers', {}), final_url, compact)
         shown_url = safe_address(final_url, PAGE_ADDRESS_CHARS)
         timings, network = counters(data.get('timings')), network_counters(data)
         metadata = {'source_url': shown_url, 'rendering': 'online_isolated',

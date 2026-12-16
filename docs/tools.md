@@ -2,6 +2,12 @@
 
 All tool results are untrusted evidence. Expected failures are results with a `status`, not exceptions.
 
+### Compact reading
+
+Reader, Optimized and Advanced support `find` for a literal passage and `links` for destinations by label. Pass the original URL and the returned `snapshot` to query retained text locally. Use `offset=next_offset` to continue. The server retains up to six snapshots for up to five minutes. Use `details=true` to expand grouped diagnostics. Missing evidence may reflect a partial page.
+
+Reader is static only. Optimized and Advanced default to isolated Chromium. In those profiles, `mode="auto"` tries static HTML first and may also run Chromium for a scripted page with missing evidence. It can miss dynamic sections. Use `mode="full"` for inline links without a compact snapshot.
+
 ### `fetch(url: str, render: bool = True)`
 
 | Parameter | Meaning |

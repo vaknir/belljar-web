@@ -198,15 +198,14 @@ def build_mcp_config(
     return {"mcpServers": {"belljar_web": {"command": command, "args": [], "env": env}}}
 
 
-def run_checks(root: Path = ROOT) -> list[CheckResult]:
+def run_checks(root: Path = ROOT, *, reader: bool = False) -> list[CheckResult]:
     results = [
         check_settings(),
         check_python(),
         check_node(),
         check_psl(root),
         check_retire_feed(root),
-        *check_docker(root),
-        check_searxng(),
+        *([] if reader else [*check_docker(root), check_searxng()]),
         check_secret_dir(),
     ]
     if runtime.INSTALLED:
@@ -215,11 +214,15 @@ def run_checks(root: Path = ROOT) -> list[CheckResult]:
         for index, check in enumerate(results):
             if check.name in {"retire_feed","sandbox_image","searxng"} and check.hint:
                 results[index] = replace(check, hint="Run belljar setup" + (" --search" if check.name == "searxng" else ""))
+    if reader:
+        results = [replace(check, hint="Run belljar setup --profile reader --prepare-only")
+                   if check.hint and check.name in {"helpers", "retire_feed"} else check for check in results]
     return results
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Check Belljar Web dependencies and print a ready-to-paste MCP config.")
+    parser.add_argument("--reader", action="store_true", help="Check the Docker-free static reader")
     parser.add_argument("--sessions", action="store_true", help="Set BELLJAR_SESSIONS=1 in the generated config")
     parser.add_argument("--handoff", action="store_true", help="Add `handoff` to BELLJAR_LOGIN (implies --sessions)")
     parser.add_argument("--secret-prompt", action="store_true", help="Add `prompt` (macOS) to BELLJAR_LOGIN (implies --sessions)")
@@ -233,7 +236,11 @@ def main(argv: list[str] | None = None) -> int:
         secret_prompt=args.secret_prompt,
         secret_dir=args.secret_dir,
     )
-    checks = [*run_checks(), check_generated_config(generated["mcpServers"]["belljar_web"]["env"])]
+    env = generated["mcpServers"]["belljar_web"]["env"]
+    if args.reader:
+        env[config.READER] = "1"
+    checks = run_checks(reader=True) if args.reader else run_checks()
+    checks = [*checks, check_generated_config(env)]
     failed = any(c.status == "fail" for c in checks)
 
     if args.json:

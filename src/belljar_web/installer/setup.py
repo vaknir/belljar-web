@@ -150,10 +150,13 @@ def search():
     )
 
 
-def run(local_image=None, *, skip_feed=False, with_search=False):
+def run(local_image=None, *, skip_feed=False, with_search=False, reader=False):
     from ..guards import PslUnavailable, load_psl
 
-    for executable in ("docker", "node", "npm"):
+    if reader and (local_image or with_search):
+        raise ValueError("Reader setup cannot use a Docker image or local search")
+    required = ("node", "npm") if reader else ("docker", "node", "npm")
+    for executable in required:
         if not shutil.which(executable):
             raise ValueError(f"Install {executable} and retry setup")
     if (
@@ -176,7 +179,8 @@ def run(local_image=None, *, skip_feed=False, with_search=False):
     if not lease:
         raise ValueError("Setup already in progress")
     try:
-        browser(local_image)
+        if not reader:
+            browser(local_image)
         helpers()
         if not skip_feed:
             subprocess.run(

@@ -13,7 +13,7 @@ import tomlkit
 from .. import config, locks, runtime
 
 SERVER = "belljar_web"
-PROFILES = ("basic", "optimized", "advanced")
+PROFILES = ("reader", "basic", "optimized", "advanced")
 
 
 def locations():
@@ -55,8 +55,10 @@ def profile(
         raise ValueError("Unknown profile")
     if (handoff or connections or prompt or payment) and name != "advanced":
         raise ValueError("Use --profile advanced for login and handoff options")
-    env = {config.SESSIONS: "0" if name == "basic" else "1"}
-    if name != "basic":
+    env = {config.SESSIONS: "0" if name in ("basic", "reader") else "1"}
+    if name == "reader":
+        env[config.READER] = "1"
+    elif name != "basic":
         env.update(
             dict.fromkeys(
                 [

@@ -24,6 +24,9 @@ class Extract(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
     fields: list[Literal["headings", "links", "buttons", "controls", "text", "results"]] = Field(min_length=1, max_length=5)
+    brief: bool = Field(default=False, description=(
+        "Omit routine telemetry and return site_tool_names instead of schemas. "
+        "Before using a tool, get its schema via browse_extract without brief or catalog_version."))
     from_heading: str = Field(default="", max_length=100, description="Start at the first exact visible heading, inclusive.")
     contains: str = Field(default="", max_length=100)
     limit: int = Field(default=10, ge=1, le=50)
@@ -113,19 +116,23 @@ _TELEMETRY = frozenset({"requests", "navigation_attempts", "api_responses", "wir
                         "readiness_ms", "snapshot_ms"})
 
 
-def compact_result(out: dict, known: str = "", *, refresh: bool = False) -> dict:
+def compact_result(out: dict, known: str = "", *, refresh: bool = False, brief: bool = False) -> dict:
     """Only trim successful responses. Retain policy, budgets, refusals, network failures and action outcomes."""
     if out.get("status") != "ok":
         return out
+    brief = (brief and not refresh and not out.get("decision") and not out.get("stopped_reason")
+             and (out.get("snapshot") or {}).get("mode") == "extract")
     acknowledged = known and known == out.get("catalog_version") and not refresh
     if acknowledged:
         out.pop("available_site_tools", None)
         out.pop("available_pack_tools", None)
+    elif brief and "available_site_tools" in out:
+        out["site_tool_names"] = [tool["name"] for tool in out.pop("available_site_tools")]
     for field in ("decision", "stopped_reason", "results"):
         if not out.get(field):
             out.pop(field, None)
     if "network" in out:
-        out["network"] = {k: v for k, v in out["network"].items() if v and not (acknowledged and k in _TELEMETRY)}
+        out["network"] = {k: v for k, v in out["network"].items() if v and not ((acknowledged or brief) and k in _TELEMETRY)}
     for result in out.get("results", []):
         if result.get("error_kind") is None:
             result.pop("error_kind", None)

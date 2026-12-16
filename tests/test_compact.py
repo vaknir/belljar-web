@@ -267,3 +267,64 @@ async def test_extract_from_exact_heading_skips_earlier_mentions(use_settings, h
         missing = await call(client, 'browse_extract', session_id=data['session_id'],
                              extract={**query, 'from_heading':'Missing'})
         assert missing['snapshot']['rows'] == 0
+
+
+async def test_brief_extraction_defers_schemas_and_refreshes_locally(use_settings, harness):
+    use_settings(BELLJAR_COMPACT='1', BELLJAR_SESSIONS='1')
+    service, container = harness(opened=fx.session_page())
+    service.site_tools_flag = True
+    async with client_for(service) as client:
+        query = {'fields': ['controls'], 'limit': 1}
+        opened = await call(client, 'browse_open', url=fx.FLIGHT_URL, extract={**query, 'brief': True})
+        assert 'available_site_tools' not in opened and 'page.read_results' in opened['site_tool_names']
+        assert opened['remaining'] and opened['content_policy'] and 'requests' not in opened.get('network', {})
+        sid = opened['session_id']
+        full = await call(client, 'browse_extract', session_id=sid, extract=query)
+        assert full['snapshot'] == opened['snapshot']
+        assert full['catalog_version'] == opened['catalog_version']
+        assert [tool['name'] for tool in full['available_site_tools']] == opened['site_tool_names']
+        assert all(tool['input_schema'] for tool in full['available_site_tools'])
+        assert not container.acts()
+        rows = await call(client, 'browse_site_tool', session_id=sid, catalog_version=full['catalog_version'],
+                          tool_name='page.read_results', arguments={'limit': 1})
+        assert rows['status'] == 'ok' and rows['snapshot']['next_cursor']
+
+
+def test_brief_only_reduces_successful_extractions_and_keeps_warnings():
+    from copy import deepcopy
+
+    from belljar_web.session_output import compact_result
+
+    data = {'status': 'ok', 'snapshot': {'mode': 'extract'}, 'available_site_tools': [],
+            'network': {'requests': 4, 'failed_requests': 1, 'new_warning': True},
+            'remaining': {'actions': 3}, 'results': [{'status': 'ok'}], 'content_policy': 'keep'}
+    result = compact_result(deepcopy(data), brief=True)
+    assert result['site_tool_names'] == [] and 'available_site_tools' not in result
+    assert result['network'] == {'failed_requests': 1, 'new_warning': True}
+    for key in ('content_policy', 'remaining', 'results'):
+        assert result[key] == data[key]
+    for change in ({'status': 'blocked'}, {'snapshot': {'mode': 'full'}}, {'decision': {'kind': 'confirm'}}):
+        response = {**data, **change}
+        assert compact_result(deepcopy(response), brief=True) == response
+    assert compact_result(deepcopy(data), brief=True, refresh=True) == data
+
+
+async def test_brief_actions_invalidate_old_schemas_and_can_refresh(use_settings, harness):
+    use_settings(BELLJAR_COMPACT='1', BELLJAR_SESSIONS='1')
+    service, _ = harness(opened=fx.session_page(), script=[{}, {'snapshot': fx.flight_page()}, {}])
+    service.site_tools_flag = True
+    async with client_for(service) as client:
+        opened = await call(client, 'browse_open', url=fx.FLIGHT_URL)
+        args = {'session_id': opened['session_id'], 'catalog_version': opened['catalog_version'],
+                'actions': [{'type': 'scroll', 'direction': 'down'}], 'extract': {'fields': ['text'], 'brief': True}}
+        same = await call(client, 'browse_act', **args)
+        assert 'site_tool_names' not in same and 'available_site_tools' not in same
+        changed = await call(client, 'browse_act', **args)
+        assert changed['catalog_version'] != opened['catalog_version']
+        assert changed['site_tool_names'] and 'available_site_tools' not in changed
+        assert changed['results'] and changed['remaining'] and changed['content_policy']
+        read = await call(client, 'browse_extract', session_id=args['session_id'], extract=args['extract'])
+        assert read['site_tool_names'] == changed['site_tool_names']
+        full = await call(client, 'browse_act', **args, snapshot='full')
+        assert [t['name'] for t in full['available_site_tools']] == changed['site_tool_names']
+        assert 'site_tool_names' not in full

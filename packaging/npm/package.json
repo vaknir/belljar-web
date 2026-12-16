@@ -1,6 +1,6 @@
 {
   "name": "belljar-web",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "Belljar Web local browser MCP launcher for macOS and Linux",
   "license": "Apache-2.0",
   "mcpName": "io.github.vaknir/belljar",

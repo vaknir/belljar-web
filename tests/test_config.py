@@ -637,7 +637,7 @@ def test_the_readme_documents_the_main_and_advanced_settings_and_leaves_experime
     for name, guide in experimental.items():
         assert not re.search(name + r'(?![A-Z_])', readme), name
         assert name in (ROOT / guide).read_text(), name
-    assert set(experimental) | {config.SESSIONS, config.LOGIN, config.SECRET_DIR, config.TAILSCALE_PHONE,
+    assert set(experimental) | {config.READER, config.SESSIONS, config.LOGIN, config.SECRET_DIR, config.TAILSCALE_PHONE,
                                 config.SESSION_SLOTS, config.SESSION_IDLE_S, config.SESSION_MAX_S, config.SESSION_MAX_REQUESTS,
                                 config.SESSION_AUTH_MODE,
                                 config.PACK_DIR} == config.KNOWN

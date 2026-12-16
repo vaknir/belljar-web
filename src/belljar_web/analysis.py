@@ -298,9 +298,13 @@ def _plain_markdown(body):
     return "\n".join(line for line in lines if line)
 
 
-def soup_to_markdown(soup, url):
+def soup_to_markdown(soup, url, compact=False):
     """Readable Markdown from an already-parsed BeautifulSoup tree. Mutates ``soup``."""
     title = soup.title.get_text(" ", strip=True) if soup.title else ""
+    scripted = compact and any((node.get("type") or "").lower() in
+                               {"", "module", "text/javascript", "application/javascript"}
+                               for node in soup.find_all("script"))
+    busy = []
     for tag in soup(["script", "style", "iframe", "object", "embed", "form", "input", "button", "img", "svg", "link", "meta", "template"]):
         tag.decompose()
     for node in list(soup.find_all(True)):
@@ -311,7 +315,9 @@ def soup_to_markdown(soup, url):
         ):
             node.decompose()
             continue
-        if node.name == "a":
+        if scripted and node.get("aria-busy") == "true":
+            busy.append(node)
+        if node.name == "a" and (not compact or node.get("href")):
             try:
                 href = urljoin(url, node.get("href", ""))
                 validate_url(href)
@@ -322,17 +328,50 @@ def soup_to_markdown(soup, url):
                 node.attrs = {}
         else:
             node.attrs = {}
-    body = soup.find("main") or soup.find("article") or soup.body or soup
+    # A list of article cards is a collection, not a single story.
+    articles = soup.find_all("article", limit=2)
+    body = soup.find("main") or (articles[0] if len(articles) == 1 else None) or soup.body or soup
+    links = {}
+    omitted = False
+    if compact:
+        budget = 240_000
+        for anchor in body.find_all("a", href=True):
+            target = anchor.attrs.pop("href")
+            label = clean_line(anchor.get_text(" ", strip=True), 240)
+            if not label or (label, target) in links:
+                continue
+            cost = len(label) + len(target)
+            if cost > budget or len(target) > 4096 or len(links) >= 2000:
+                omitted = True
+                continue
+            budget -= cost
+            links[label, target] = None
     try:
         # The tree already built, not str(body) parsed a second time: half the cost on a page of many elements.
         result = _EvidenceMarkdown(heading_style="ATX", escape_misc=True).convert_soup(body).strip()
     except RecursionError:
         result = _plain_markdown(body)
     result = _IMAGE_BANG.sub(r"\1\\!", result).replace("<", "&lt;").replace(">", "&gt;")
+    if compact:
+        # An app shell or a scripted table may require a live DOM. Only auto mode uses this hint.
+        dynamic = scripted and (any(body is node or any(parent is body for parent in node.parents) for node in busy)
+                                or len(result) < 100 or "enable javascript" in result[:500].lower())
+        # Ajax tables can sit under a complete static introduction. Headers without
+        # any data cells are a loading signal even when the surrounding text is long.
+        if scripted and not dynamic:
+            dynamic = any(table.find("th") is not None and table.find("td") is None
+                          for table in body.find_all("table", limit=32))
+        if scripted and not dynamic and body.find("table") and len(body.find_all("tr", limit=12)) >= 12:
+            # A secondary table in a long article alone is a poor reason to load it twice.
+            table_chars = sum(len(line) for line in result.splitlines() if line.lstrip().startswith("|"))
+            dynamic = table_chars * 3 >= len(result)
+        return {"title": markdown_line(title, 300), "markdown": result[:400_000],
+                "truncated": len(result) > 400_000, "_links": list(links), "_dynamic": dynamic, "_scripted": scripted,
+                **({"links_omitted": True} if omitted else {})}
     return {"title": markdown_line(title, 300), "markdown": result[:40000], "truncated": len(result) > 40000}
 
 
-def to_markdown(html_or_soup, url):
+def to_markdown(html_or_soup, url, compact=False):
     """Readable Markdown of a page. CPU-bound on a large page: async callers run it in the parse pool (``off_loop``)."""
     soup = html_or_soup if isinstance(html_or_soup, BeautifulSoup) else BeautifulSoup(html_or_soup, "html.parser")
-    return soup_to_markdown(soup, url)
+    return soup_to_markdown(soup, url, compact)

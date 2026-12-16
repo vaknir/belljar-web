@@ -2978,14 +2978,14 @@ def register_session_tools(mcp, service: SessionService | None = None) -> None:
     if compact:
         @session_tool(annotations=annotations, description=description + extract_help)
         async def browse_open(url: str, extract: Extract | None = None) -> dict:
-            return compact_result(await bounded(svc().open(url, extract=extract)))
+            return compact_result(await bounded(svc().open(url, extract=extract)), brief=bool(extract and extract.brief))
 
         @session_tool(annotations={"readOnlyHint": True, "openWorldHint": False}, description=(
             "Read selected visible fields of the last snapshot without contacting the page. "
             "Text includes headings. Controls include links and buttons. Use next_offset before acting only if more matches are needed."
             + catalog_help))
         async def browse_extract(session_id: str, extract: Extract, catalog_version: str = "") -> dict:
-            return compact_result(await svc().extract(session_id, extract), catalog_version)
+            return compact_result(await svc().extract(session_id, extract), catalog_version, brief=extract.brief)
     else:
         @session_tool(annotations=annotations, description=description)
         async def browse_open(url: str) -> dict:
@@ -3011,7 +3011,7 @@ def register_session_tools(mcp, service: SessionService | None = None) -> None:
 
         async def browse_act(session_id, actions, ctx, snapshot="delta", extract=None, catalog_version=""):
             result = await svc().act(session_id, actions, snapshot, ctx=ctx, extract=extract)
-            return compact_result(result, catalog_version, refresh=snapshot == "full")
+            return compact_result(result, catalog_version, refresh=snapshot == "full", brief=bool(extract and extract.brief))
 
         browse_act.__annotations__ = {"session_id": str, "actions": act_items, "ctx": Context, "snapshot": _SNAPSHOT_ARG,
                                       "extract": Extract | None, "catalog_version": str, "return": dict}

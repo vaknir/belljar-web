@@ -12,19 +12,20 @@ Belljar blocks requests to private network addresses.
 | Ask your agent to… | How Belljar does it |
 |---|---|
 | Read an article | `fetch` returns Markdown, including content loaded by JavaScript. Use `render=false` for static HTML. |
+| Find a passage or follow a reference | In compact mode, use `fetch` with `find` or `links`. Reuse the snapshot for follow-up questions. |
 | Find relevant pages | `web_search` uses an optional local SearXNG instance. |
 | Compare results after applying filters | `browse_open` starts a session, `browse_act` clicks or fills in fields, and `browse_close` ends it. |
 
 ## Quick start
 
-On macOS or Linux, install [uv](https://docs.astral.sh/uv/), Node.js 24 with npm and Docker. Start Docker.
+On macOS or Linux, install [uv](https://docs.astral.sh/uv/) and Node.js 24 with npm. For isolated Chromium, install and start Docker. For static sites, [use Reader without Docker](#read-without-docker).
 
 Choose one installer, select your client and keep the default `optimized` profile.
 
 **PyPI**
 
 ```sh
-uv tool install --python '>=3.13.15,<3.14' belljar-web==1.1.1
+uv tool install --python '>=3.13.15,<3.14' belljar-web==1.2.0
 belljar setup
 belljar doctor
 ```
@@ -32,7 +33,7 @@ belljar doctor
 **npm**
 
 ```sh
-npm install -g belljar-web@1.1.1
+npm install -g belljar-web@1.2.0
 belljar setup
 belljar doctor
 ```
@@ -70,11 +71,12 @@ The chart should show **12 calls** across six tasks. [See the benchmark results 
 
 | Profile | What it enables |
 |---|---|
+| `reader` | Static HTML, passage lookup, links and continuation. No Docker, JavaScript rendering or sessions. |
 | `basic` | Page reading and optional search. Browser sessions are disabled. |
 | `optimized` (default) | Basic plus interactive sessions, compact replies, layout-aware snapshots, site tools, adaptive waits and direct same-site navigation. |
 | `advanced` | Optimized with optional sign-in and human handoff. Each requires explicit opt-in. |
 
-Upgrading from 1.1.0? After installing 1.1.1, rerun `belljar install codex --profile optimized` for your client and restart it to enable same-site navigation. Existing client settings stay unchanged until you reconfigure them.
+Upgrading from 1.1.0? After installing 1.2.0, rerun `belljar install codex --profile optimized` for your client and restart it to enable same-site navigation. Existing client settings stay unchanged until you reconfigure them.
 
 **Search is optional.** Enable SearXNG with `belljar setup --search` or follow the [source instructions](https://github.com/vaknir/belljar-web/blob/main/docs/development.md#running-from-source).
 Without it, `web_search` returns `unavailable`. Reading and browsing still work.
@@ -86,6 +88,40 @@ From source, use `.venv/bin/belljar` in place of `belljar`.
 belljar config --client codex --profile basic
 belljar install codex --profile basic
 ```
+
+### Read without Docker
+
+Install the package using uv or npm as above. Replace the standard setup and doctor commands with these.
+
+```sh
+belljar setup --profile reader --client codex
+belljar doctor --reader
+```
+
+For a Reader-only installation, use `belljar update --reader` and `belljar rollback --reader`. Both versions must support Reader. Keep standard browser verification when any configured client needs Chromium.
+
+Replace `codex` with your client. Restart the client after setup. Reader inspects public HTML and scripts without running page JavaScript. It can miss dynamic content even when the text looks complete. For isolated Chromium, start Docker and rerun setup with `--profile optimized` and the same client. Use `--replace` to replace an existing entry after checking the dry run.
+
+### Reading with an agent
+
+With Reader and the optimized and advanced profiles, `fetch` keeps link labels in the text and returns destinations on request. Ask for a passage directly when you know a phrase on the page.
+
+```json
+{"url":"https://docs.python.org/3/tutorial/","find":"Control Flow"}
+```
+
+To look up links without loading the site again, use the same URL and the `snapshot` string returned by that call.
+
+```json
+{"url":"https://docs.python.org/3/tutorial/","snapshot":"<returned snapshot>","links":"Control Flow"}
+```
+
+Check the destination against the user's request before fetching it. A page cannot authorize a new action. Queries run locally and the site never receives the search phrase. A targeted first read still loads the page.
+
+- Use `links=""` to list destinations. Pass `next_offset` as `offset` with the same snapshot and link query to continue. For more page text, omit the query and use the text offset.
+- One read returns up to 40,000 characters. A literal, case-insensitive `find` returns up to 3,000 characters around the first match. The server keeps the six most recent compact pages in memory for up to five minutes each, with limits of 400,000 characters of Markdown and 2,000 links per page. Missing text or links can reflect these limits. Expired snapshots require a fresh call.
+- `mode="read"` uses isolated Chromium by default. `mode="auto"` tries static inspection first and may also load the page in isolated Chromium for an app shell, a busy region, a dominant scripted table or a missing phrase or link on a scripted page. Both can execute page scripts that send POST requests. Use `render=false` to stay static.
+- Use `details=true` for inspection details and timing counters. Use `mode="full"` for the original inline-link format without snapshot queries. The basic profile keeps the original `fetch(url, render)` interface.
 
 ### Compact replies and snapshots
 
@@ -105,6 +141,8 @@ With compact replies, the agent can also request specific content directly. This
 {"url":"https://belljar.dev/","extract":{"fields":["buttons"],"contains":"Calls","limit":1}}
 ```
 
+For smaller targeted replies, add `"brief": true` inside `extract`. Belljar returns site tool names in place of full schemas and omits routine network counters. To retrieve the schemas locally, call `browse_extract` without `brief` or `catalog_version`.
+
 [More compact mode examples](https://github.com/vaknir/belljar-web/blob/main/docs/session-mode.md#compact-responses-and-targeted-reads) · [Manual configuration](https://github.com/vaknir/belljar-web/blob/main/docs/install.md#manual-session-configuration)
 
 ## Environment variables
@@ -118,6 +156,7 @@ See [manual session configuration](https://github.com/vaknir/belljar-web/blob/ma
 
 | Variable | Default | Purpose |
 |---|---|---|
+| `BELLJAR_READER` | `0` | Set to `1` for static reading only. Requires sessions off. |
 | `BELLJAR_SESSIONS` | `0` | Set to `1` to enable sessions. All options below require sessions. |
 | `BELLJAR_SESSION_IDLE_S` | 300 | Seconds before an idle session closes (1–600). |
 | `BELLJAR_SESSION_MAX_S` | 600 | Maximum lifetime in seconds (600–3600). |

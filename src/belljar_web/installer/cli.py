@@ -16,10 +16,19 @@ def parser():
     sub.add_parser("serve", help="Start the stdio MCP server")
     for name in ("doctor", "status"):
         sub.add_parser(name).add_argument("--json", action="store_true")
+    sub.choices["doctor"].add_argument(
+        "--reader", action="store_true", help="Check static reading without Docker"
+    )
     sub.add_parser("update", help="Stage and verify a release from PyPI").add_argument(
         "version", nargs="?"
     )
     sub.add_parser("rollback", help="Switch back to the previous installation")
+    for action in ("update", "rollback"):
+        sub.choices[action].add_argument(
+            "--reader",
+            action="store_true",
+            help="Verify a Reader-only installation without Docker",
+        )
     choices = [*clients.locations(), "all"]
     for name in ("setup", "config", "install", "uninstall"):
         p = sub.add_parser(name)
@@ -75,6 +84,7 @@ def _execute(a):
                 sys.executable,
                 rt.ROOT / "scripts/doctor.py",
                 *(["--json"] if a.json else []),
+                *(["--reader"] if a.reader else []),
             ]
         )
     if a.action == "status":
@@ -97,7 +107,9 @@ def _execute(a):
         if not rt.INSTALLED:
             raise ValueError("Use a wheel installation for managed upgrades")
         return (
-            upgrades.update(a.version) if a.action == "update" else upgrades.rollback()
+            upgrades.update(a.version, reader=a.reader)
+            if a.action == "update"
+            else upgrades.rollback(reader=a.reader)
         )
     if a.action == "uninstall":
         return clients.configure(a.clients or ["all"], None, dry=a.dry_run)
@@ -115,7 +127,8 @@ def _execute(a):
             raise ValueError("Unknown client")
         if a.client and not a.profile:
             a.profile = (
-                input("Profile basic/optimized/advanced [optimized]: ").strip() or None
+                input("Profile reader/basic/optimized/advanced [optimized]: ").strip()
+                or None
             )
     env = clients.profile(
         a.profile or "optimized",
@@ -135,17 +148,22 @@ def _execute(a):
         )
         return
     if a.action == "setup":
+        reader = a.profile == "reader"
+        if reader and (a.search or a.local_image):
+            raise ValueError("Reader setup cannot use a Docker image or local search")
         if a.client:
             clients.configure(a.client, env, replace=a.replace, dry=True)
         if a.dry_run:
             print(
-                "Would prepare browser and helpers"
+                "Would prepare static reader and helpers"
+                if reader
+                else "Would prepare browser and helpers"
                 + (" and search" if a.search else "")
             )
             return
         current = upgrades.active() if rt.INSTALLED and __name__ != "__main__" else None
         if current:
-            extra = []
+            extra = ["--profile", "reader"] if reader else []
             if a.skip_feed:
                 extra.append("--skip-feed")
             if a.search:
@@ -154,9 +172,16 @@ def _execute(a):
                 extra.extend(["--local-image", a.local_image])
             upgrades.prepare(current, extra)
         else:
-            setup.run(a.local_image, skip_feed=a.skip_feed, with_search=a.search)
+            setup.run(
+                a.local_image,
+                skip_feed=a.skip_feed,
+                with_search=a.search,
+                reader=reader,
+            )
         print(
-            "Browser protocol verified. Run belljar doctor to review optional services."
+            "Static reader prepared without Docker."
+            if reader
+            else "Browser protocol verified. Run belljar doctor to review optional services."
         )
         if not a.client:
             return

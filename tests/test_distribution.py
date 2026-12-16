@@ -29,7 +29,7 @@ def test_packaging_is_explicit():
     assert {"belljar", "belljar-web-mcp", "belljar-web"} <= set(
         meta["project"]["scripts"]
     )
-    assert meta["project"]["version"] == "1.1.1"
+    assert meta["project"]["version"] == "1.2.0"
     assert meta["tool"]["hatch"]["build"]["targets"]["sdist"]["include"]
 
 
@@ -205,7 +205,7 @@ def test_cli_runs_from_any_directory(tmp_path):
         capture_output=True,
         cwd=tmp_path,
     )
-    assert result.returncode == 0 and "1.1.1" in result.stdout
+    assert result.returncode == 0 and "1.2.0" in result.stdout
 
 
 def test_uninstall_defaults_to_managed_clients(modules):
@@ -239,7 +239,7 @@ def test_publish_guard_requires_a_pinned_wheel(tmp_path):
     import zipfile
 
     root = Path(__file__).resolve().parents[1]
-    wheel = tmp_path / "belljar_web-1.1.1-py3-none-any.whl"
+    wheel = tmp_path / "belljar_web-1.2.0-py3-none-any.whl"
     with zipfile.ZipFile(wheel, "w") as z:
         z.write(
             root / "packaging/browser.json",
@@ -345,3 +345,61 @@ def test_default_client_configs_enable_only_public_navigation(modules, capsys):
     for option in ("handoff", "connections", "prompt", "payment"):
         with pytest.raises(ValueError, match="advanced"):
             clients.profile("optimized", **{option: True})
+
+
+def test_reader_setup_skips_docker(modules, monkeypatch):
+    cli, clients, setup, rt = modules
+    monkeypatch.setattr(rt, "INSTALLED", False)
+    monkeypatch.setattr(setup.shutil, "which", lambda name: None if name == "docker" else "/usr/bin/" + name)
+    monkeypatch.setattr(setup.subprocess, "check_output", lambda *a, **kw: "24")
+    monkeypatch.setattr(setup, "browser", lambda *a: pytest.fail("started Docker"))
+    calls = []
+    monkeypatch.setattr(setup, "helpers", lambda: calls.append("helpers"))
+    cli._execute(cli.parser().parse_args(["setup","--prepare-only","--profile","reader","--skip-feed"]))
+    assert calls == ["helpers"]
+    env = clients.profile("reader")
+    assert config.load(env).reader and not config.load(env).sessions
+    with pytest.raises(config.ConfigError):
+        config.load({**env, config.SESSIONS: "1"})
+
+
+def test_reader_upgrade_preserves_mode_offline(modules, monkeypatch):
+    from belljar_web.installer import upgrades
+    _, _, _, rt = modules
+    rt.prepare()
+    done = []
+    monkeypatch.setattr(upgrades, "stage", lambda v: "1.3.0-" + "a"*32)
+    monkeypatch.setattr(upgrades, "prepare", lambda target, extra: done.append(tuple(extra)))
+    monkeypatch.setattr(upgrades, "verify", lambda name, **kw: done.append((name, kw)))
+    upgrades.update("1.3.0", reader=True)
+    upgrades.rollback(reader=True)
+    assert done == [("--profile", "reader"), ("1.3.0-" + "a"*32, {"reader": True}), (None, {"reader": True})]
+    assert upgrades.active() is None
+
+
+def test_reader_local_verification_requires_helpers_but_no_image(modules, monkeypatch):
+    from belljar_web.installer import upgrades
+    _, _, setup, rt = modules
+    rt.prepare()
+    monkeypatch.setattr(setup, "probe", lambda *a: pytest.fail("browser probe"))
+    with pytest.raises(ValueError, match="helpers"):
+        upgrades.check_local(reader=True)
+    for name in ("node_modules/acorn/package.json", "scripts/inspect-js.mjs"):
+        f = rt.WORK / name
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("{}")
+    monkeypatch.setattr(upgrades.shutil, "which", lambda name: "/usr/bin/node" if name=="node" else None)
+    upgrades.check_local(reader=True)
+    with pytest.raises(ValueError, match="Browser missing"):
+        upgrades.check_local()
+
+
+def test_reader_failed_rollback_does_not_activate_previous(modules, monkeypatch):
+    from belljar_web.installer import upgrades
+    _, _, _, rt = modules
+    rt.prepare()
+    current = "1.2.0-" + "b" * 32
+    rt.atomic(rt.HOME / "active.json", json.dumps({"current":current, "previous":None}).encode())
+    with pytest.raises(ValueError, match="helpers"):
+        upgrades.rollback(reader=True)
+    assert upgrades.active() == current

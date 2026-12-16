@@ -5,6 +5,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-16
+
+### Changed
+
+- Compact reads return link labels and group repeated inspection warnings. Request destinations with `links` and full diagnostics with `details=true`. Use `mode="full"` for inline links.
+- Reading a collection of article cards preserves the list instead of returning just the first card.
+
+### Reading modes
+
+- Reader supports Docker-free static setup, diagnostics, upgrades and rollback. It cannot execute page JavaScript.
+- In Optimized and Advanced, optional Auto mode detects common loading states and missing targeted evidence. Isolated Chromium remains the default.
+- Compact fetch can find passages, look up links and continue from a short-lived snapshot.
+
+### Added
+
+- Targeted reads can request `extract.brief` to defer site tool schemas and omit routine network telemetry. The default response stays unchanged.
+
 ## [1.1.1] - 2026-12-16
 
 ### Changed
