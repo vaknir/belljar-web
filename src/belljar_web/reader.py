@@ -129,13 +129,16 @@ def excerpt(url, token, offset, links, find, details=False):
         )
         return result
     if find:
-        match = re.compile(re.escape(find), re.IGNORECASE).search(text, offset)
+        pattern = re.compile(re.escape(find), re.IGNORECASE)
+        match = pattern.search(text, offset)
         result["found"] = bool(match)
         if not match:
             return dict(result, markdown="")
-        offset = max(offset, match.start() - 500)
+        if following := pattern.search(text, match.end()):
+            result["next_match_offset"] = following.start()
+        offset = max(offset, match.start() - 260)
         result["match_offset"] = match.start()
-    end = offset + (3000 if find else WINDOW)
+    end = offset + (1200 if find else WINDOW)
     if end < len(text):
         # Keep whole lines when practical, and preserve every character across windows.
         end = max(text.rfind("\n", end - 500, end) + 1, 0) or end

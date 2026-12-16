@@ -381,10 +381,13 @@ def test_multiplexed_relay_does_not_block_unrelated_connections():
 
 
 @pytest.mark.skipif(os.environ.get('BELLJAR_TEST_ONLINE') != '1', reason='Explicit browser test')
-async def test_visibility_pruning_preserves_real_text_and_removes_hidden_payloads(monkeypatch):
+@pytest.mark.parametrize('compact', [False, True])
+async def test_visibility_pruning_preserves_real_text_and_removes_hidden_payloads(monkeypatch, compact):
     import json
 
-    html = '''<html><head><style>body{background:white;color:black}</style></head><body><main>
+    html = '''<html><head><style>body{background:white;color:black}
+    @media (max-width:1080px){nav{display:none}}</style></head><body>
+    <nav><a href="/chapter">Chapter list</a><a style="display:none" href="/hidden">Hidden link</a></nav><main>
     <p>Normal readable hotel content should remain available for extraction.</p>
     <p id="native-profile"></p><script>
     document.querySelector('#native-profile').textContent='VISIBLE_NATIVE_LINUX '+
@@ -430,10 +433,14 @@ async def test_visibility_pruning_preserves_real_text_and_removes_hidden_payload
         return await original(*command, **kwargs)
 
     monkeypatch.setattr(asyncio, 'create_subprocess_exec', create)
-    result = await online.render('https://example.com/visibility-fixture')
+    result = await online.render('https://example.com/visibility-fixture', compact=compact)
     assert result['status'] == 'ok', result
     text = result['markdown'].replace('\\_', '_')
     assert 'HIDDEN_' not in text, text
+    assert 'Chapter list' not in text
+    if compact:
+        assert ('Chapter list', 'https://example.com/chapter') in result['_links']
+        assert not any(label == 'Hidden link' for label, _ in result['_links'])
     assert '~~OLD_PRICE €1500~~' in text, text
     for marker in ['DISPLAY_CONTENTS', 'CHILD_FONT', 'CHILD_COLOR', 'CHILD_VISIBILITY',
                    'BELOW_FOLD', 'PRICE €1234', 'BUTTON_DATE Jan 1–8, 2030', 'NATIVE_LINUX true']:

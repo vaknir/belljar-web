@@ -4,7 +4,6 @@ const http = require('node:http');
 const readline = require('node:readline');
 const {spawn} = require('node:child_process');
 const {existsSync} = require('node:fs');
-const {chromium} = require('patchright');
 const {snapshotPage} = require('./snapshot.cjs');
 const sockets = new Map();
 let nextId = 0;
@@ -62,6 +61,7 @@ input.on('line', line => {
     if (m.op === 'session_start') {
       // The first frame selects the mode. {op:'start'} (fetch) is untouched above.
       if (session || phase !== 'startup') throw new Error('Mode already selected');
+      const {chromium} = require('patchright');
       session = require('./session.cjs').startSession({send, sockets, proxy, input, chromium,
         startDisplay: () => startDisplay(), setConnectionLimit: n => {connectionLimit = n;}, setTunnels}, m);
       return;
@@ -121,7 +121,10 @@ async function startDisplay() {
 async function run(url, adaptive) {
   // Start the display directly: xvfb-run's readiness signal can hang as container PID 1.
   phase = 'display_startup';
-  const display = await startDisplay();
+  // Overlap driver initialization with Xvfb. No browser starts until the display is ready.
+  const starting = startDisplay();
+  const {chromium} = require('patchright');
+  const display = await starting;
   await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve));
   phase = 'browser_launch';
   const network = networkStats = {navigation_attempts:0, requests:0, blocked_requests:0, failed_requests:0, api_responses:0,
@@ -155,7 +158,7 @@ async function run(url, adaptive) {
   const browser = guard.browser;
   try {
     const context = await browser.newContext({serviceWorkers:'block', acceptDownloads:false,
-      permissions:[], viewport:null});
+      permissions:[], viewport:{width:1280, height:800}});
     const ofHop = tell => request => {
       if (request.redirectedFrom()) tell(requestKey(request.method(), request.url()));
     };

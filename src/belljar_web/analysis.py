@@ -335,7 +335,15 @@ def soup_to_markdown(soup, url, compact=False):
     omitted = False
     if compact:
         budget = 240_000
-        for anchor in body.find_all("a", href=True):
+        # Index article destinations first. Visible navigation can live outside
+        # main (e.g. a book sidebar). Never mix that extra text into the article.
+        def anchors():
+            yield from body.find_all("a", href=True)
+            if body.name in {"main", "article"}:
+                # Article hrefs have already been popped, including nested navs.
+                yield from soup.select("nav a[href], aside a[href]")
+
+        for anchor in anchors():
             target = anchor.attrs.pop("href")
             label = clean_line(anchor.get_text(" ", strip=True), 240)
             if not label or (label, target) in links:
