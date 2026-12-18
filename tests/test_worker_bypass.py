@@ -1293,7 +1293,11 @@ def run_h2_harness(tmp_path, *, control: bool = False, mode: str = '') -> dict:
     cert, key = netlab.make_certificate(tmp_path)
     image = online.pinned_image()
     name = 'belljar-web-online-h2test-' + uuid.uuid4().hex
-    command = online.docker_command(name, image)
+    # This exercises the session commit guard, with 15 simultaneous uploads and a 24 MiB blob.
+    # Use the session memory budget, not the smaller one-shot fetch budget.
+    from belljar_web.session_limits import ShelfLife
+
+    command = online.docker_command(name, image, memory_mb=ShelfLife().memory_mb)
     command[-1:] = ['-e', 'CERT=' + cert.read_text(), '-e', 'KEY=' + key.read_text(),
                     '-e', f'CONTROL={int(control)}', '-e', f'MODE={mode}', '--entrypoint', 'node', image,
                     '-e', (Path(__file__).parent / 'h2_upload_harness.cjs').read_text()]
@@ -1388,7 +1392,7 @@ def test_large_uploads_pass_a_guard_that_is_already_armed_only_with_routes_appro
 
     # The approval is bound to the whole body: the same address and method, with only the last byte different, is refused.
     tampered = run_h2_harness(tmp_path, mode='armed-tampered')
-    assert tampered['settled'], (tampered['missing'], tampered['pageSays'])
+    assert tampered['settled'], (tampered['missing'], tampered['pageSays'], tampered['refused'], tampered['received'])
     assert tampered['received'] == {}, tampered['received']
     assert sorted(tampered['refused']) == everything, tampered['refused']
     assert set(tampered['refused'].values()) == {'commit_window'} and tampered['blocked'] == len(everything)
