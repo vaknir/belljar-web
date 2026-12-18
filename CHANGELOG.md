@@ -5,6 +5,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-18
+
+- New Optimized, Reader and Advanced setups include research guidance by default. Use `--no-research-skill` to opt out.
+- Search for multiple terms in one captured document and read grouped passages. Improved results for large documents, dynamic lists and right-to-left cards.
+- Open anonymous read-only sessions and compare up to three same-site pages sequentially with the existing network restrictions.
+- Inspect optional local session statistics with `BELLJAR_SESSION_STATS=1`. Reply token estimates exclude model context and billing.
+- Added opt-in DNS over HTTPS for networks with synthetic DNS answers (#18). System DNS remains the default. Public address validation still applies.
+
+## [1.3.0] - 2026-12-16
+
 - Required a client selection or explicit preparation for setup. Checked installer examples against the package version.
 - Scoped pagination to explicitly linked tables and refused to follow an incomplete link index. Trimmed navigation around single DocBook sections in compact reads.
 

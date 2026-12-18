@@ -61,8 +61,8 @@ input.on('line', line => {
     if (m.op === 'session_start') {
       // The first frame selects the mode. {op:'start'} (fetch) is untouched above.
       if (session || phase !== 'startup') throw new Error('Mode already selected');
-      const {chromium} = require('patchright');
-      session = require('./session.cjs').startSession({send, sockets, proxy, input, chromium,
+      session = require('./session.cjs').startSession({send, sockets, proxy, input,
+        get chromium() { return require('patchright').chromium; },
         startDisplay: () => startDisplay(), setConnectionLimit: n => {connectionLimit = n;}, setTunnels}, m);
       return;
     }

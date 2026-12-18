@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -150,7 +151,7 @@ def search():
     )
 
 
-def run(local_image=None, *, skip_feed=False, with_search=False, reader=False):
+def run(local_image=None, *, skip_feed=False, with_search=False, reader=False, dns=None):
     from ..guards import PslUnavailable, load_psl
 
     if reader and (local_image or with_search):
@@ -185,6 +186,7 @@ def run(local_image=None, *, skip_feed=False, with_search=False, reader=False):
         if not skip_feed:
             subprocess.run(
                 [sys.executable, rt.ROOT / "scripts/update-feeds.py", "retire"],
+                **({"env": {**os.environ, "BELLJAR_DNS": dns}} if dns is not None else {}),
                 check=True,
                 timeout=90,
             )

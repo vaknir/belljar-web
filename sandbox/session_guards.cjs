@@ -171,7 +171,7 @@ function commitGuardOnCommit(session) {
     guard.token = session.guardSeq = (session.guardSeq || 0) + 1;
     return;
   }
-  if (!session.actRunning && guard.acts >= 1 && commitsOf(session) > guard.commitsAtArm)
+  if (!session.params?.researchOnly && !session.actRunning && guard.acts >= 1 && commitsOf(session) > guard.commitsAtArm)
     disarmCommitGuard(session);
 }
 
@@ -355,6 +355,7 @@ function judgeRoute(info, session) {
   const {params} = session;
   const host = hostOf(info.url);
   // Saved account authority is never allowed a mutation window, even on first load or during handoff.
+  if (params.researchOnly && !session.commit && !SAFE_METHODS.has(info.method)) return 'research_unarmed';
   if (params.connectionCookies && !SAFE_METHODS.has(info.method)) return 'connected_readonly';
   // 1. Any request, any method, any frame, to a payment host: refused, except inside the payment handoff window.
   if (categoryOf(host, params.deny) === 'payment' && !paymentWindow(session)) {noteAbortedNavigation(session, info); return 'payment_host';}
@@ -384,6 +385,15 @@ function judgeRoute(info, session) {
     if (byHandoff) {info.grant = byHandoff; return null;}
     // a data POST that is neither a form nor commit-shaped
     if (session.commit.postOnly && !postOnlyRefuses(info, session)) {info.grant = 'post_only'; return null;}
+    // No user gesture is possible in a negotiated observation session. Refuse
+    // sensitive data requests as before, but distinguish them from submissions.
+    if (params.researchOnly && session.commit.postOnly && !session.hadHandoff &&
+        !session.handoff && !params.connectionCookies && info.method === 'POST' &&
+        info.isNavigation === false && info.isPageMain && info.isMainFrame && !info.frameUnknown &&
+        ['fetch', 'xhr'].includes(info.resourceType) && sameSite(host, params.site, params.site_suffixes)) {
+      session.network.research_posts_blocked = (session.network.research_posts_blocked || 0) + 1;
+      return 'research_post_blocked';
+    }
     if (backgroundPostDropped(info, session)) {
       if (session.network) session.network.background_posts_dropped = (session.network.background_posts_dropped || 0) + 1;
       return 'background_post';
@@ -502,6 +512,7 @@ function backstopRoute(info, session) {
   // A CORS preflight is the browser asking about a request it has not sent: no body, no cookies, and the request that
   // follows is judged on its own. Page script cannot make one. Like a read, it is still refused towards a payment host.
   const safe = SAFE_METHODS.has(info.method) || info.preflight === true;
+  if (params.researchOnly && !session.commit && !safe) return 'research_unarmed';
   if (params.connectionCookies && !safe) return 'connected_readonly';
   if (categoryOf(hostOf(info.url), params.deny) === 'payment' && !paymentWindow(session)) return 'payment_host';
   if (safe) return null;

@@ -81,7 +81,13 @@ from .session_limits import (
     TOOL_TIMEOUT_S,
     SecretPromptLimits,
 )
-from .session_output import Extract, compact_result, extract_snapshot
+from .session_output import (
+    Extract,
+    card_view,
+    changed_detail_refs,
+    compact_result,
+    extract_snapshot,
+)
 from .snapshot import (
     Snapshot,
     SnapshotError,
@@ -468,6 +474,27 @@ make_hooks = default_hooks
 
 # ---------------------------------------------------------------------------------------------
 
+def _read_plan(out: dict, pages: int) -> dict | None:
+    """Estimate a conservative next batch from observed usage, never grant an action."""
+    if out.get("status") != "ok" or out.get("decision") or out.get("stopped_reason"):
+        return None
+    remaining = out.get("remaining", {})
+    network = out.get("network", {})
+    cap = min(3, remaining.get("actions", 3), remaining.get("navigations", 3))
+    for key in ("requests", "wire_bytes"):
+        used = network.get(key, 0)
+        if used > 0 and key in remaining:
+            # Reserve 35% above average page cost for delayed subrequests.
+            cap = min(cap, remaining[key] * pages * 20 // (used * 27))
+    if cap <= 0:
+        return {"next_batch_max": 0, "hint": "This limit is per session. Continue the requested list by calling browse_close then "
+                "browse_open the next unchecked URL with read_only=true. Never retry a refusal, rate limit or decision."}
+    plan = {"next_batch_max": cap}
+    if cap < 3:
+        plan["hint"] = "Keep this session for the next batch up to this estimate. Stop on verification, decisions or refusals."
+    return plan
+
+
 class _State:
     """Per-session host state: delta tracker, classified snapshot, ref history, auth flag."""
 
@@ -486,6 +513,8 @@ class _State:
         self.catalog_version = ""
         self.result_version: str | None = None
         self.site_tool_cache: tuple | None = None   # (key, snapshot, tools): see SessionService._site_tools
+        self.research_only = False
+        self.batch_stopped = False
         self.navigations = 0              # same-site navigates sent (NAVIGATE_LIMIT per session)
         self.last_navigate_at = float("-inf")   # monotonic time of the last one (NAVIGATE_INTERVAL_S apart)
         self.connected = False
@@ -535,7 +564,7 @@ class _State:
     def readonly(self) -> bool:
         """May the agent only read (links, scroll, wait, back)? A connected account always; a signed-in session unless the
         operator chose ``standard`` and no handoff forced read-only."""
-        return self.readonly_forced or self.connected or (self.authenticated and self.auth_mode != "standard")
+        return self.research_only or self.readonly_forced or self.connected or (self.authenticated and self.auth_mode != "standard")
 
     def wipe_page_history(self) -> None:
         """Forget every ref, node and delta baseline: after a human had the browser, nothing the agent knew of the page
@@ -893,6 +922,10 @@ class SessionService:
                                "url": safe_address(snap.url, PAGE_ADDRESS_CHARS) if snap else None,
                                "title": escape(clean_line(clean_text(snap.title, 300), 300)) if snap else None,
                                "network": live.transport.wire_summary(), "remaining": live.remaining()}
+        if state.research_only:
+            out["read_only"] = True
+            if out["network"].get("research_posts_blocked"):
+                out["background_policy"] = "Data requests blocked. Results may be partial. Never retry a submission."
         if out["network"].get("content_may_be_incomplete"):
             out["content_warning"] = "Page may still be loading. Check the result before acting. Do not repeat a submission."
         if self.navigate_flag:   # only with the setting: without it the result keeps its exact shape
@@ -936,10 +969,62 @@ class SessionService:
 
     def _extract_snapshot(self, state: _State, query: Extract) -> dict:
         groups = ()
-        if self.site_tools_flag and query.fields == ["results"]:
+        if self.site_tools_flag and "results" in query.fields:
             tools = self._site_tools(state, has_pack=bool(self._pack_tools(state)))
             groups = next((tool.group_ids for tool in tools if tool.kind == "results"), ())
-        return extract_snapshot(state.snapshot, query, groups=groups)
+        return extract_snapshot(state.snapshot, query, groups=groups, card_parts=state.research_only)
+
+    async def batch_read(self, session_id: str, urls: list[str], extract: Extract, ctx: Context) -> dict:
+        """Bounded sequential navigation. No new transport, sessions, grants or independent action budget."""
+        if not self.navigate_flag or not self.compact or not 1 <= len(urls) <= 3:
+            return self._base("invalid_request", reason="batch_unavailable")
+        pages = []
+        plan = None
+        started = time.monotonic()
+        for index, url in enumerate(urls):
+            if plan and not plan["next_batch_max"]:
+                return self._base("partial", session_id=session_id, pages=pages, completed=index,
+                                  next_index=index, reason="session_capacity", plan=plan)
+            if time.monotonic() - started > 48:
+                return self._base("partial", session_id=session_id, pages=pages, completed=index,
+                                  next_index=index, reason="time_limit", **({"plan": plan} if plan else {}))
+            _live, state, refusal = await self._resolve(session_id)
+            if refusal is None and state.batch_stopped:
+                refusal = self._base("blocked", reason="batch_stopped_for_decision",
+                                     hint="Stop and ask the user. Do not retry in a new session.")
+            if refusal is None and (state.connected or state.values_masked or state.readonly_forced
+                                    or state.login != guards.LOGIN_ANON or state.payment_context
+                                    or state.secret_forms or state.window_forms):
+                refusal = self._base("blocked", reason="anonymous_research_only")
+            if refusal is None:
+                try:
+                    async with asyncio.timeout(TOOL_TIMEOUT_S - (time.monotonic() - started)):
+                        item = await self.act(session_id, [{"type": "navigate", "url": url}], ctx=ctx, extract=extract)
+                except TimeoutError:
+                    # No continuation grant after cancellation. The action may still be settling.
+                    return self._base("partial", session_id=session_id, pages=pages, completed=index,
+                                      next_index=index, reason="timeout",
+                                      plan={"next_batch_max": 0, "hint": "Stop and check session state before continuing."})
+            else:
+                item = refusal
+            if item.get("status") == "needs_user_decision" or item.get("decision"):
+                if state is not None:
+                    state.batch_stopped = True
+                return self._base("needs_user_decision", session_id=session_id, decision=item.get("decision"),
+                                  stopped_reason=item.get("stopped_reason"),
+                                  hint="Stop and ask the user. Do not retry in a new session.",
+                                  completed=index, next_index=index, pages=pages)
+            if item.get("status") != "ok" or item.get("stopped_reason"):
+                return {**item, "pages": pages, "completed": index, "next_index": index}
+            if state.research_only:
+                plan = _read_plan(item, 1 + state.navigations)
+            page = compact_result(item, brief=True)
+            pages.append({"index": index, **{k: page[k] for k in (
+                "url", "snapshot", "network", "step", "remaining", "dropped_state_changes",
+                "dropped_state_changes_hint", "background_policy", "content_warning") if k in page}})
+            await ctx.report_progress(progress=index + 1, total=len(urls), message="Page read")
+        return self._base("ok", session_id=session_id, pages=pages, completed=len(pages), next_index=None,
+                          **({"plan": plan} if plan else {}))
 
     async def extract(self, session_id: str, extract: Extract) -> dict:
         live, state, refusal = await self._resolve(session_id)
@@ -952,6 +1037,8 @@ class SessionService:
             return self._base("site_tool_unavailable", session_id=session_id,
                               reason="payment_page" if state.payment_context else "no_snapshot")
         out = self._base("ok", **self._session_fields(live, state), snapshot=self._extract_snapshot(state, extract))
+        if state.research_only and not state.batch_stopped:
+            out["plan"] = _read_plan(out, 1 + state.navigations)
         self._touch_after(session_id, out)
         return out
 
@@ -983,7 +1070,8 @@ class SessionService:
             for tool in self._site_tools(state, has_pack=bool(self._pack_tools(state))):
                 if tool.kind == "results":
                     window = frozenset(tool.group_ids)
-        return state.tracker.render(state.snapshot, mode, window=window)
+        display = card_view(state.snapshot) if state.research_only else state.snapshot
+        return state.tracker.render(display, mode, window=window)
 
     def _advertised_site_tools(self, state: _State) -> list[dict]:
         tools = self._site_tools(state, has_pack=bool(self._pack_tools(state)))
@@ -1005,6 +1093,7 @@ class SessionService:
 
     def _decision(self, live, state: _State, reason: str, *, origin=None, field_refs=None,
                   host_category=None, blocked_host=None, extra=None, node=None) -> dict:
+        state.batch_stopped = True
         origin = origin if origin is not None else guards.origin_of(state.snapshot.url if state.snapshot else None)
         handoff_ok = ((self.handoff_flag and reason in {"login", "otp", "captcha", "sso"}
                        or (reason == "payment" and self._payment_handoff_possible(live, state)))
@@ -1116,7 +1205,9 @@ class SessionService:
 
     # -- browse_open --------------------------------------------------------------------------
 
-    async def open(self, url: str, *, extract: Extract | None = None) -> dict:
+    async def open(self, url: str, *, extract: Extract | None = None, read_only: bool = False) -> dict:
+        if read_only and (not self.navigate_flag or self.connections is not None):
+            return self._base("blocked", reason="anonymous_navigation_required")
         if self._disconnecting:
             return self._base("session_busy", hint=OWN_DISCONNECT_HINT)
         decision = guards.evaluate_open(url)
@@ -1152,7 +1243,7 @@ class SessionService:
                 cookies, use, revision = loaded
             self.scrubber.clear()
             self.scrubber.add_many((cookie["value"] for cookie in cookies), in_urls=False)
-            kwargs = {}
+            kwargs = {"read_only": True} if read_only else {}
             if cookies:  # the manager owns the lease from this call on and frees it once the container is gone
                 kwargs = {"connection_cookies": cookies, "holds": [use]}
                 self._watch_connection(decision.site, revision, use)
@@ -1172,7 +1263,8 @@ class SessionService:
             kind = exc.frame.get("error_kind")
             if kind in {"http_error", "rate_limited"}:
                 return self._base("blocked", reason="site_refused" if kind == "http_error" else "rate_limited",
-                                  http_status=exc.frame.get("http_status"))
+                                  http_status=exc.frame.get("http_status"),
+                                  guidance="Navigation refused before extraction. Stop here. Do not retry via another tool.")
             return self._base("unavailable", reason="open_failed", error_kind=kind)
         except SessionBudgetExhausted as exc:
             self.scrubber.clear()
@@ -1192,6 +1284,7 @@ class SessionService:
             self._forget(live.id)
             return self._base("unavailable", reason="disconnected")
         state = self._states[live.id] = _State(decision.site)
+        state.research_only = read_only
         if cookies:
             state.connected = True
             state.connection_revision = revision
@@ -1200,12 +1293,16 @@ class SessionService:
         stop = None
         try:
             self._check_location(live, state)
+            if read_only and opened.get("blocked_state_changes"):
+                raise _Stop("needs_user_decision", "commit", self._decision(live, state, "commit"))
             self._post_snapshot_checks(live, state, granted=set(), last=True)
         except _Stop as exc:
             stop = exc
         fields = self._page_fields(live, state, "full", None if stop else extract)
         result = self._base(stop.status if stop else "ok", **fields)
         result.update({"results": [], "stopped_reason": None, "decision": None})
+        if read_only and not stop and (plan := _read_plan(result, 1)):
+            result["plan"] = plan
         if cookies:
             result["connection"] = {"site": decision.site, "auth_mode": "readonly"}
         if opened.get("http_status") is not None:
@@ -1342,8 +1439,12 @@ class SessionService:
             # The agent gave this request up. A session that had already ended by itself keeps its window: the host's
             # secret card may still be open, and what the user writes there must not become another agent's.
             self.secret_requests.close(session_id)
+        state = self._states.get(session_id)
+        network = info["network"]
+        if self.compact and state and state.research_only and not info["already_expired"]:
+            network = {key: value for key, value in network.items() if value}
         self._forget(session_id)
-        return self._base("closed", session_id=info["session_id"], network=info["network"],
+        return self._base("closed", session_id=info["session_id"], network=network,
                           already_expired=info["already_expired"])
 
     async def aclose(self) -> None:
@@ -1530,6 +1631,10 @@ class SessionService:
         live, state, refusal = await self._resolve(session_id)
         if refusal is not None:
             return refusal
+        if state.research_only and (state.batch_stopped or any(
+                a["type"] not in {"navigate", "scroll", "wait_for_text"} for a in batch)):
+            return self._base("blocked", reason="research_read_only",
+                              hint="Only navigate, scroll, wait_for_text and extraction. Stop on decisions.")
         if any(a["type"] == "navigate" and self.scrubber.in_url(a["url"]) for a in batch):
             # Nothing the host knows was typed in this session (a secret file, a native prompt, a connection) leaves in an address,
             # in the spellings secret_scrub.in_url reads; what the user typed in a handoff is checked by the container, which alone
@@ -2458,6 +2563,7 @@ class SessionService:
         self, live, state: _State, batch: list[dict], mode: str, started: float,
         *, extract: Extract | None = None, preloaded_secrets: dict[int, secret_file.Secret] | None = None, labels: list[dict] | None = None,
     ) -> dict:
+        previous = state.snapshot if extract and any(a["type"] == "click" for a in batch) else None
         state.step += 1
         results = [{"i": i, "type": a["type"], **({"ref": a["ref"]} if "ref" in a else {}),
                     "outcome": "skipped", "error_kind": None, **((labels or [])[i] if i < len(labels or []) else {})}
@@ -2507,7 +2613,17 @@ class SessionService:
         finally:
             for secret in secrets.values():
                 secret.clear()
+        # Never retry a click or match by label. A changed page may assign a different action to the same words.
+        stale = self.compact and any(r.get("error_kind") in {"stale_ref", "ref_changed"} for r in results)
+        if stale and status == "action_failed" and not state.payment_context:
+            mode = "full"
+            extra["recovery"] = {"replayed": False, "hint": "Check the latest snapshot and choose a fresh ref. Do not repeat earlier successful actions."}
         fields = self._page_fields(live, state, mode, extract if status == "ok" and not stopped_reason else None)
+        if (previous and status == "ok" and not stopped_reason and not decision and not state.payment_context
+                and not state.values_masked and state.snapshot and fields["snapshot"]["mode"] == "extract"
+                and (refs := changed_detail_refs(previous, state.snapshot))):
+            fields["snapshot"]["changed_control_refs"] = refs
+            fields["snapshot"]["hint"] = 'Read changed labels locally with browse_extract fields=["controls"] and these refs.'
         out = self._base(status, **fields)
         elapsed = time.monotonic() - started
         out.update(results=results, stopped_reason=stopped_reason, decision=decision,
@@ -2518,6 +2634,8 @@ class SessionService:
             out["reason"] = stopped_reason
         out.update(extra)
         self._say_dropped_state_changes(state, out)
+        if state.research_only and not state.batch_stopped and (plan := _read_plan(out, 1 + state.navigations)):
+            out["plan"] = plan
         return out
 
     @staticmethod
@@ -2531,6 +2649,8 @@ class SessionService:
             return
         state.stale_reported, state.background_reported = max(stale, state.stale_reported), max(background, state.background_reported)
         hint = DROPPED_STATE_CHANGES_HINT if new_stale > 0 else BACKGROUND_POSTS_DROPPED_HINT
+        if new_background > 0 and new_stale <= 0 and out.get("status") == "ok" and not out.get("decision"):
+            out["background_policy"] = "Request blocked. Read-only research may continue. Do not retry the submission."
         out.update(dropped_state_changes=max(0, new_stale) + max(0, new_background), dropped_state_changes_hint=hint)
 
     def _judge_navigate(self, live, state: _State, action: dict, entry: dict):
@@ -2630,11 +2750,21 @@ class SessionService:
                 state.window_forms.add(key)
         expect = self._expect(node, state) if node is not None else None
         strict = bool(node is not None and (step.payment_control or step.commit_guard or node.submit))
+        # A host-validated direct navigation cannot submit a form. Only allow the
+        # existing cross-site subframe drop classification, never a POST grant.
+        public_navigation = (action["type"] == "navigate" and not state.connected
+                             and not state.readonly_forced and not state.authenticated
+                             and not state.values_masked and not state.payment_context and not state.batch_stopped
+                             and state.login == guards.LOGIN_ANON and not state.secret_forms and not state.window_forms)
+        # Observation sessions already arm the container's POST guard even when
+        # a plain page would not require one. Mirror that guard on public navigation.
+        post_guard = step.post_guard or (public_navigation and state.research_only and not step.commit_guard)
         try:
             result = await live.act(frame_action, expect=expect, commit_guard=step.commit_guard, strict=strict,
-                                    login_submit=step.login_submit, post_guard=step.post_guard,
+                                    login_submit=step.login_submit, post_guard=post_guard,
                                     consent_click=step.consent_click,
-                                    background_ok=step.post_guard and guards.background_post_eligible(frame_action, facts))
+                                    background_ok=post_guard and not step.commit_guard and (
+                                        public_navigation or guards.background_post_eligible(frame_action, facts)))
         except NeedsDecision as exc:  # a classify_fn hook, not used by default
             raise _Stop("needs_user_decision", exc.decision.get("reason", "unverified_control"), exc.decision) from None
         except SessionBusy:
@@ -2971,21 +3101,27 @@ def register_session_tools(mcp, service: SessionService | None = None) -> None:
 
     description = open_description(connections=connections)
     compact = service.compact if service is not None else config.settings().compact
+    nav = service.navigate_flag if service is not None else config.settings().site_navigate
+    mode_help = ("For one document use research(static_only=true). For public comparisons set read_only=true. Only navigate, scroll, wait and extract. "
+                 "Page data requests can still run. Use browse_batch for repeated URLs. "
+                 if nav and not connections else "Interaction only. ")
     catalog_help = (" Pass the last received catalog_version to omit unchanged tool lists. "
                     "Omit it to refresh both lists. Replace each list on receipt, including empty lists.")
-    extract_help = (' For simple reading start with research(url, query). Example extract={"fields":["text"],"contains":"price"}.'
-                    " Use extract to select up to 50 matches. With page.read_results, fields=[\"results\"] "
+    extract_help = (' For comparisons use extract={"fields":["buttons"],"any_of":["selected","total"],"limit":4,"brief":true} with relevant terms.'
+                    " Use brief=true for repeated reads. With page.read_results, fields=[\"results\"] "
                     "returns grouped rows. Add include_links=[\"Next\"] for navigation. Stop once you have enough rows.")
     if compact:
         @session_tool(annotations=annotations, description=(
-            'Interaction only. For paginated tables start here with extract={"fields":["table"],"brief":true}. '
+            mode_help + 'For paginated tables start here with extract={"fields":["table"],"brief":true}. '
             'Returns visible rows and unambiguous table-linked Next/Previous refs when available. For documents start with research(url). '
             + description + extract_help))
-        async def browse_open(url: str, extract: Extract | None = None) -> dict:
-            return compact_result(await bounded(svc().open(url, extract=extract)), brief=bool(extract and extract.brief))
+        async def browse_open(url: str, extract: Extract | None = None, read_only: bool = False) -> dict:
+            return compact_result(await bounded(svc().open(url, extract=extract, read_only=read_only)), brief=bool(extract and extract.brief))
 
         @session_tool(annotations={"readOnlyHint": True, "openWorldHint": False}, description=(
             "Read selected visible fields of the last snapshot without contacting the page. "
+            'For a cut-off label use extract={"fields":["controls"],"refs":["e1"]} with the current ref. '
+            'For multiple facts with adjacent link labels use extract={"fields":["text"],"terms":["phrase","other"],"limit":30}. '
             "Use query for a literal substring, or extract for advanced filters. Text includes headings. Controls include links and buttons. Use next_offset before acting only if more matches are needed."
             + catalog_help))
         async def browse_extract(session_id: str, extract: Extract | None = None, catalog_version: str = "",
@@ -3001,10 +3137,21 @@ def register_session_tools(mcp, service: SessionService | None = None) -> None:
             return await bounded(svc().open(url))
 
     pay = handoff and (service.payment_flag if service is not None else config.settings().handoff_payment)
-    nav = service.navigate_flag if service is not None else config.settings().site_navigate
     # The action schema and the description follow the settings in force. The annotations are set on the function itself (this
     # module's annotations are strings, resolved against module globals): without the optional settings they produce exactly
     # the schema and text the pinned hashes cover.
+    if compact and nav:
+        @session_tool(annotations=annotations, description=(
+            "For repeated anonymous research, navigate up to three explicit same-site public HTTPS URLs sequentially. "
+            "Use after browse_open. Each page uses the normal navigation guards and budgets. Returns indexed pages, "
+            "progress and partial results. Stop on verification, refusal or decision. Only the last page has live refs. "
+            "Reuse this session while plan.next_batch_max is positive. At zero use browse_close then browse_open(read_only=true) for the next unchecked URL. Grouped rows may clip values. "
+            'For comparisons use extract={"fields":["buttons"],"any_of":["selected","total"],"limit":4,"brief":true} with relevant terms.'))
+        async def browse_batch(session_id: str, urls: Annotated[list[Annotated[str, Field(max_length=2048)]],
+                                                               Field(min_length=1, max_length=3)],
+                               extract: Extract, ctx: Context) -> dict:
+            return await svc().batch_read(session_id, urls, extract, ctx)
+
     act_text = act_description(handoff=handoff, secret_prompt=sp, payment=pay, navigate=nav)
     schema = actions_json_schema(handoff=handoff, secret_prompt=sp, payment=pay, navigate=nav)
     if compact:

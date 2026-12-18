@@ -555,3 +555,152 @@ Pages that change late without signaling loading can still need `wait_for_text`.
 For diagnostics, `network` reports `commit_ms` from navigation start, `readable_ms` and `controls_ms` from the
 start of the readiness probe when observed, `readiness_ms` for the wait and `snapshot_ms` for capture.
 `ready_early` marks an early finish. These counters describe the latest navigation and capture.
+
+## Local session statistics
+
+Set `BELLJAR_SESSION_STATS=1` to enable counters in the MCP process.
+
+Call `session_stats()` for cumulative totals in this stdio server, including Reader and research calls.
+Time starts at the first non-statistics call and includes idle time. Start a fresh server for each independent trial.
+A successful `browse_close` also returns `session_stats` for that browser session alone, from the successful
+open request through close. Earlier rejected opens only affect process totals. Counters live in memory.
+The server retains at most 128 browser counters, evicting the oldest on overflow.
+
+The report includes elapsed milliseconds, tool calls, failed calls, reply characters, estimated reply tokens
+and the counting method. It counts sealed MCP text once, including the ordinary close payload, before adding
+statistics. Statistics requests never count themselves. MCP errors and action_failed, unavailable, invalid-request and
+session-not-found results count as failures. Exceptions count as failed calls but their client-rendered text
+is unavailable to the counter. A page showing no results can still be a successful tool call.
+
+By default the estimate rounds up one token per four characters (`chars_div_4`). For the benchmark method,
+install the optional `tiktoken` library in the server's Python environment and prime its cache once with
+`python -c "import tiktoken; tiktoken.get_encoding('o200k_base')"` before starting the server. Priming
+downloads the vocabulary. Use a user-owned cache directory and regular vocabulary file
+without group or public write permissions. Untrusted cache entries fall back to character estimates.
+Check for `tokenizer: o200k_base` in the report. Neither method measures model
+billing, reasoning, tool arguments or images. Statistics are disabled by default.
+
+## Repeated public research
+
+The optimized profile exposes `browse_batch` when compact output and same-site navigation are enabled.
+For observation only, start with `browse_open(url=..., read_only=true)` on a public page. This is
+opt-in. Both the host and the container enforce it for that session. An incompatible container
+refuses the session. Saved connections and handoff are unavailable. The agent can read snapshots,
+navigate to approved same-site URLs, scroll and wait for text. It cannot click, type, use a
+form, grant permissions or sign in. Close the session when done.
+
+This restricts agent actions. It does not make the network GET-only. Site scripts may still send
+ordinary data requests under the existing anonymous POST policy. Sensitive background POSTs from
+the main page using fetch or XHR are blocked and counted in `network.research_posts_blocked`.
+Those automatic refusals can leave information missing. They grant no permission to submit or
+retry. Stop on verification, a decision, or an explicit refusal. This mode cannot guarantee that
+a site handles a GET or other request without side effects.
+
+For a batch, supply the session ID, one to three explicit same-site HTTPS URLs and an
+`extract` filter. Belljar visits those pages in order, reporting MCP progress after each successful read.
+Every visit uses the existing navigate action with its usual rate, request, action, redirect, and lifetime
+limits. This feature does not create a new session or use parallel tabs. It refuses authenticated, connected,
+post-handoff and payment contexts. A decision, refusal or failure stops the batch. Keep the completed pages
+and inspect the stopping reason before considering any further action. After a decision, further batches are disabled in this session. Do not retry a blocked submission.
+`next_index` is zero-based and identifies the first unfinished item. Only the current snapshot has actionable
+references. A soft deadline stops starting new visits after 48 seconds; the overall tool deadline still applies.
+
+For instance, a two-page comparison can use these arguments with a real session ID and the current public site.
+
+```json
+{"session_id":"SESSION_ID","urls":["https://example.com/a","https://example.com/b"],"extract":{"fields":["controls","text"],"contains":"release","records":true,"limit":6}}
+```
+
+For a clipped label, call `browse_extract` with `extract={"fields":["controls"],"refs":["e42"]}` using a current
+ref. This reads the stored, scrubbed label (up to 500 characters), without a fresh request. `records:true`
+formats individual text and control matches as JSON lines inside the evidence boundary. Each contains the
+ref, role, and formatted text. Table and grouped result projections retain their row format. Inputs stay masked.
+On a stale or changed target Belljar returns the current full snapshot for review in compact mode. It never
+replays the action or transfers permission to a different ref.
+
+Adaptive readiness can return stable content before long-running network activity finishes. Treat
+`content_may_be_incomplete` as provisional. Recheck a changing value before relying on it. A background
+drop marked safe to continue leaves the request blocked. A decision still requires user input.
+
+For short reads, use `brief:true` and filter controls as well as text. The combined filter
+`fields=["results","text"]` returns grouped rows first, then text outside those groups within the
+same limit. A text-only miss can suggest matching controls without exposing their contents.
+Repeated visible rows that remain stable during progress can appear before the final result. Recheck
+provisional results. Send any wait in a separate call after a navigation.
+
+On a guarded anonymous same-site navigation, Belljar can report a blocked cross-site subframe
+submission as a background drop under the same checks used for a non-form link click. It still
+blocks the request. Main-frame submissions, unknown frames, same-site form submissions and
+commit-shaped destinations do not qualify. Stop whenever a decision is returned.
+
+### Optional research skill
+
+Run `belljar skills get research` to inspect the local SKILL.md. The Python wheel and npm launcher
+carry the same guide. New Reader, Optimized and Advanced entries include it in MCP instructions.
+Basic stays off. Pass `--no-research-skill` to `setup`, `install` or `config` to opt out, for example
+`belljar config --client claude --profile optimized --no-research-skill`. The explicit
+`--research-skill` flag remains available. Upgrades preserve existing entries. Set
+`MCP_BELLJAR_RESEARCH_SKILL=1` or `0` in an existing compatible entry and restart the client to
+change its behavior. Clients decide how to use instructions. Opt out if loading the file separately.
+
+The skill is guidance only. It does not change tool permissions, isolation, network rules or limits.
+Reader remains static. Read-only browsing still requires an anonymous session with navigation.
+The guide cannot add missing tools to a profile.
+
+### Several facts in one read
+
+Use `research(url, terms=["retention", "export", "exceptions"])` for related questions on a reference page.
+Use up to 12 phrases. Belljar reads static HTML once, searches the entire captured Markdown locally and returns up to 3,600
+characters of context in source order. Overlapping passages are merged. `term_offsets` follows the input
+order. Empty entries indicate no match in the capture. `passage_ranges` are zero-based, end-exclusive
+character ranges. The selection is not exhaustive. Reuse the URL and snapshot with a single `query`
+or an offset to check surrounding text. Only explicit snapshots may be rendered captures, and
+`static_only=true` always rejects those. Terms are never sent to the website.
+
+For documents over 1,500,000 bytes, Reader stops at the cap and returns only the captured prefix.
+`partial_document` and `truncated` indicate incomplete evidence. Script inspection stays incomplete,
+link following is disabled for this prefix and no browser starts automatically. Search the returned
+snapshot for additional facts. If permitted, use a read-only browser for missing evidence.
+Use `extract={"fields":["text"],"terms":["topic","event"],"limit":30}` to select matching text
+and adjacent visible link labels from an existing browser snapshot without requesting the page again.
+
+### Choosing a reading method
+
+For documentation, release notes or a reference entry, use `research(url, query, static_only=true)`.
+This reads public HTML without starting Chromium or running scripts. It will not use a rendered
+snapshot. When a term first appears in an index, the Reader can return a later heading or definition
+and retain the first hit as `index_match_offset`. For dynamic comparisons, open an isolated
+`read_only=true` session. Treat readings taken during background activity as provisional.
+
+The initial page and subsequent batches return `plan.next_batch_max` for successful observation
+sessions. Belljar estimates the next group from the average requests and bytes used per page plus
+35 percent headroom, capped by remaining actions, navigations and the three-page batch maximum.
+This is an estimate. A larger page can still exhaust a session. If the next page looks too large
+for the remaining allowance, the batch can return early with `session_capacity` and `next_index`.
+Close the session and continue with the first unchecked independent URL only when the task still
+requires more pages. The client controls session creation. Never retry a refused request, rate
+limit or verification challenge. A user decision always takes precedence over planning advice.
+
+For several terms in one read, try `extract={"fields":["buttons","text"],"any_of":["selected","in stock"],"brief":true}`.
+Up to five case-insensitive literal alternatives are supported. If supplied, `contains` must also match.
+Individual control filters search the stored label up to its capture limit. Grouped rows remain bounded.
+After a click in an interactive session, `changed_control_refs` can identify up to three long labels on
+the same document. Read them locally via `browse_extract` with `fields=["controls"]` and `refs`.
+These are suggestions for reading only. Observation sessions still reject clicks.
+
+Successful observation reads and actions refresh the capacity estimate. Reuse a session while it has
+capacity. Compact observation closes omit zero network counters and retain active warnings and statistics.
+
+### Optimized tool discovery
+
+The default Optimized profile lists the same tool names and validation constraints at startup with shorter
+descriptions. Clients that support MCP resources can read `belljar://help/browse_act` or replace the last
+component with another listed research or browsing tool name for its full schema and guidance. Reading
+this local reference never starts Chromium or contacts a page. Clients can still call tools directly.
+Advanced access configurations retain their original descriptions.
+
+Multi-term reading prefers supporting details near the requested headings. Short identifiers help on
+code reference pages where formatting separates a name from its arguments. An empty literal offset
+still means there was no exact hit, even when the excerpt contains a related definition. The 3,600
+character budget and the source capture limit are unchanged. Verify each requested value. Batch missing
+facts into one follow-up with the original URL and snapshot.

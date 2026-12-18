@@ -37,6 +37,19 @@ class Blocked(ValueError):
     pass
 
 
+# Classify only resolver failures. Never accept synthetic addresses in the
+# URL parser, at socket creation, or on the browser tunnel.
+_BENCHMARK_V4 = ipaddress.IPv4Network("198.18.0.0/15")
+
+
+class SyntheticDNSBlocked(Blocked):
+    def __init__(self):
+        super().__init__(
+            "DNS returned a non-public address in 198.18.0.0/15. A proxy may be using fake-IP DNS. "
+            "Ask your network administrator for real public DNS answers for this hostname."
+        )
+
+
 class RefusedAddress(Blocked, OSError):
     """The connect-time refusal. An ``OSError``, so the client treats it as a connection that failed."""
 
@@ -158,16 +171,36 @@ def validate_url(url):
     return url
 
 
-async def resolve_public(host, port):
-    answers = await asyncio.wait_for(
-        asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM), 5
-    )
-    addresses = list(dict.fromkeys(answer[4][0] for answer in answers))
+async def resolve_public(host, port, *, pool=None):
+    from .config import settings
+
+    target = settings().dns_endpoint
+    if target:
+        from .doh import resolve
+
+        try:
+            literal = ipaddress.ip_address(host.removesuffix("."))
+        except ValueError:
+            addresses = await resolve(host, target, **({"pool": pool} if pool is not None else {}))
+        else:
+            addresses = [public_ip(str(literal))]
+    else:
+        answers = await asyncio.wait_for(
+            asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM), 5
+        )
+        addresses = list(dict.fromkeys(answer[4][0] for answer in answers))
     if not addresses:
         raise Blocked("No DNS addresses")
     # Reject mixed public/private answers rather than guessing which IP will be selected.
     for address in addresses:
-        public_ip(address)
+        try:
+            public_ip(address)
+        except Blocked:
+            # A mixed response can also contain a private target. Avoid
+            # diagnosing it as a proxy issue or exposing individual answers.
+            if all(ipaddress.ip_address(item) in _BENCHMARK_V4 for item in addresses):
+                raise SyntheticDNSBlocked() from None
+            raise
     return addresses
 
 
@@ -201,17 +234,36 @@ class PublicResolver(aiohttp.abc.AbstractResolver):
         pass
 
 
+class DocumentPrefix(str):
+    """A bounded, incomplete document. Never use for code, rendering or a security verdict."""
+
+
+async def _read_body(stream, max_bytes, charge, allow_prefix):
+    body = bytearray()
+    async for chunk in stream.iter_chunked(16384):
+        if charge is not None:
+            charge(len(chunk))
+        remaining = max_bytes - len(body)
+        if len(chunk) > remaining:
+            if not allow_prefix:
+                raise Blocked("Response exceeds the size limit")
+            body.extend(chunk[:remaining])
+            return DocumentPrefix(body.decode("utf-8", errors="replace"))
+        body.extend(chunk)
+    return body.decode("utf-8", errors="replace")
+
+
 async def fetch(url, *, types=("text/html", "application/xhtml+xml", "text/plain"), max_bytes=MAX_BYTES,
-                on_body_bytes: Callable[[int], None] | None = None):
+                on_body_bytes: Callable[[int], None] | None = None, allow_prefix=False):
     try:
-        return await _fetch(url, types, max_bytes, on_body_bytes)
+        return await _fetch(url, types, max_bytes, on_body_bytes, allow_prefix)
     except aiohttp.ClientConnectorError as exc:
         if isinstance(exc.os_error, RefusedAddress):  # the connect-time guard: the same answer as a refused URL
             raise Blocked(str(exc.os_error)) from exc
         raise
 
 
-async def _fetch(url, types, max_bytes, on_body_bytes):
+async def _fetch(url, types, max_bytes, on_body_bytes, allow_prefix=False):
     connector = aiohttp.TCPConnector(resolver=PublicResolver(), use_dns_cache=False, limit=4,
                                      socket_factory=public_socket)
     async with asyncio.timeout(40), aiohttp.ClientSession(
@@ -242,15 +294,7 @@ async def _fetch(url, types, max_bytes, on_body_bytes):
                 mime = response.headers.get("Content-Type", "").split(";", 1)[0].lower()
                 if mime not in types:
                     raise Blocked("Response content type is not permitted")
-                body = bytearray()
-                async for chunk in response.content.iter_chunked(16384):
-                    # Charge even a partial read or the last chunk that made this response too large.
-                    if on_body_bytes is not None:
-                        on_body_bytes(len(chunk))
-                    if len(body) + len(chunk) > max_bytes:
-                        raise Blocked("Response exceeds the size limit")
-                    body.extend(chunk)
-                content = bytes(body).decode("utf-8", errors="replace")
+                content = await _read_body(response.content, max_bytes, on_body_bytes, allow_prefix)
                 if re.search(
                     r"^\s*(?:just a moment|attention required.*cloudflare|verify (?:you are|you're) human|captcha)",
                     page_title(content), re.IGNORECASE,

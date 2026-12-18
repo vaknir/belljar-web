@@ -73,7 +73,7 @@ const hooks = {
   snapshot: (page, session) => {
     const opts = {
       sameSite: host => guards.sameSite(host, session.params.site || guards.hostOf(page.url()), session.params.site_suffixes),
-      secrets: () => session.secrets};
+      cardParts: session.params.researchOnly === true, secrets: () => session.secrets};
     return session.params.snapshot === 'v3' ? v3.collectGlassView(page, session, opts) : v2.collectSnapshot(page, opts);
   },
   // ONE primitive, with fingerprint-checked refs, settle waits and the commit-click guard.
@@ -100,7 +100,7 @@ function validateStart(m) {
   // and the host refuses a container that does not (protocol v5).
   const capabilities = m.capabilities ?? [];
   if (!Array.isArray(capabilities) || capabilities.length > 8 || new Set(capabilities).size !== capabilities.length ||
-      !capabilities.every(c => CAPABILITIES.includes(c))) fail();
+      !capabilities.every(c => CAPABILITIES.includes(c) || c === "research_only")) fail();
   let url;
   try { url = new URL(m.url); } catch { fail(); }
   if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443')) fail();
@@ -132,6 +132,10 @@ function validateStart(m) {
   if (m.snapshot !== undefined && m.snapshot !== 'v3') fail();
   const out = {url: m.url, site, site_suffixes: [...suffixes], deny, limits, handoff: m.handoff === true, capabilities: [...capabilities],
     snapshot: m.snapshot === 'v3' ? 'v3' : 'v2'};
+  if (capabilities.includes('research_only')) {
+    if (!site || m.handoff || m.connection_cookies !== undefined || !capabilities.includes('navigate')) fail();
+    out.researchOnly = true;
+  }
   if (m.adaptive_ready) out.adaptive_ready = true;
   if (m.connection_cookies !== undefined) {
     const cookies = m.connection_cookies;
@@ -386,7 +390,12 @@ class Session {
 
   async run() {
     const {ctx, params, network} = this;
-    this.display = await ctx.startDisplay();
+    // Load the driver while Xvfb starts, only after validateStart and inside
+    // this session's disposable container. Both must succeed before launch.
+    const [display, chromium] = await Promise.all([
+      ctx.startDisplay(), Promise.resolve().then(() => ctx.chromium),
+    ]);
+    this.display = display;
     await new Promise(resolve => ctx.proxy.listen(0, '127.0.0.1', resolve));
     this.phase = 'browser_launch';
     const options = {headless: false, channel: 'chromium', chromiumSandbox: true,
@@ -398,7 +407,7 @@ class Session {
       // browser through that list.)
       args: ['--disable-quic', '--no-pings', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
         '--disable-features=BackForwardCache']};
-    this.netGuard = await this.hooks.launchBrowser({chromium: ctx.chromium, proxyPort: ctx.proxy.address().port, options,
+    this.netGuard = await this.hooks.launchBrowser({chromium, proxyPort: ctx.proxy.address().port, options,
       judge: request => this.judgeBackstop(request), onWebSocket: host => this.webSocketRefused(host),
       onLost: () => this.shutdown(1), setTunnels: ctx.setTunnels});
     this.browser = this.netGuard.browser;
@@ -608,6 +617,8 @@ class Session {
   }
 
   async open(page) {
+    // Only classify already refused third-party frame posts. No additional request grants.
+    if (this.params.researchOnly) guards.armCommitGuard(this, false, {postOnly:true, backgroundOk:true});
     const {params, network} = this;
     let outcome = 'done', kind;
     try {
@@ -630,8 +641,9 @@ class Session {
         outcome = 'failed'; kind = status === 429 ? 'rate_limited' : 'http_error';
       } else {
         this.phase = 'readiness';
+        let settledCounters = false;
         if (params.adaptive_ready) {
-          await require('./readiness.cjs').waitReady(page, network, 8000, () => this.netInflight.size > 0);
+          settledCounters = await require('./readiness.cjs').waitReady(page, network, 8000, () => this.netInflight.size > 0);
         } else {
           try {await page.waitForLoadState('networkidle', {timeout: 8000});}
           catch {network.wait_limit_reached = true;}
@@ -641,7 +653,8 @@ class Session {
             null, {timeout: 6000});
         } catch {network.readable_wait_limit_reached = true;}
         if (params.adaptive_ready)
-          await require('./readiness.cjs').recheck(page, network, () => this.netInflight.size > 0);
+          await require('./readiness.cjs').recheck(page, network, () => this.netInflight.size > 0, 1200,
+            params.researchOnly && settledCounters === true);
         this.phase = 'extraction';
       }
     } catch (error) {
@@ -649,7 +662,10 @@ class Session {
     }
     this.navigated = false;
     const extra = outcome === 'failed' ? {outcome, error_kind: kind, phase: this.phase} : {};
-    const text = await this.resultFrame('session_opened', extra);
+    // A renderer can stop servicing evaluations after load. Never reuse its
+    // references or leave it running while the host waits for its frame.
+    const text = await withCap(this.resultFrame('session_opened',
+      params.researchOnly ? this.withWindowExtras(extra) : extra), 6000);
     await this.write(text);
     if (outcome === 'failed') { await this.shutdown(1); return; }
     this.ready = true;
@@ -659,6 +675,9 @@ class Session {
     if (this.closing) return;
     // Anything out of order is a protocol error: online.cjs reports it and exits.
     const bad = () => { this.ctx.send({op: 'error'}); return this.shutdown(1); };
+    if (this.params.researchOnly && (handoffMod.HV_OPS.has(m.op) ||
+        (m.op === 'act' && (!['navigate', 'scroll', 'wait_for_text'].includes(m.action?.type) ||
+          m.login_submit || m.consent_click)))) return bad();
     if (handoffMod.HV_OPS.has(m.op)) {
       // Handoff ops are unsolicited (not seq-correlated) and valid only on a handoff-enabled, ready session with no
       // act in flight. A throw is a protocol error like any other.

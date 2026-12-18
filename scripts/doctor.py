@@ -228,6 +228,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--secret-prompt", action="store_true", help="Add `prompt` (macOS) to BELLJAR_LOGIN (implies --sessions)")
     parser.add_argument("--secret-dir", default=None, help="Set BELLJAR_SECRET_DIR in the generated config (implies --sessions)")
     parser.add_argument("--json", action="store_true", help="Emit JSON report")
+    parser.add_argument("--dns")
     args = parser.parse_args(argv)
 
     generated = build_mcp_config(
@@ -237,6 +238,8 @@ def main(argv: list[str] | None = None) -> int:
         secret_dir=args.secret_dir,
     )
     env = generated["mcpServers"]["belljar_web"]["env"]
+    if args.dns:
+        env[config.DNS] = args.dns
     if args.reader:
         env[config.READER] = "1"
     checks = run_checks(reader=True) if args.reader else run_checks()

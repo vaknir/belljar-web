@@ -1,0 +1,4 @@
+interface:
+  display_name: "Belljar Research"
+  short_description: "Compare public sources with Belljar MCP"
+  default_prompt: "Use $belljar-research to compare these public pages and cite the evidence."

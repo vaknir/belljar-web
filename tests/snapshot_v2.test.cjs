@@ -513,3 +513,33 @@ test('round 4: pageCollect() carries the per-form submit report next to the shad
   assert.equal(snap.form_submits[0].frame, 0);
   assert.equal(snap.form_submits[0].submits[0].text, '[redacted] order');
 });
+
+test('research card runs preserve the accessible name, exclude hidden nodes and respect explicit labels', () => {
+  const {D, el, FText} = fakeDom();
+  const span = text => Object.assign(el('span', {}, new FText(text)), {nodeType: 1});
+  const hidden = span('never include');
+  hidden._hidden = true;
+  const parts = ['شركة', '١٢٬٣٤٥', 'شارع الملك', '٣ غرف', '١٠٠ متر مربع'];
+  const card = attrs => el('a', {href: '/item', ...attrs}, hidden, ...parts.map(span));
+  const link = card({});
+  const plain = D.describe(link, {depth: 0});
+  const rich = D.describe(link, {depth: 0, cardParts: true});
+  assert.equal(rich.name, parts.join(''));
+  assert.deepEqual(Array.from(rich.card_runs), parts.map(x => x.replace(/ /g, '').length));
+  delete rich.card_runs;
+  assert.deepEqual(rich, plain);
+  const labelled = D.describe(card({'aria-label': 'Original name'}), {depth: 0, cardParts: true});
+  assert.equal(labelled.name, 'Original name');
+  assert.equal(labelled.card_runs, undefined);
+  const long = el('a', {href: '/item'}, ...Array.from({length: 25}, () => span('A123')));
+  assert.equal(D.describe(long, {depth: 0, cardParts: true}).card_runs, undefined);
+});
+
+test('numeric-free long story links retain their two visible fragments only in observation mode', () => {
+  const {D, el, FText} = fakeDom();
+  const parts = ['عنوان المقال في نشرة اليوم', 'هذه فقرة مطولة من ملخص الخبر الذي يظهر في الصفحة الرئيسية للقارئ.'];
+  const link = el('a', {href: '/story'}, ...parts.map(text => Object.assign(el('span', {}, new FText(text)), {nodeType: 1})));
+  assert.equal(D.describe(link, {depth: 0}).card_runs, undefined);
+  assert.deepEqual(Array.from(D.describe(link, {depth: 0, cardParts: true}).card_runs),
+    parts.map(s => s.replace(/ /g, '').length));
+});

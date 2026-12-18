@@ -187,3 +187,33 @@ def test_single_docbook_section_keeps_links_and_multiple_sections_keep_text():
     assert ("Prev", URL + "p") in compact["_links"]
     assert "Legal" in to_markdown(page, URL, False)["markdown"]
     assert "Other" in to_markdown(page.replace(chapter, chapter + chapter.replace("Topic", "Other")), URL, True)["markdown"]
+
+
+async def test_static_only_never_renders_or_reuses_rendered_content(monkeypatch):
+    async def static(url, compact):
+        return {'status':'ok','source_url':url,'markdown':'Loading','_dynamic':True}
+    async def forbidden(*args):
+        raise AssertionError('No script execution for static reads')
+    monkeypatch.setattr(server,'page',static)
+    monkeypatch.setattr(server,'render_page',forbidden)
+    result = await server.research(URL,query='release',static_only=True,refresh=True)
+    assert result['may_need_javascript'] and not result['found']
+
+
+async def test_reader_prefers_definition_to_index_and_keeps_original_match(monkeypatch):
+    async def static(url, compact):
+        return {'status':'ok','source_url':url,'markdown':
+                '| sample() | see below |\n' + 'unrelated\n'*200 +
+                'library.sample(*item*)¶\n:   A detailed reference entry.\n'}
+    monkeypatch.setattr(server,'page',static)
+    result = await server.research(URL,query='sample',static_only=True,refresh=True)
+    assert 'A detailed reference entry.' in result['markdown']
+    assert result['index_match_offset'] == 2
+    assert result['match_offset'] > 1900
+
+
+async def test_static_only_rejects_scripted_snapshot(monkeypatch):
+    from belljar_web import reader
+    token = reader.remember(URL, {'status':'ok','markdown':'not static','rendering':'browser'})
+    result = await server.research(URL, snapshot=token, static_only=True)
+    assert result['status'] == 'blocked' and 'markdown' not in result

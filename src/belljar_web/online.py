@@ -25,14 +25,34 @@ from .session_limits import PROTOCOL_VERSION
 from .tunnel import Valve
 
 
-async def open_public_connection(host, port):
+class BrowserConnector:
+    """One resolver transport per browser. No DNS answer or target socket caching."""
+
+    def __init__(self):
+        self.pool = None
+
+    async def __call__(self, host, port):
+        if config.settings().dns_endpoint is None:
+            return await open_public_connection(host, port)
+        if self.pool is None:
+            from .doh import new_pool
+
+            self.pool = new_pool()
+        return await open_public_connection(host, port, pool=self.pool)
+
+    async def aclose(self):
+        if self.pool is not None:
+            await self.pool.aclose()
+
+
+async def open_public_connection(host, port, *, pool=None):
     if not isinstance(host, str) or not host or port != 443:
         raise Blocked("Online browsing permits HTTPS on port 443 only")
     authority = f"[{host}]" if ':' in host else host
     parsed = urlsplit(validate_url(f"https://{authority}:443/"))
     if parsed.hostname != host.lower():
         raise Blocked("Invalid tunnel hostname")
-    addresses = await resolve_public(host, port)
+    addresses = await resolve_public(host, port, **({'pool': pool} if pool is not None else {}))
     for address in addresses:
         public_ip(address)
     last_exc = None
@@ -86,13 +106,14 @@ async def run_transport(proc, url):
             await proc.stdin.drain()
 
     # Late-bound so tests (and any future wrapper) can patch online.open_public_connection.
-    mux = Valve(send, lambda host, port: open_public_connection(host, port),
+    connector = BrowserConnector()
+    mux = Valve(send, connector,
                     wire_limit=24_000_000, connection_limit=64)
     start = {'op': 'start', 'url': url}
     if config.settings().adaptive_ready:
         start['adaptive_ready'] = True
-    await send(start)
     try:
+        await send(start)
         while line := await proc.stdout.readline():
             message = json.loads(line)
             op = message.get('op')
@@ -116,7 +137,10 @@ async def run_transport(proc, url):
                 raise Blocked("Invalid browser protocol")
         raise Blocked("Online browser exited before returning content")
     finally:
-        await mux.aclose()
+        try:
+            await mux.aclose()
+        finally:
+            await connector.aclose()
 
 
 def docker_command(name, image, *, labels=(), memory_mb=1024, oom_score_adj=None):

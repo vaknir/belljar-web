@@ -50,7 +50,7 @@ CLOSE_TAG = f'</{TAG}>'
 # The only places a genuine wrapper is returned: tool name -> path of that field in the result.
 EVIDENCE_FIELDS = {'research': ('markdown',), 'fetch': ('markdown',), 'browse_open': ('snapshot', 'text'), 'browse_act': ('snapshot', 'text'),
                    'browse_pack_call': ('snapshot', 'text'), 'browse_site_tool': ('snapshot', 'text'),
-                   'browse_extract': ('snapshot', 'text')}
+                   'browse_extract': ('snapshot', 'text'), 'browse_batch': ('snapshot', 'text')}
 
 # Every character that decomposes (NFD or NFKD) into something that starts with '<' (tests/test_evidence_sealing.py
 # scans all of Unicode for this).
@@ -161,18 +161,16 @@ def _rewrite(text: str, found: list, address: range) -> str:
                    for index, char in enumerate(text))
 
 
-def _sealed(value, evidence: tuple | None = None):
+def _sealed(value, evidence: tuple | None = None, *, batch=False):
     """A JSON-like value with no wrapper tag in it: ``value`` itself when there is none, else a rewritten copy.
-    ``evidence`` is the path of the one string that has the genuine wrapper's shape: its own two tags stay, and only
-    those."""
+    Keep only the genuine wrapper at the tool's evidence path and, for batches, the per-page wrappers."""
     pieces: list = []
-    genuine_at = None
+    genuine_at = set()
 
     def collect(item, path):
-        nonlocal genuine_at
         if isinstance(item, str):
-            if path == evidence:
-                genuine_at = len(pieces)
+            if path == evidence or (batch and path == ('pages', 'snapshot', 'text') and _GENUINE.match(item)):
+                genuine_at.add(len(pieces))
             pieces.append(item)
         elif isinstance(item, dict):
             for key, entry in item.items():
@@ -197,7 +195,7 @@ def _sealed(value, evidence: tuple | None = None):
         here = found.get(number)
         if not here:
             return text
-        if number == genuine_at:
+        if number in genuine_at:
             own = {0, len(text) - len(CLOSE_TAG)}
             shape = _GENUINE.match(text)
             address = range(*shape.span('url')) if _WEB_ADDRESS.match(shape['url']) else range(0)
@@ -248,7 +246,7 @@ def _evidence_path(tool: str, result: dict) -> tuple | None:
 def seal_result(tool: str, result: dict) -> dict:
     """``result`` of ``tool``, sealed. The genuine pair survives only in that tool's evidence field and only when the
     field has exactly the shape the producers build; its address and its body are sealed like any other string."""
-    return _sealed(result, _evidence_path(tool, result))
+    return _sealed(result, _evidence_path(tool, result), batch=tool == 'browse_batch')
 
 
 # Keep failed arguments (potentially page text or secrets) out of model-visible corrections.
@@ -287,7 +285,7 @@ class VacuumSeal(Middleware):
             exempt = _evidence_path(tool, result.structured_content)
             limited = limit_result(result.structured_content, exempt=exempt)
             # Re-verify exempt only if limit_result could have altered it (genuine evidence is exempt from limit_result).
-            sealed = _sealed(limited, exempt)
+            sealed = _sealed(limited, exempt, batch=tool == 'browse_batch')
             if tool.startswith("browse_"):
                 from .config import settings
 
