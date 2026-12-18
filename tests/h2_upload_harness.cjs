@@ -45,6 +45,7 @@ async function say(text) {
   // request can stall after a large refusal. Workers still report over the wire.
   if (typeof window !== 'undefined' && window.mainOutcomes) {
     window.mainOutcomes.push(text);
+    document.documentElement.dataset.outcomes = JSON.stringify(window.mainOutcomes);
     return;
   }
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -233,10 +234,14 @@ function childFeatureLists() {
     const expected = ['main', 'dworker', 'shared'].flatMap(who => ['string', 'blob', 'buffer', 'params', 'formdata']
       .map(kind => `${who} ${kind} `)).concat('main bigblob ');
     const settled = () => expected.every(start => pageSays.some(line => line.startsWith(start)));
+    // The driver evaluates in an isolated world. Only the DOM is shared.
+    let seen = 0;
     const deadline = Date.now() + 60000;
     while (!settled() && Date.now() < deadline) {
       await new Promise(resolve => setTimeout(resolve, 100));
-      pageSays.push(...await page.evaluate(() => window.mainOutcomes.splice(0)));
+      const outcomes = await page.evaluate(() => JSON.parse(document.documentElement.dataset.outcomes || '[]'));
+      pageSays.push(...outcomes.slice(seen));
+      seen = outcomes.length;
     }
     const missing = expected.filter(start => !pageSays.some(line => line.startsWith(start)));
     const result = {settled: settled(), missing, received, refused, blocked: session.commit.blocked,
