@@ -1293,7 +1293,11 @@ def run_h2_harness(tmp_path, *, control: bool = False, mode: str = '') -> dict:
     cert, key = netlab.make_certificate(tmp_path)
     image = online.pinned_image()
     name = 'belljar-web-online-h2test-' + uuid.uuid4().hex
-    command = online.docker_command(name, image)
+    # This exercises the session commit guard, with 15 simultaneous uploads and a 24 MiB blob.
+    # Use the session memory budget, not the smaller one-shot fetch budget.
+    from belljar_web.session_limits import ShelfLife
+
+    command = online.docker_command(name, image, memory_mb=ShelfLife().memory_mb)
     command[-1:] = ['-e', 'CERT=' + cert.read_text(), '-e', 'KEY=' + key.read_text(),
                     '-e', f'CONTROL={int(control)}', '-e', f'MODE={mode}', '--entrypoint', 'node', image,
                     '-e', (Path(__file__).parent / 'h2_upload_harness.cjs').read_text()]

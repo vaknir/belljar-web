@@ -41,13 +41,6 @@ const SIZE = 3 * 1024 * 1024;
 const common = `
 // Retry only a test completion notice if its connection closes. Never retry the measured upload.
 async function say(text) {
-  // In the armed page, record the main fetch outcome locally. A second HTTP/2
-  // request can stall after a large refusal. Workers still report over the wire.
-  if (typeof window !== 'undefined' && window.mainOutcomes) {
-    window.mainOutcomes.push(text);
-    document.documentElement.dataset.outcomes = JSON.stringify(window.mainOutcomes);
-    return;
-  }
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       await fetch('https://site.example/say?' + encodeURIComponent(text), {mode: 'no-cors'});
@@ -107,7 +100,6 @@ const socketAfterWarmUp = tag => `fetch('https://sink.example/warm-${tag}', {cre
 // The arm-first modes: ordinary uploads from the page, a dedicated worker (both seen by route()) and a SharedWorker
 // (never seen by it).
 const ARMED_PAGE = `<!doctype html><title>h2</title><p>x</p><script>${common}
-window.mainOutcomes = [];
 ordinary('main');
 // Retain both workers until the receiver gets all completion notices.
 window.testWorkers = [new Worker('/w.js'), new SharedWorker('/s.js')];
@@ -234,15 +226,7 @@ function childFeatureLists() {
     const expected = ['main', 'dworker', 'shared'].flatMap(who => ['string', 'blob', 'buffer', 'params', 'formdata']
       .map(kind => `${who} ${kind} `)).concat('main bigblob ');
     const settled = () => expected.every(start => pageSays.some(line => line.startsWith(start)));
-    // The driver evaluates in an isolated world. Only the DOM is shared.
-    let seen = 0;
-    const deadline = Date.now() + 60000;
-    while (!settled() && Date.now() < deadline) {
-      await new Promise(resolve => setTimeout(resolve, 100));
-      const outcomes = await page.evaluate(() => JSON.parse(document.documentElement.dataset.outcomes || '[]'));
-      pageSays.push(...outcomes.slice(seen));
-      seen = outcomes.length;
-    }
+    for (let i = 0; i < 600 && !settled(); i++) await new Promise(resolve => setTimeout(resolve, 100));
     const missing = expected.filter(start => !pageSays.some(line => line.startsWith(start)));
     const result = {settled: settled(), missing, received, refused, blocked: session.commit.blocked,
       stale: session.network.stale_state_changes || 0, pageSays: pageSays.map(line => line.replace(/ failed .*/, ' failed')).sort()};
