@@ -1388,7 +1388,7 @@ def test_large_uploads_pass_a_guard_that_is_already_armed_only_with_routes_appro
 
     # The approval is bound to the whole body: the same address and method, with only the last byte different, is refused.
     tampered = run_h2_harness(tmp_path, mode='armed-tampered')
-    assert tampered['settled'], (tampered['missing'], tampered['pageSays'])
+    assert tampered['settled'], (tampered['missing'], tampered['pageSays'], tampered['refused'], tampered['received'])
     assert tampered['received'] == {}, tampered['received']
     assert sorted(tampered['refused']) == everything, tampered['refused']
     assert set(tampered['refused'].values()) == {'commit_window'} and tampered['blocked'] == len(everything)
