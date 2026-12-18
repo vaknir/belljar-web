@@ -49,7 +49,9 @@ async def check_profiles(server: Path):
     from fastmcp.client.transports import StdioTransport
 
     basic = {"fetch", "web_search"}
-    optimized = basic | {"research", "browse_open", "browse_act", "browse_close", "browse_site_tool", "browse_extract"}
+    optimized = basic | {
+        "research", "browse_open", "browse_act", "browse_close", "browse_site_tool", "browse_extract", "browse_batch",
+    }
     from belljar_web.installer.clients import profile
 
     flags = profile("optimized")
