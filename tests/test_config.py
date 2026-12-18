@@ -630,7 +630,8 @@ def test_the_readme_documents_the_main_and_advanced_settings_and_leaves_experime
                     config.CONNECTION_KEY_FILE: 'docs/connected-accounts.md',
                     config.HANDOFF_CREDENTIALS: 'docs/private-phone-sign-in.md',
                     config.PREFER_ELICITATION: 'docs/human-handoff.md', config.HANDOFF_PAYMENT: 'docs/human-handoff.md',
-                    config.TEXT_ONLY: 'docs/session-mode.md',
+                    config.RESEARCH_SKILL: 'docs/session-mode.md',
+                    config.TEXT_ONLY: 'docs/session-mode.md', config.SESSION_STATS: 'docs/session-mode.md',
                     config.COMPACT: 'docs/session-mode.md', config.ADAPTIVE_READY: 'docs/session-mode.md',
                     config.SNAPSHOT_V3: 'docs/session-mode.md', config.SITE_TOOLS: 'docs/site-tools.md',
                     config.SITE_NAVIGATE: 'docs/session-mode.md'}
@@ -640,7 +641,7 @@ def test_the_readme_documents_the_main_and_advanced_settings_and_leaves_experime
     assert set(experimental) | {config.READER, config.SESSIONS, config.LOGIN, config.SECRET_DIR, config.TAILSCALE_PHONE,
                                 config.SESSION_SLOTS, config.SESSION_IDLE_S, config.SESSION_MAX_S, config.SESSION_MAX_REQUESTS,
                                 config.SESSION_AUTH_MODE,
-                                config.PACK_DIR} == config.KNOWN
+                                config.DNS, config.PACK_DIR} == config.KNOWN
 
 
 def test_efficiency_flags_are_explicit_and_compact_requires_sessions():

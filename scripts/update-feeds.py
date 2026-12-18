@@ -13,7 +13,7 @@ from belljar_web.guards import (
     PslUnavailable,
     PublicSuffixList,
 )
-from belljar_web.network import fetch
+from belljar_web.network import Blocked, fetch
 from belljar_web.runtime import WORK
 
 RETIRE_URL = "https://raw.githubusercontent.com/RetireJS/retire.js/master/repository/jsrepository-master.json"
@@ -91,4 +91,7 @@ if __name__ == "__main__":
     selected = sys.argv[1] if len(sys.argv) > 1 else "all"
     if selected not in {"all", "retire", "psl"}:
         sys.exit("usage: update-feeds.py [all|retire|psl]")
-    asyncio.run(main(selected))
+    try:
+        asyncio.run(main(selected))
+    except Blocked as exc:
+        sys.exit(f"Feed update blocked. {exc}")

@@ -29,7 +29,7 @@ def test_packaging_is_explicit():
     assert {"belljar", "belljar-web-mcp", "belljar-web"} <= set(
         meta["project"]["scripts"]
     )
-    assert meta["project"]["version"] == "1.3.0"
+    assert meta["project"]["version"] == "1.4.0"
     assert meta["tool"]["hatch"]["build"]["targets"]["sdist"]["include"]
 
 
@@ -205,7 +205,7 @@ def test_cli_runs_from_any_directory(tmp_path):
         capture_output=True,
         cwd=tmp_path,
     )
-    assert result.returncode == 0 and "1.3.0" in result.stdout
+    assert result.returncode == 0 and "1.4.0" in result.stdout
 
 
 def test_uninstall_defaults_to_managed_clients(modules):
@@ -433,3 +433,46 @@ def test_release_preflight(tmp_path, monkeypatch, output, status, ok):
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     result = subprocess.run(["sh", "scripts/check-release.sh"], check=False)
     assert (result.returncode == 0) == ok
+
+
+def test_reinstall_preserves_dns_and_explicit_reset_allows_rollback(modules, monkeypatch):
+    from belljar_web.installer import upgrades
+
+    cli, clients, setup, rt = modules
+    monkeypatch.delenv(config.DNS, raising=False)
+    assert cli.main(["install", "claude", "--dns", " google "]) == 0
+    assert cli.main(["install", "claude", "codex"]) == 0
+    assert clients.managed_dns(["claude"]) == {"google"}
+    assert clients.managed_dns(["codex"]) == {"system"}
+    with pytest.raises(ValueError, match="different resolvers"):
+        clients.preparation_dns()
+    seen = []
+    monkeypatch.setattr(setup, "run", lambda *a, **kw: seen.append(kw["dns"]))
+    assert cli.main(["setup", "--client", "claude"]) == 0
+    assert seen == ["google"]
+    rt.atomic(rt.HOME / "active.json", b'{"current":null,"previous":"1.3.0"}')
+    monkeypatch.setattr(upgrades, "verify", lambda *args, **kwargs: None)
+    with pytest.raises(ValueError, match="--dns system"):
+        upgrades.rollback()
+    assert upgrades.active() is None
+    assert cli.main(["install", "claude", "--dns", "system"]) == 0
+    assert config.DNS not in (rt.HOME / "clients.json").read_text()
+    upgrades.rollback()
+    assert upgrades.active() == "1.3.0"
+    assert cli.main(["install", "claude", "--dns", "google"]) == 1
+
+
+def test_managed_dns_update_and_doctor(modules, monkeypatch):
+    from belljar_web.installer import upgrades
+
+    cli, _, _, _ = modules
+    monkeypatch.delenv(config.DNS, raising=False)
+    assert cli.main(["install", "claude", "--dns", "quad9"]) == 0
+    seen = []
+    monkeypatch.setattr(subprocess, "call", lambda cmd: seen.append(cmd[2:4]))
+    assert cli.main(["doctor", "--reader"]) == 0
+    monkeypatch.setattr(upgrades, "stage", lambda version: "1.4.1-" + "a"*32)
+    monkeypatch.setattr(upgrades, "prepare", lambda name, args: seen.append(args))
+    monkeypatch.setattr(upgrades, "verify", lambda *args, **kwargs: None)
+    upgrades.update(reader=True)
+    assert seen == [["--dns", "quad9"], ["--profile", "reader", "--dns", "quad9"]]

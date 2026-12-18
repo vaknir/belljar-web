@@ -1044,3 +1044,28 @@ test('every DevTools session the sandbox code detaches from a page is followed b
     });
   }
 });
+
+test('observation only reports blocked automatic main-page data separately, never grants it', () => {
+  const request = {url:'https://shop.example/order',method:'POST',resourceType:'fetch',
+    isPageMain:true,isMainFrame:true,isNavigation:false,frameUnknown:false};
+  const run = (patch={}, obs=true, postOnly=true) => {
+    const s = {...state(guard(1,{postOnly}),{researchOnly:obs}),network:{}};
+    const info = {...request,...patch};
+    assert.ok(guards.routeGuard(info,s));
+    assert.equal(info.grant,undefined);
+    return s;
+  };
+  const dropped = run();
+  assert.equal(dropped.network.research_posts_blocked,1);
+  assert.equal(dropped.commit.blocked,0);
+  assert.equal(guards.backstopRoute({...request},dropped),'commit_window');
+  for(const s of [run({},false),run({},true,false),run({isNavigation:true}),run({frameUnknown:true}),
+    run({isPageMain:false}),run({resourceType:'document'})]) assert.equal(s.commit.blocked,1);
+});
+
+test('observation has no unguarded state-changing window', () => {
+  const s = state(null,{researchOnly:true});
+  const info = {url:'https://shop.example/cart',method:'POST'};
+  assert.equal(guards.routeGuard(info,s),'research_unarmed');
+  assert.equal(guards.backstopRoute(info,s),'research_unarmed');
+});

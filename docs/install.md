@@ -21,21 +21,50 @@ For Reader-only upgrades use `belljar update --reader`. Use `belljar rollback --
 
 Reader exposes static `fetch` and the optional search interface. Reader setup does not start a search engine. Page JavaScript, interactive sessions and sign-in are unavailable. A `may_need_javascript` hint means a static read may be insufficient. Its absence cannot guarantee completeness. To switch to Chromium, start Docker and run setup again with the optimized profile. Review the proposed client entry before using `--replace`.
 
-## Choose one distribution
+### Reader setup fails behind a VPN or proxy
 
-Install Belljar Web 1.3.0 with uv or npm. For a source checkout, see the [source instructions](https://github.com/vaknir/belljar-web#quick-start). Use one installation method per machine.
+If setup, `fetch` or `research` reports `198.18.0.0/15`, your resolver may be returning a synthetic address for a public site. Older versions may say `Destination is not a public unicast address`. This range also has legitimate benchmarking uses. The address alone cannot identify a trusted proxy.
+
+1. Check the DNS answers in the same environment that runs Belljar. On Linux, try `getent ahostsv4 raw.githubusercontent.com` for the RetireJS feed and `getent ahostsv4 example.com` for a test page. On macOS, use `dscacheutil -q host -a name example.com`. Addresses beginning with `198.18.` or `198.19.` fall in this range.
+2. Ask your network administrator to enable real public DNS answers for the required hostnames through the approved resolver. Some proxies call this a fake-IP exclusion. Keep the existing traffic routing and filtering policy. Redirect targets and script hosts also need public answers.
+3. Retry `belljar setup --prepare-only --profile reader`, then `belljar doctor --reader`. In the MCP client, read `https://example.com/` to check the actual connection.
+
+`--skip-feed` skips the RetireJS download and can leave static script checks without current vulnerability data. It cannot fix page requests. Reader ignores HTTP proxy environment variables and never accepts a synthetic address as a public target.
+
+### DNS over HTTPS
+
+Belljar 1.4.0 supports an optional host-side resolver for Reader, the feed and isolated Chromium. System DNS remains the default. If the network administrator permits encrypted DNS and connections to real public addresses, try this with your chosen client.
 
 ```sh
-uv tool install --python '>=3.13.15,<3.14' belljar-web==1.3.0
+belljar setup --profile reader --client claude --dns cloudflare --dry-run
+belljar setup --profile reader --client claude --dns cloudflare
+belljar doctor --reader
+```
+
+Restart the client and read `https://example.com/`. Doctor checks local readiness. It cannot verify that every site is reachable. For an existing managed entry, review the proposed changes before using `--replace`. Managed reinstalls preserve each client's selection. To roll back to a version before 1.4.0, first run `belljar install claude --profile reader --dns system` for each affected client, substituting its name, profile and existing flags. This removes the setting that older releases reject. Restart the client. Use the 1.4.0 launcher from a fresh package installation for these commands since an older launcher may still handle installation after an in-place update.
+
+Doctor and update use the managed resolver when it is unambiguous. For different providers, pass `--dns` to choose one for that command. A blank `BELLJAR_DNS` is invalid. Each browser session may reuse its resolver connection. Every new tunnel still requests both A and AAAA records. A failure in either lookup blocks that destination, even if the other succeeded.
+
+- Choose `cloudflare`, `google` or `quad9`. Each receives the hostnames Belljar resolves, including redirect and subresource hosts. Their filtering and privacy policies differ. Only select a provider authorized for this network.
+- For an approved custom resolver use `--dns custom:hostname:public-IP`, for example `--dns custom:cloudflare-dns.com:1.1.1.1`. The endpoint must serve DNS wire messages at `https://hostname/dns-query` on port 443. The IP is the bootstrap address. Belljar verifies TLS against the hostname. Credentials, private resolvers, redirects and arbitrary paths are unsupported.
+- `setup` applies the selection to the feed and generated client entry. `--prepare-only` writes no client entry. For a manually launched server or feed command, set `BELLJAR_DNS` in that process's environment. For example, `BELLJAR_DNS=cloudflare belljar update --reader` selects the resolver for the feed during an update. Package downloads, Docker pulls and external search engines have separate network settings.
+- No automatic fallback occurs. A failed lookup, certificate error, invalid answer or non-public address blocks the request. If your network requires synthetic addresses for routing or blocks encrypted DNS, ask your administrator about an approved network configuration.
+
+## Choose one distribution
+
+Install Belljar Web 1.4.0 with uv or npm. For a source checkout, see the [source instructions](https://github.com/vaknir/belljar-web#quick-start). Use one installation method per machine.
+
+```sh
+uv tool install --python '>=3.13.15,<3.14' belljar-web==1.4.0
 belljar setup --client codex --profile optimized
 belljar doctor
 ```
 
 Other choices use the same wheel and create a private Python environment with uv on first launch.
 
-- For npm, run `npm install -g belljar-web@1.3.0` and then `belljar setup --client codex --profile optimized`.
-- For Debian or Ubuntu, verify the downloaded file against the release checksums and run `sudo apt install ./belljar-web_1.3.0_all.deb`. The package expects Node.js 20+ from a package visible to apt.
-- For a portable copy, verify and extract `belljar-1.3.0.tar.gz` and run `./belljar-1.3.0/belljar.cjs setup --client codex`.
+- For npm, run `npm install -g belljar-web@1.4.0` and then `belljar setup --client codex --profile optimized`.
+- For Debian or Ubuntu, verify the downloaded file against the release checksums and run `sudo apt install ./belljar-web_1.4.0_all.deb`. The package expects Node.js 20+ from a package visible to apt.
+- For a portable copy, verify and extract `belljar-1.4.0.tar.gz` and run `./belljar-1.4.0/belljar.cjs setup --client codex`.
 
 Run setup without sudo. Replace `codex` with your client. Use `--prepare-only` to download dependencies without configuring a client. Standard browser setup downloads the release's browser by digest, checks the protocol in isolation, installs the locked JS helpers with npm lifecycle scripts disabled, then downloads the public Retire.js feed. Run setup again to refresh the feed within seven days. Use `--skip-feed` if offline and accept reduced script analysis. Without a preinstalled image, npm packages and Python dependencies, setup still needs internet access.
 
@@ -88,8 +117,17 @@ Run `belljar setup --prepare-only --search` to start the optional local SearXNG 
 
 ## Update and remove
 
-`belljar update` prepares a PyPI release in a separate environment. Use `belljar update 1.3.0` for a specific release, or `belljar rollback` to switch to the previous one. Restart clients. Keep the original installation and Docker images for rollback. Use a single installation method per account. The managed switch applies to `belljar serve` and generated client entries. The direct `belljar-web-mcp` and `belljar-web` executables continue to run their installed version with sessions off by default.
+`belljar update` prepares a PyPI release in a separate environment. Use `belljar update 1.4.0` for a specific release, or `belljar rollback` to switch to the previous one. Restart clients. Keep the original installation and Docker images for rollback. Use a single installation method per account. The managed switch applies to `belljar serve` and generated client entries. The direct `belljar-web-mcp` and `belljar-web` executables continue to run their installed version with sessions off by default.
 
 Belljar refuses unmanaged or edited entries. Review them first, then use `belljar install codex --replace` to take over an entry. `belljar uninstall codex` restores the replaced entry or removes a new one. `belljar uninstall` restores all managed clients. Other client settings are retained. Private backups and receipts under `~/.local/share/belljar-web` can contain credentials. Keep this directory private.
 
 After restoring clients, remove the launcher through its original package manager, for example `uv tool uninstall belljar-web`, `npm uninstall -g belljar-web`, or `sudo apt remove belljar-web`. Runtime versions, browser images, backups, search state and connected accounts are retained. Disconnect accounts explicitly before removing the server.
+
+## Optional research guidance in development builds
+
+Run `belljar skills get research` to inspect the guide included with the package.
+Preview an entry with `belljar config --client claude --profile optimized --no-research-skill`.
+Replace `claude` with `codex` or `antigravity` as needed. New Reader, Optimized and Advanced
+entries include guidance by default. Use `--no-research-skill` at setup if you prefer to omit it
+or already load the guide separately. Basic and existing entries stay unchanged. Clients decide
+how to use MCP instructions. The guide adds context and grants no permissions.

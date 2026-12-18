@@ -185,7 +185,10 @@ function createDescriber(V) {
       if (budget.n-- <= 0) break;
       if (node.nodeType === 3) {
         // Whitespace-only nodes are separators between inline siblings.
-        if (includeHidden || !node.data.trim() || !rootAssessment.textHidden(node)) out += node.data;
+        if (includeHidden || !node.data.trim() || !rootAssessment.textHidden(node)) {
+          out += node.data;
+          if (budget.parts && budget.parts.length <= 24 && node.data.trim()) budget.parts.push(node.data);
+        }
       } else if (node.nodeType === 1) {
         const t = tag(node);
         if (SKIP.has(t) || t === 'select' || t === 'textarea' || t === 'input' || t === 'option') continue;
@@ -197,6 +200,7 @@ function createDescriber(V) {
         else if (t === 'img') piece = attr(node, 'alt') || '';
         else if (t === 'svg') piece = svgTitle(node);
         else piece = contentText(node, includeHidden, budget, drawn);
+        if (budget.parts && budget.parts.length <= 24 && (label || t === 'img' || t === 'svg') && piece.trim()) budget.parts.push(piece);
         const inline = INLINE.has(t) || t === 'a';
         out += inline ? piece : ' ' + piece + ' ';
       }
@@ -385,7 +389,7 @@ function createDescriber(V) {
   // An accessible name can BE the content: a result row whose aria-label reads out the whole itinerary (Google Flights: price, airline,
   // both times, duration, every layover) runs to 300-450 characters. The host decides how much of it a line shows.
   const NAME_CHARS = 500;
-  function accName(el, role, label) {
+  function accName(el, role, label, parts) {
     const t = tag(el);
     let value = idrefText(attr(el, 'aria-labelledby'));
     if (value) return cap(value, NAME_CHARS);
@@ -411,7 +415,7 @@ function createDescriber(V) {
       }
     }
     if (CONTENT_ROLES.has(role) || t === 'a' || t === 'button' || t === 'summary') {
-      value = norm(contentText(el, false));
+      value = norm(contentText(el, false, {n: 400, parts}));
       if (value) return cap(value, NAME_CHARS);
     }
     value = norm(attr(el, 'title'));
@@ -634,7 +638,15 @@ function createDescriber(V) {
     node.form = formEl ? lidOf(formEl) : null;
     Object.assign(node, formFacts(el, formEl, submit));
     const label = (t === 'input' || t === 'select' || t === 'textarea' || t === 'button') ? labelText(el) : '';
-    node.name = accName(el, role, label);
+    // Retain boundaries only, never a second copy of page text. The accessible
+    // name, action fingerprint and all policy inputs remain byte-for-byte intact.
+    const parts = o.cardParts && role === 'link' && !world().redact.length ? [] : null;
+    node.name = accName(el, role, label, parts);
+    if (parts && parts.length >= 2 && parts.length <= 24 && node.name.length >= 32 &&
+        node.name.length < NAME_CHARS && (node.name.length >= 80 || (parts.length >= 3 && /\p{N}/u.test(node.name)))) {
+      const runs = parts.map(part => part.replace(/\s+/g, ''));
+      if (runs.join('') === node.name.replace(/\s+/g, '')) node.card_runs = runs.map(s => Array.from(s).length);
+    }
     let covered = null, viaLabel = false;
     if (!node.name) {
       const fused = fusedName(el, t, role);
@@ -905,7 +917,7 @@ function pageCollect(V, D, arg) {
     const clickable = !role && !ctx.inInteractive && D.isClickable(el, assessment);
     let next = ctx;
     if (role || clickable) {
-      const node = D.describe(el, {depth: ctx.depth, clickable, struck});
+      const node = D.describe(el, {depth: ctx.depth, clickable, struck, cardParts: arg.cardParts});
       node.icons = D.collectIcons(el, absorbed, true);
       if (D.isIconCandidate(el)) {const own = D.iconInfo(el); if (own) node.icons.unshift(own); node.icons.length = Math.min(node.icons.length, 3);}
       if (!node.icons.length) delete node.icons;
@@ -1076,7 +1088,7 @@ async function collectSnapshot(page, opts = {}) {
   async function visit(frame, level, baseDepth, parentOrigin) {
     const fidx = frames.length;
     const raw = await evaluateWithRetry(frame, collectInPage, {maxNodes: Math.max(maxNodes - nodes.length, 0), maxText: MAX_TEXT, optionLimit: opts.optionLimit ?? OPTION_LIMIT,
-      redact: redactArg, paths: !!opts.paths && fidx === 0});
+      redact: redactArg, cardParts: opts.cardParts === true && !patterns.length, paths: !!opts.paths && fidx === 0});
     const doc = documentFor(state, frame, raw.token);
     const url = raw.url;
     const origin = /^(about:blank|about:srcdoc)/.test(url) ? parentOrigin : originOf(url);

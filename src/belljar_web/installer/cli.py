@@ -13,6 +13,9 @@ def parser():
     root = argparse.ArgumentParser(prog="belljar", description=__doc__)
     root.add_argument("--version", action="version", version="belljar " + rt.VERSION)
     sub = root.add_subparsers(dest="action", required=True)
+    skills = sub.add_parser("skills", help="Inspect bundled guidance without installing it")
+    skills.add_argument("operation", choices=["get"])
+    skills.add_argument("name", choices=["research"])
     sub.add_parser("serve", help="Start the stdio MCP server")
     for name in ("doctor", "status"):
         sub.add_parser(name).add_argument("--json", action="store_true")
@@ -29,6 +32,8 @@ def parser():
             action="store_true",
             help="Verify a Reader-only installation without Docker",
         )
+    for action in ("doctor", "update"):
+        sub.choices[action].add_argument("--dns", help="Resolver for this command only")
     choices = [*clients.locations(), "all"]
     for name in ("setup", "config", "install", "uninstall"):
         p = sub.add_parser(name)
@@ -68,21 +73,34 @@ def parser():
             )
         if name != "uninstall":
             p.add_argument("--profile", choices=clients.PROFILES)
+            p.add_argument("--dns", help="system (default), cloudflare, google, quad9 or custom:hostname:public-IP")
+            guide = p.add_mutually_exclusive_group()
+            guide.add_argument("--research-skill", action="store_true", default=None,
+                               help="Include research guidance (default except Basic)")
+            guide.add_argument("--no-research-skill", dest="research_skill", action="store_false",
+                               help="Omit research guidance without changing capabilities")
             for flag in ("handoff", "connections", "prompt", "payment", "text-only"):
                 p.add_argument("--" + flag, action="store_true")
     return root
 
 
 def _execute(a):
+    if a.action == "skills":
+        from ..research_skill import research_guide
+
+        sys.stdout.write(research_guide())
+        return
     if a.action == "serve":
         from ..launch import main
 
         return main()
     if a.action == "doctor":
+        dns = clients.preparation_dns(explicit=a.dns)
         return subprocess.call(
             [
                 sys.executable,
                 rt.ROOT / "scripts/doctor.py",
+                *(["--dns", dns] if dns else []),
                 *(["--json"] if a.json else []),
                 *(["--reader"] if a.reader else []),
             ]
@@ -107,7 +125,7 @@ def _execute(a):
         if not rt.INSTALLED:
             raise ValueError("Use a wheel installation for managed upgrades")
         return (
-            upgrades.update(a.version, reader=a.reader)
+            upgrades.update(a.version, reader=a.reader, **({"dns": a.dns} if a.dns is not None else {}))
             if a.action == "update"
             else upgrades.rollback(reader=a.reader)
         )
@@ -139,7 +157,17 @@ def _execute(a):
         prompt=a.prompt,
         payment=a.payment,
         text_only=a.text_only,
+        research_skill=a.research_skill,
     )
+    if a.dns is not None:
+        from ..config import DNS, load
+        a.dns = a.dns.strip()
+        env[DNS] = a.dns
+        load(env)
+    if a.action in ("setup", "install") and rt.INSTALLED and __name__ != "__main__":
+        names = a.client if a.action == "setup" else a.clients
+        if a.dns != "system" and (a.dns or clients.managed_dns(names) - {"system"}):
+            upgrades.require_dns_support(upgrades.active())
     if a.action == "config":
         key = clients.locations()[a.client][1]
         doc = {key: {clients.SERVER: clients.entry(a.client, env)}}
@@ -164,8 +192,12 @@ def _execute(a):
             )
             return
         current = upgrades.active() if rt.INSTALLED and __name__ != "__main__" else None
+        # Feed selection is independent of the per-client settings written below.
+        dns = None if a.skip_feed else clients.preparation_dns(a.client, a.dns)
         if current:
             extra = ["--profile", "reader"] if reader else []
+            if dns and (dns != "system" or upgrades.supports_dns(current)):
+                extra.extend(["--dns", dns])
             if a.skip_feed:
                 extra.append("--skip-feed")
             if a.search:
@@ -176,6 +208,7 @@ def _execute(a):
         else:
             setup.run(
                 a.local_image,
+                **({"dns": dns} if dns else {}),
                 skip_feed=a.skip_feed,
                 with_search=a.search,
                 reader=reader,

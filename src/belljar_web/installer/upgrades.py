@@ -143,7 +143,20 @@ def verify(name, *, reader=False):
         )
 
 
-def _switch(version=None, *, undo=False, reader=False):
+def supports_dns(target):
+    version = (target or rt.VERSION).split("-")[0]
+    return tuple(map(int, version.split("."))) >= (1, 4, 0)
+
+
+def require_dns_support(target):
+    if not supports_dns(target):
+        raise ValueError("DNS over HTTPS requires Belljar 1.4.0 or later. Before downgrading, "
+                         "reinstall affected clients with their existing options and --dns system.")
+
+
+def _switch(version=None, *, undo=False, reader=False, dns=None):
+    from . import clients
+
     rt.prepare()
     lease = locks.try_lock(rt.HOME / "upgrade.lock")
     if not lease:
@@ -159,8 +172,15 @@ def _switch(version=None, *, undo=False, reader=False):
             if target == state["current"]:
                 print("Already current.")
                 return
+        if clients.managed_dns(configured_only=True):
+            require_dns_support(target)
         if not undo and target and "-" in target:
-            prepare(target, ["--profile", "reader"] if reader else [])
+            resolver = clients.preparation_dns(explicit=dns)
+            extra = ["--profile", "reader"] if reader else []
+            if resolver and (resolver != "system" or supports_dns(target)):
+                require_dns_support(target)
+                extra.extend(["--dns", resolver])
+            prepare(target, extra)
         if reader:
             verify(target, reader=True)
         else:
@@ -178,10 +198,10 @@ def _switch(version=None, *, undo=False, reader=False):
         lease.release()
 
 
-def update(version=None, *, reader=False):
+def update(version=None, *, reader=False, dns=None):
     if version is not None and not re.fullmatch(VERSION, version):
         raise ValueError("Use an exact version such as 1.1.0")
-    _switch(version, reader=reader)
+    _switch(version, reader=reader, dns=dns)
 
 
 def rollback(*, reader=False):

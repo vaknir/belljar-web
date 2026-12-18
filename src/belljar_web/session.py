@@ -465,7 +465,8 @@ class SessionTransport:
         self._on_end = on_end
         self._send_lock = asyncio.Lock()
         # Late-bound so tests can patch online.open_public_connection (same as run_transport).
-        connect = connect or (lambda host, port: online.open_public_connection(host, port))
+        self._connector = online.BrowserConnector() if connect is None else None
+        connect = connect if connect is not None else self._connector
         self.mux = Valve(self._send, connect, wire_limit=self.limits.wire_bytes,
                              connection_limit=self.limits.connections,
                              concurrent_limit=self.limits.concurrent_tunnels,
@@ -484,6 +485,7 @@ class SessionTransport:
         self._pending = None  # (kind, seq, future)
         self._pump_task = None
         self._ready = False
+        self.requested_caps = list(CAPABILITIES)
         self.capabilities: frozenset = frozenset()   # what the container granted in `ready` (protocol v5)
         self._ending = None
         self._background = None
@@ -542,9 +544,9 @@ class SessionTransport:
                 raise ProtocolViolation('duplicate_ready')
             # Protocol v5: the container says which version it speaks and echoes the capabilities it granted. Anything else is
             # an image older (or newer) than this server: refused before a single page is trusted.
-            if message.get('v') != PROTOCOL_VERSION or message.get('capabilities') != list(CAPABILITIES):
+            if message.get('v') != PROTOCOL_VERSION or message.get('capabilities') != self.requested_caps:
                 raise ProtocolViolation('protocol_mismatch')
-            self.capabilities = frozenset(CAPABILITIES)
+            self.capabilities = frozenset(self.requested_caps)
             self._ready = True
             self.startup_ms = round((time.monotonic() - self._started) * 1000, 2)
             return
@@ -663,7 +665,11 @@ class SessionTransport:
                 self.proc.kill()
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(self.proc.wait(), KILL_WAIT_S)
-        await self.mux.aclose()
+        try:
+            await self.mux.aclose()
+        finally:
+            if self._connector is not None:
+                await self._connector.aclose()
         if self._on_end:
             with contextlib.suppress(Exception):
                 await self._on_end(reason)
@@ -699,7 +705,7 @@ class SessionTransport:
 
     # -- public API ---------------------------------------------------------------------------
 
-    async def start(self, url, *, site=None, deny_hosts=None, handoff=False, connection_cookies=None, snapshot_v3=False):
+    async def start(self, url, *, site=None, deny_hosts=None, handoff=False, connection_cookies=None, snapshot_v3=False, read_only=False):
         """Send session_start and wait for session_opened. Returns the opened result frame.
 
         ``handoff`` adds ``"handoff": true`` to the frame (with the handoff on only); off, the frame is unchanged.
@@ -713,7 +719,9 @@ class SessionTransport:
         # every hop, link click and redirect is judged by the registrable domain exactly (docs/design/session-navigate-and-lifetime.md).
         # Sent only when there are any (most sites have none): the container reads an absent list as empty.
         suffixes = list(guards.site_suffixes(site)) if site else []
-        frame = {'op': 'session_start', 'v': PROTOCOL_VERSION, 'capabilities': list(CAPABILITIES), 'url': url, 'site': site,
+        if read_only:
+            self.requested_caps.append('research_only')
+        frame = {'op': 'session_start', 'v': PROTOCOL_VERSION, 'capabilities': self.requested_caps, 'url': url, 'site': site,
                  'deny_hosts': deny_hosts or {'payment': [], 'sso': [], 'consent': []},
                  'limits': container_limits(self.limits)}
         if suffixes:
@@ -1309,7 +1317,7 @@ class SessionManager:
 
     # -- lifecycle ----------------------------------------------------------------------------
 
-    async def open(self, url, *, site=None, deny_hosts=None, connection_cookies=None, holds=()):
+    async def open(self, url, *, site=None, deny_hosts=None, connection_cookies=None, holds=(), read_only=False):
         """Start this process's one session. Returns (Session, opened_result).
 
         ``holds`` are leases the session keeps until its container is gone. The manager owns them from the
@@ -1364,7 +1372,7 @@ class SessionManager:
                         if occupied:
                             await self._require_memory(image)
                         return await self._open_locked(url, image, site, deny_hosts, connection_cookies,
-                                                       slot, started)
+                                                       slot, started, read_only=read_only)
                     except BaseException:
                         # Once a Session exists, its end path (`_finish`) releases the slot, AFTER removing the
                         # container: releasing here as well could free it while the container still runs.
@@ -1379,7 +1387,7 @@ class SessionManager:
             for lease in unclaimed:
                 lease.release()
 
-    async def _open_locked(self, url, image, site, deny_hosts, connection_cookies, slot, started):
+    async def _open_locked(self, url, image, site, deny_hosts, connection_cookies, slot, started, read_only=False):
         session_id = 's_' + secrets.token_urlsafe(16)  # 22 urlsafe chars
         name = CONTAINER_PREFIX + uuid.uuid4().hex
         created = int(self.wall_clock())
@@ -1409,7 +1417,8 @@ class SessionManager:
         session.in_flight = True
         self._reaper = asyncio.create_task(self._reap(session))
         try:
-            opened = await transport.start(url, site=site, deny_hosts=deny_hosts, handoff=self.handoff, snapshot_v3=self.snapshot_v3,
+            opened = await transport.start(url, site=site, deny_hosts=deny_hosts, handoff=self.handoff and not read_only, snapshot_v3=self.snapshot_v3,
+                                           read_only=read_only,
                                            connection_cookies=connection_cookies)
         except BaseException:
             await transport.terminate('open_failed')

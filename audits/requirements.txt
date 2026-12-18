@@ -32,9 +32,12 @@ filelock==4.6.1
 frozenlist==1.8.0
 griffelib==2.4.1
 h11==0.16.0
-httpcore2==2.16.2 ; sys_platform != 'emscripten'
+h2==4.4.1
+hpack==4.2.0
+httpcore2==2.16.2
 httpx2==2.16.2
 httpx2-jsfetch==1.0 ; sys_platform == 'emscripten'
+hyperframe==6.1.0
 idna==3.20
 iniconfig==2.3.1
 joserfc==1.8.0
@@ -92,7 +95,7 @@ starlette==1.10.0
 tomli==2.5.0
 tomli-w==1.2.0
 tomlkit==0.13.3
-truststore==0.10.5 ; sys_platform != 'emscripten'
+truststore==0.10.5
 typing-extensions==4.16.0
 typing-inspection==0.4.5
 uncalled-for==0.6.1

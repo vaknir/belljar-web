@@ -167,6 +167,7 @@ class Node:
     overlay: bool = False
     layout_hidden: bool = False
     page_group: int | None = None
+    card_runs: tuple[int, ...] = ()  # non-space code point counts, presentation only
     # Added by the host classifier (``Snapshot.classified``).
     sensitive: str | None = None
     control: str | None = None
@@ -450,6 +451,27 @@ def _parse_frames(raw: object) -> tuple[Frame, ...]:
     return tuple(frames)
 
 
+def _card_runs(raw: Mapping) -> tuple[int, ...]:
+    runs = raw.get("card_runs")
+    name = raw.get("name")
+    if (not isinstance(runs, list) or not 2 <= len(runs) <= 24
+            or not isinstance(name, str) or len(name) > NAME_CHARS
+            or any(type(n) is not int or not 1 <= n <= NAME_CHARS for n in runs)):
+        return ()
+    compact = "".join(name.split())
+    if sum(runs) != len(compact):
+        return ()
+    # Rebase over the same removal of bidi controls used for the accessible name.
+    lengths = []
+    start = 0
+    for n in runs:
+        size = len("".join(clean_text(compact[start:start+n], NAME_CHARS).split()))
+        if size:
+            lengths.append(size)
+        start += n
+    return tuple(lengths) if len(lengths) >= 2 else ()
+
+
 def _parse_node(raw: object, frames: tuple[Frame, ...], base_url: str, layout: Layout | None = None) -> Node:
     if not isinstance(raw, dict):
         _fail("node: expected object")
@@ -514,6 +536,7 @@ def _parse_node(raw: object, frames: tuple[Frame, ...], base_url: str, layout: L
         name=_str(raw, "name", NAME_CHARS), desc=_str(raw, "desc", 150), text=_str(raw, "text", 300),
         value=None if value is None else clean_text(value, 200), filled=filled, state=_state(raw.get("state")), href=href, href_kind=href_kind,
         icons=_icons(raw.get("icons")),
+        card_runs=_card_runs(raw) if role == "link" and kind == "e" else (),
         cls_state=tuple(dict.fromkeys(s for s in cls_state[:6] if isinstance(s, str) and s in STATE_VOCAB))[:3],
         input_type=input_type, autocomplete=_str(raw, "autocomplete", 100).lower(), form=form,
         form_action=_str(raw, "form_action", 300), form_action_host=_str(raw, "form_action_host", 253).lower(),
@@ -967,6 +990,16 @@ def _row_refs(nodes: list[Node], page_url: str, *, lead: int = ROW_LEAD_CHARS, l
             shorter = parts(20, brief=True)
             if len(" · ".join(shorter)) <= limit:
                 return " · ".join(shorter)
+        # Spend leftover space on complete labels, smallest expansion first.
+        # Keep every visible ref and security marker before adding more text.
+        spare = limit - len(" · ".join(out))
+        if spare > 0 and any(len(n.name) > 20 for n in controls[1:]):
+            longer = parts(ROW_NAME_CHARS)
+            for cost, i in sorted((len(line) - len(out[i]), i) for i, line in enumerate(longer)
+                                  if len(controls[i].name) <= ROW_NAME_CHARS and line != out[i]):
+                if 0 <= cost <= spare:
+                    out[i] = longer[i]
+                    spare -= cost
         kept: list[str] = []
         used = 0
         for part in out:

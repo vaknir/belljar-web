@@ -25,7 +25,7 @@ const sample = withVisibility(function (V, checkOnly = false) {
     // Keep short, complete pages fast. Look for a standalone placeholder, not
     // prose about loading. No text crosses the evaluation boundary here.
     if (busy || !text) return true;
-    const placeholder = /^(?:loading(?: (?:more|results|data|items|flights|products))?|please wait|searching)(?:[ \t]*(?:\.{1,3}|…))?$/i;
+    const placeholder = /^(?:retrieving data|loading(?: (?:more|results|data|items|flights|products))?|please wait|searching)(?:[ \t]*(?:\.{1,3}|…))?$/i;
     const lines = text.slice(0, 4096).split('\n').filter(line => placeholder.test(line));
     if (!lines.length) return false;
     // innerText includes transparent and clipped live regions. Only dismiss a
@@ -47,18 +47,59 @@ const sample = withVisibility(function (V, checkOnly = false) {
     return true;
   }
   const controls = [];
+  const labels = new Map();
   const candidates = document.querySelectorAll('button, input, select, textarea, [role=button], a[href]');
   for (let i = 0; i < Math.min(candidates.length, 80); i++) {
     const el = candidates[i];
     if (el.matches(':disabled, [aria-disabled=true]') || el.closest('[inert], [aria-hidden=true]') || !visible(el)) continue;
-    controls.push([i, el.tagName, (el.getAttribute('aria-label') || el.textContent || '').slice(0, 60)]);
+    const label = (el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 120);
+    controls.push([i, el.tagName, label.slice(0, 60)]);
+    // Repeated actionable labels can outlive a changing progress bar. Ignore
+    // menus, placeholders and repeated identical controls.
+    if (label.length >= 16 && !el.closest('nav,header,footer,[role=navigation],[role=menu],[role=dialog]') &&
+        !clipped(el) && !/^(loading|please wait|searching)\b/i.test(label)) {
+      const key = el.tagName + ':' + el.getAttribute('role') + ':' + label.replace(/\p{N}+/gu, '#');
+      if (!labels.has(key)) labels.set(key,new Set());
+      labels.get(key).add(label);
+    }
   }
-  return {readable:text.length > 40, busy,
-    controls:controls.length ? JSON.stringify([controls, text.length, text.slice(0, 180)]) : ''};
+  // Bounded sample of repeated, visible content. Ignore menus and placeholder-only rows.
+  const groups = new Map();
+  const rows = document.querySelectorAll('article,li,tr,[role=listitem],[role=row],main section,main div,[role=main] div');
+  let sampleRows = '';
+  for (let i = 0; i < Math.min(rows.length, 240); i++) {
+    const el = rows[i];
+    if (el.closest('nav,header,footer,[role=navigation],[role=menu],[aria-hidden=true],[inert]') ||
+        el.childElementCount < 2 || !visible(el) || el.getBoundingClientRect().height < 32) continue;
+    const parent = el.parentElement;
+    if (!parent || parent.childElementCount < 2 || clipped(el)) continue;
+    const content = el.innerText.trim().slice(0, 400);
+    if (content.length < 40) continue;
+    const group = groups.get(parent) || {tag:el.tagName, items:new Set()};
+    if (group.tag !== el.tagName) continue;
+    group.items.add(content);
+    groups.set(parent, group);
+    if (group.items.size >= 3) { sampleRows = JSON.stringify([...group.items]); break; }
+  }
+  const recurring = [...labels.values()].find(items => items.size >= 3);
+  // A dashboard can finish loading while its counters keep ticking. Compare
+  // a bounded layout signature only for fully loaded, populated number lists.
+  // This is a timing hint, never evidence. The snapshot keeps the real values.
+  const lead = text.slice(0, 2048);
+  const values = lead.match(/^[ \t]*\d[\d.,\u00a0\u202f]*[ \t]*$/gm);
+  const counters = document.readyState === 'complete' && values?.length >= 3 &&
+    !/(?:loading|retrieving|please wait|searching)\b/i.test(lead)
+    ? lead.replace(/\d[\d.,\u00a0\u202f]*/g, '#') : '';
+  return {readable:text.length > 40, complete:document.readyState === 'complete', busy, counters, rows:sampleRows,
+    labels:recurring ? JSON.stringify([...recurring].slice(0, 6)) : '',
+    controls:controls.length ? JSON.stringify([controls, text.length, text.slice(0, 4096), text.slice(-1024)]) : ''};
 }, 'sample');
 
 async function waitReady(page, network, budgetMs, inflight = () => false) {
   const start = Date.now(), end = start + budgetMs;
+  let counters = '', countersSince = start;
+  let stableLabels = '', labelsSince = start;
+  let rows = '', rowsSince = start;
   let idle = false, previous = '', since = start;
   // Keep the normal idle signal and its deadline. A timed-out probe cannot extend the action.
   page.waitForLoadState('networkidle', {timeout:Math.max(1, budgetMs)}).then(() => {idle = true;}, () => {});
@@ -77,7 +118,30 @@ async function waitReady(page, network, budgetMs, inflight = () => false) {
       if (!key || previous !== key) since = now;
       previous = key;
       if (idle && !state?.busy) return;
-      if (key && now - since >= 500 && !inflight()) {
+      const layout = state?.readable && !state.busy ? state.counters || '' : '';
+      if (!layout || counters !== layout) countersSince = now;
+      counters = layout;
+      if (layout && now - countersSince >= 350) {
+        network.ready_early = true;
+        network.content_may_be_incomplete = true;
+        return true;  // only populated counters, never ordinary result rows
+      }
+      const rowKey = state?.readable ? state.rows || '' : '';
+      if (!rowKey || rowKey !== rows) rowsSince = now;
+      rows = rowKey;
+      const labelKey = state?.readable ? state.labels || '' : '';
+      if (!labelKey || labelKey !== stableLabels) labelsSince = now;
+      stableLabels = labelKey;
+      if ((rows && now - rowsSince >= 1400) || (stableLabels && now - labelsSince >= 1400)) {
+        network.content_may_be_incomplete = true;
+        network.ready_early = true;
+        return;
+      }
+      // A fully loaded, quiet document has already passed the load barrier.
+      // Keep the longer window for hydration and pending API work.
+      const quietMs = state?.complete ? 350 : 500;
+      if (key && now - since >= quietMs && (!inflight() || now - since >= 1500)) {
+        if (inflight()) network.content_may_be_incomplete = true;
         network.ready_early = true;
         return;
       }
@@ -91,9 +155,9 @@ async function waitReady(page, network, budgetMs, inflight = () => false) {
 }
 
 // One read-only retry before capture. Never reload, re-run an action or issue a request.
-async function recheck(page, network, inflight, budgetMs = 1200) {
+async function recheck(page, network, inflight, budgetMs = 1200, settledCounters = false) {
   delete network.content_rechecked;
-  delete network.content_may_be_incomplete;
+  if (!network.ready_early) delete network.content_may_be_incomplete;
   let deadline, pause;
   const expired = new Promise(resolve => {
     deadline = setTimeout(() => resolve(null), budgetMs);
@@ -104,7 +168,11 @@ async function recheck(page, network, inflight, budgetMs = 1200) {
     if (first === false && !inflight()) return;
     network.content_may_be_incomplete = true;
     if (first === null) return;
-    const delay = new Promise(resolve => { pause = setTimeout(() => resolve(true), 750); });
+    // A ticking read-only dashboard can poll forever. Still recheck once
+    // and retain the provisional flag while work remains. A visible loader
+    // or a failed probe always gets the full delay.
+    const retryMs = settledCounters && first === false ? 150 : 750;
+    const delay = new Promise(resolve => { pause = setTimeout(() => resolve(true), retryMs); });
     if (!await Promise.race([expired, delay])) return;
     network.content_rechecked = true;
     if (await probe() === false && !inflight()) delete network.content_may_be_incomplete;

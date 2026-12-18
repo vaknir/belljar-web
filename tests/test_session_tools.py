@@ -438,7 +438,7 @@ class Fake:
         if op == 'session_start' and self.refuse_start:
             self.push({'op': 'error'})
         elif op == 'session_start':
-            self.push({'op': 'ready', 'v': 6, 'capabilities': ['payment_handoff', 'navigate']})
+            self.push({'op': 'ready', 'v': 6, 'capabilities': message['capabilities']})
             self.push(self.open_override or self.result('session_opened', http_status=200))
         elif op in {'act', 'snapshot'}:
             extra = dict(self.script.pop(0)) if self.script and op == 'act' else {}

@@ -789,3 +789,36 @@ test('adaptive readiness is an explicit start option', () => {
   assert.equal(validateStart({...good(), adaptive_ready:true}).adaptive_ready, true);
   assert.throws(() => validateStart({...good(), adaptive_ready:'yes'}));
 });
+
+test('research only requires navigation, a known site and no saved authority or handoff', () => {
+  const start = {...good(),capabilities:['navigate','research_only']};
+  assert.equal(validateStart(start).researchOnly,true);
+  for (const patch of [{site:null},{handoff:true},{connection_cookies:[connectedCookie()]},{capabilities:['research_only']}])
+    assert.throws(()=>validateStart({...start,...patch}));
+});
+
+test('an unresponsive first snapshot fails closed and cannot publish late references', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  let finish;
+  const h = harness({snapshot: () => new Promise(resolve => {finish = resolve;})});
+  await h.settle(() => !!finish);
+  assert.ok(finish);
+  t.mock.timers.tick(6001);
+  await h.settle(() => h.exits.length);
+  assert.equal(h.written.length, 1);
+  assert.equal(h.written[0].error_kind, 'timeout');
+  assert.equal(h.written[0].outcome, 'failed');
+  assert.deepEqual(h.written[0].snapshot.nodes, []);
+  assert.deepEqual(h.exits, [1]);
+  assert.equal(h.browser.closed, true);
+  finish({nodes: [{id:'late'}]});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.written.length, 1);
+});
+
+test('invalid session cannot prewarm the display or the driver', () => {
+  let touched = false;
+  const ctx = {startDisplay() { touched = true; }, get chromium() { touched = true; }};
+  assert.throws(() => session.startSession(ctx, {...good(), v: 0}));
+  assert.equal(touched, false);
+});

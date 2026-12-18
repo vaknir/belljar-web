@@ -1617,3 +1617,12 @@ async def test_session_start_carries_the_suffix_rules_below_the_site_only_when_t
     plain = SessionTransport(FakeProc(), limits=small_limits())
     await plain.start(URL, site='example.com')
     assert 'site_suffixes' not in plain.proc.frames[0]
+
+
+async def test_observation_refuses_an_image_without_the_capability():
+    ready = {'op':'ready', 'v':6, 'capabilities':['payment_handoff', 'navigate']}
+    proc = FakeProc(reply=lambda p, m: p.push(ready))
+    transport = SessionTransport(proc, limits=small_limits())
+    with pytest.raises(SessionUnavailable):
+        await transport.start(URL, read_only=True)
+    assert transport.end_reason == 'protocol_mismatch'

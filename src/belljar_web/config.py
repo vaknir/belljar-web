@@ -6,7 +6,7 @@ and a `BELLJAR_*` name nobody knows (a typo) each stop it. Otherwise a protectio
 is set would be silently absent. `BELLJAR_TEST_*` names are test gates and are ignored.
 
 Surrounding whitespace is ignored in every setting that holds a value (list, address, number, mode, path), and a blank
-value is unset; spaces inside a path are part of it. An on/off switch is exact: 1, 0, empty or unset.
+value is unset except for DNS, where blank is invalid to prevent accidental fallback. Spaces inside a path are part of it. An on/off switch is exact: 1, 0, empty or unset.
 
 Error messages name the variable and never repeat its value: values hold paths and addresses, and the message ends up
 in MCP client logs and possibly in a model's context.
@@ -20,6 +20,7 @@ import difflib
 import functools
 import os
 import sys
+import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
@@ -35,6 +36,7 @@ from .session_limits import (
 )
 
 # Main settings
+DNS = 'BELLJAR_DNS'
 READER = 'BELLJAR_READER'
 SESSIONS = 'BELLJAR_SESSIONS'
 LOGIN = 'BELLJAR_LOGIN'
@@ -55,15 +57,19 @@ HANDOFF_PAYMENT = 'BELLJAR_HANDOFF_PAYMENT'
 SNAPSHOT_V3 = 'BELLJAR_SNAPSHOT_V3'
 COMPACT = 'BELLJAR_COMPACT'
 TEXT_ONLY = 'BELLJAR_TEXT_ONLY'
+# Guidance is optional client metadata. Older launchers reject all unknown BELLJAR_* keys.
+RESEARCH_SKILL = 'MCP_BELLJAR_RESEARCH_SKILL'
+_LEGACY_GUIDE = 'BELLJAR_RESEARCH_SKILL'
+SESSION_STATS = 'BELLJAR_SESSION_STATS'
 ADAPTIVE_READY = 'BELLJAR_ADAPTIVE_READY'
 SITE_TOOLS = 'BELLJAR_SITE_TOOLS'
 SITE_NAVIGATE = 'BELLJAR_SITE_NAVIGATE'
 SESSION_MAX_S = 'BELLJAR_SESSION_MAX_S'
 SESSION_MAX_REQUESTS = 'BELLJAR_SESSION_MAX_REQUESTS'
 
-KNOWN = frozenset({READER, SESSIONS, LOGIN, SECRET_DIR, PACK_DIR, TAILSCALE_PHONE, SESSION_SLOTS, SESSION_IDLE_S, SESSION_AUTH_MODE,
+KNOWN = frozenset({DNS, READER, SESSIONS, LOGIN, SECRET_DIR, PACK_DIR, TAILSCALE_PHONE, SESSION_SLOTS, SESSION_IDLE_S, SESSION_AUTH_MODE,
                    CONNECTIONS, CONNECTION_DIR, CONNECTION_KEY_FILE, HANDOFF_CREDENTIALS, PREFER_ELICITATION,
-                   HANDOFF_PAYMENT, COMPACT, TEXT_ONLY, ADAPTIVE_READY, SNAPSHOT_V3, SITE_TOOLS, SITE_NAVIGATE, SESSION_MAX_S,
+                   HANDOFF_PAYMENT, COMPACT, TEXT_ONLY, RESEARCH_SKILL, SESSION_STATS, ADAPTIVE_READY, SNAPSHOT_V3, SITE_TOOLS, SITE_NAVIGATE, SESSION_MAX_S,
                    SESSION_MAX_REQUESTS})
 PREFIX = 'BELLJAR_'
 TEST_PREFIX = 'BELLJAR_TEST_'
@@ -128,6 +134,7 @@ class ConfigError(ValueError):
 
 @dataclass(frozen=True)
 class Settings:
+    dns_endpoint: tuple[str, str] | None = field(default=None, repr=False)
     sessions: bool = False
     login_prompt: bool = False
     login_handoff: bool = False
@@ -147,6 +154,8 @@ class Settings:
     reader: bool = False
     compact: bool = False
     text_only: bool = False
+    research_skill: bool = False
+    session_stats: bool = False
     adaptive_ready: bool = False
     site_tools: bool = False
     site_navigate: bool = False
@@ -202,7 +211,20 @@ def load(env: Mapping[str, str] | None = None, *, platform: str | None = None) -
     """Parse and validate. Pure apart from reading `env` (default: this process's); raises ``ConfigError``."""
     env = os.environ if env is None else env
     platform = sys.platform if platform is None else platform
+    if _LEGACY_GUIDE in env:
+        env = dict(env)
+        legacy = env.pop(_LEGACY_GUIDE)
+        if RESEARCH_SKILL in env and legacy != env[RESEARCH_SKILL]:
+            raise ConfigError([(_LEGACY_GUIDE, 'conflicting research guide settings')])
+        env[RESEARCH_SKILL] = legacy
     problems = _name_problems(env)
+    dns_endpoint = None
+    if DNS in env:
+        from .doh import endpoint
+        try:
+            dns_endpoint = endpoint(env[DNS].strip())
+        except ValueError as exc:
+            problems.append((DNS, str(exc)))
 
     def flag(name):
         raw = env.get(name)
@@ -279,6 +301,8 @@ def load(env: Mapping[str, str] | None = None, *, platform: str | None = None) -
     reader = flag(READER)
     compact = flag(COMPACT)
     text_only = flag(TEXT_ONLY)
+    research_skill = flag(RESEARCH_SKILL)
+    session_stats = flag(SESSION_STATS)
     adaptive_ready = flag(ADAPTIVE_READY)
     site_tools = flag(SITE_TOOLS)
     site_navigate = flag(SITE_NAVIGATE)
@@ -322,6 +346,7 @@ def load(env: Mapping[str, str] | None = None, *, platform: str | None = None) -
             (HANDOFF_CREDENTIALS, handoff_credentials and not handoff, f'requires "{LOGIN_HANDOFF}" in {LOGIN}.'),
             (HANDOFF_PAYMENT, handoff_payment and not handoff, f'requires "{LOGIN_HANDOFF}" in {LOGIN}.'),
             (CONNECTIONS, connections and not sessions, f'requires {SESSIONS}=1.'),
+            (RESEARCH_SKILL, research_skill and not (reader or compact), f'requires {READER}=1 or {COMPACT}=1.'),
             (TEXT_ONLY, text_only and not compact, f'requires {COMPACT}=1.'),
             (COMPACT, compact and not sessions, f'requires {SESSIONS}=1.'),
             (SNAPSHOT_V3, snapshot_v3 and not sessions, f'requires {SESSIONS}=1.'),
@@ -339,13 +364,14 @@ def load(env: Mapping[str, str] | None = None, *, platform: str | None = None) -
 
     if problems:
         raise ConfigError(problems)
-    return Settings(sessions=sessions, login_prompt=LOGIN_PROMPT in methods, login_handoff=LOGIN_HANDOFF in methods,
+    return Settings(dns_endpoint=dns_endpoint, sessions=sessions, login_prompt=LOGIN_PROMPT in methods, login_handoff=LOGIN_HANDOFF in methods,
                     secret_dir=secret_dir, pack_dir=pack_dir, tailscale_phone=phone, session_slots=slots,
                     session_idle_s=idle_s, auth_mode=auth_mode,
                     prefer_elicitation=prefer_elicitation, handoff_credentials=handoff_credentials,
                     handoff_payment=handoff_payment,
                     connections=connections, connection_dir=connection_dir, connection_key_file=connection_key_file,
-                    reader=reader, compact=compact, text_only=text_only, adaptive_ready=adaptive_ready,
+                    research_skill=research_skill,
+                    session_stats=session_stats, reader=reader, compact=compact, text_only=text_only, adaptive_ready=adaptive_ready,
                     snapshot_v3=snapshot_v3, site_tools=site_tools, site_navigate=site_navigate, session_max_s=session_max_s,
                     session_max_requests=session_max_requests)
 
@@ -367,3 +393,9 @@ def session_limits() -> ShelfLife:
     current = settings()
     return ShelfLife(slots=current.session_slots, idle_s=current.session_idle_s, wall_s=current.session_max_s,
                      requests=current.session_max_requests)
+
+
+def tokenizer_cache_dir() -> str:
+    # Mirror tiktoken's cache lookup, including an explicitly disabled cache.
+    return os.getenv('TIKTOKEN_CACHE_DIR', os.getenv('DATA_GYM_CACHE_DIR',
+                                                     os.path.join(tempfile.gettempdir(), 'data-gym-cache')))

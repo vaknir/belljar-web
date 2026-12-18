@@ -115,17 +115,44 @@ async function settleNavigation(page, session, startCommits) {
   } catch {session.network.readable_wait_limit_reached = true;}
 }
 
+// No shortcuts for sign-in, submissions, consent, payments, or a human-controlled browser.
+function canSettleEarly(session, kind) {
+  const guard = session.commit;
+  return kind === 'click' && session.params.adaptive_ready === true && !session.params.connectionCookies &&
+    !session.hadHandoff && !session.handoff && guard?.postOnly === true && guard.backgroundOk === true &&
+    !guard.consent && !guard.loginMode;
+}
+
 async function settleQuiet(page, session, kind, startNav, startCommits) {
   const cap = SETTLE.quiet_cap_ms[kind] ?? 0;
   if (!cap) return;
   const windowMs = kind === 'type' || kind === 'type_secret' ? SETTLE.type_quiet_window_ms : SETTLE.quiet_window_ms;
-  const deadline = Math.min(Date.now() + cap, session.actionDeadline);
+  const started = Date.now();
+  const deadline = Math.min(started + cap, session.actionDeadline);
+  let checked = false;
   while (Date.now() < deadline) {
     if (session.navSeq !== startNav) return settleNavigation(page, session, startCommits);
     const net = session.netInflight.size === 0 ? Date.now() - session.lastNetAt : 0;
+    if (!checked && Date.now() - started >= 900 && canSettleEarly(session, kind) &&
+        await domIdleMs(page) >= windowMs) {
+      checked = true;
+      const budget = Math.min(900, deadline - Date.now());
+      if (budget > 0) {
+        const sample = {};
+        await require('./readiness.cjs').waitReady(page, sample, budget, () => session.netInflight.size > 0);
+        if (session.navSeq !== startNav) return settleNavigation(page, session, startCommits);
+        if (sample.ready_early && await domIdleMs(page) >= windowMs) {
+          if (session.navSeq !== startNav) return settleNavigation(page, session, startCommits);
+          if (!sample.content_may_be_incomplete && !session.netInflight.size) return;
+        }
+        // The sample can outlast a request or start a navigation. Recompute quiet time.
+        continue;
+      }
+    }
     if (net >= windowMs) {
       const dom = await domIdleMs(page);
-      if (dom >= windowMs) return;
+      if (session.navSeq !== startNav) return settleNavigation(page, session, startCommits);
+      if (dom >= windowMs && !session.netInflight.size && Date.now() - session.lastNetAt >= windowMs) return;
     }
     await sleep(50);
   }
@@ -588,7 +615,7 @@ async function act(page, session, frame) {
   if (action.type !== 'back' && isErrorPage(page)) return fail('error_page');
   // Commit-click guard (5.3.1): see session_guards.cjs for the lifetime rules (fresh guard per flagged act,
   // login/OTP submit runs unguarded).
-  armCommitGuard(session, frame.commit_guard === true, {loginSubmit: frame.login_submit === true, postOnly: frame.post_guard === true, consentClick: frame.consent_click === true,
+  armCommitGuard(session, frame.commit_guard === true, {loginSubmit: frame.login_submit === true, postOnly: frame.post_guard === true || session.params.researchOnly === true, consentClick: frame.consent_click === true,
     backgroundOk: frame.background_ok === true});
   session.abortedNavigation = false;
   const startNav = session.navSeq, startCommits = session.navCommits;
@@ -613,4 +640,4 @@ async function act(page, session, frame) {
   return {...result};
 }
 
-module.exports = {act, kindOf, cleanExpect, SETTLE, KEYS, settle, PRIMITIVES, ACTION_CAP_MS, ACTION_BUDGET_MS, typableInPage, typableNode, focusOkInPage, focusShiftedInPage};
+module.exports = {canSettleEarly, act, kindOf, cleanExpect, SETTLE, KEYS, settle, PRIMITIVES, ACTION_CAP_MS, ACTION_BUDGET_MS, typableInPage, typableNode, focusOkInPage, focusShiftedInPage};

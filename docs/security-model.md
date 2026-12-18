@@ -67,6 +67,16 @@ For 30 seconds, a research query or link lookup can reuse a recent read by URL a
   that your own network routes internally is treated as public; a NAT64 gateway that uses a prefix of its own inside
   global address space, and IPv4 addresses embedded in other ways inside it (ISATAP interface identifiers), are not
   recognised. `web_search` talks to one fixed local address (`127.0.0.1:9727`) and follows no redirect from it.
+- A fake-IP proxy can map a synthetic DNS answer to a different destination after Belljar checks it.
+  A DNS-only exception would still leave that destination unknown. Reader and feed downloads refuse
+  synthetic benchmark addresses even when the URL uses a hostname. An explicit proxy would need to
+  preserve destination enforcement on every connection and redirect. See [proxy troubleshooting](install.md#reader-setup-fails-behind-a-vpn-or-proxy).
+- Optional DNS over HTTPS changes only how the host resolves names. It sends parallel A and AAAA
+  queries to one operator-selected public IP, authenticates the DNS server name with TLS and checks the
+  response against its question. Both queries must succeed. All returned candidate addresses pass the
+  same public-only checks before use. A fresh lookup is required for a new destination connection.
+  The resolver can observe queried names. A network that remaps public addresses remains outside
+  Belljar's control. No resolver credentials or extra network interface enter the browser container.
 - Chromium does TLS end to end with normal certificate validation. The relay never terminates TLS or rewrites requests.
 - A certificate warning cannot be clicked through. The image's managed Chromium policy (`SSLErrorOverrideAllowed`
   set to false) removes the way past it, for you in a handoff too. Separately, in a session, a result for any Chromium

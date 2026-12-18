@@ -753,3 +753,48 @@ def test_full_snapshot_reserves_space_for_shadow_and_truncation_notes():
     result = SnapshotTracker(full_limit=1000).render(page, "full")
     assert "shadow roots" in result.text and "[truncated:" in result.text
     assert len(result.text) <= 1000
+
+
+@pytest.mark.parametrize("pieces", [
+    ["סוכנות", "₪", "12,000", "אלון 3", "דירה", "4 חדרים"],
+    ["شركة", "١٢", "٬", "٥٠٠", "شارع النور", "٣ غرف"],
+    ["Publisher", "€", "123", "Title", "🛒 4 items"],
+])
+def test_card_parts_are_presentation_only(pieces):
+    from belljar_web.session_output import Extract, extract_snapshot
+
+    name = "".join(pieces)
+    runs = [len(p.replace(" ", "")) for p in pieces]
+    snapshot = snap([e(1, name, tag="a", role="link", card_runs=runs)])
+    q = Extract(fields=["controls"], records=True)
+    plain = extract_snapshot(snapshot, q)
+    rich = extract_snapshot(snapshot, q, card_parts=True)
+    assert " | " in rich["text"] and " | " not in plain["text"]
+    assert name in rich["text"].replace(" | ", "")
+    assert snapshot.nodes[0].name == name
+    assert extract_snapshot(snapshot, q) == plain
+    q = Extract(fields=["links"], contains=name[:10])
+    assert extract_snapshot(snapshot, q, card_parts=True)["rows"] == 1
+
+
+@pytest.mark.parametrize("runs", [[1, 2, True], [1, -1, 6], [1, 2], [1] * 25, "evil", [9, 9, 9]])
+def test_bad_card_parts_are_ignored(runs):
+    assert snap([e(1, "abc123", tag="a", role="link", card_runs=runs)]).nodes[0].card_runs == ()
+
+
+@pytest.mark.parametrize("title,summary,stamp", [
+    ("عنوان المقال", "هذه خلاصة كاملة.", "منذ ساعتين"),
+    ("כותרת", "סוף משפט.", "לפני 4 דקות"),
+    ("Heading", "The price is 3.25.", "2 hours ago"),
+])
+def test_feed_summary_period_and_read_only_projection(title, summary, stamp):
+    from belljar_web.session_output import Extract, card_view, extract_snapshot
+
+    fields = [title, summary, stamp]
+    name = " ".join(fields)
+    snapshot = snap([e(1, name, tag="a", role="link", card_runs=[len(s.replace(" ", "")) for s in fields])])
+    display = card_view(snapshot)
+    assert display.nodes[0].name == " | ".join(fields)
+    assert snapshot.nodes[0].name == name
+    assert " | ".join(fields) in extract_snapshot(snapshot, Extract(fields=["links"]), card_parts=True)["text"]
+    assert " | " not in extract_snapshot(snapshot, Extract(fields=["links"]))["text"]

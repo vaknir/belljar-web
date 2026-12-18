@@ -50,6 +50,7 @@ def profile(
     prompt=False,
     payment=False,
     text_only=False,
+    research_skill=None,
 ):
     if name not in PROFILES:
         raise ValueError("Unknown profile")
@@ -82,6 +83,9 @@ def profile(
     ]:
         if enabled:
             env[key] = "1"
+    # Set guidance in newly generated configurations only. Old entries keep their current behavior.
+    if research_skill is not None or name != "basic":
+        env[config.RESEARCH_SKILL] = "0" if research_skill is False else "1"
     config.load(env)
     return env
 
@@ -110,6 +114,9 @@ def entry(name, env):
     }
     if name in ("vscode", "claude"):
         options["type"] = "stdio"
+    # Older releases reject even BELLJAR_DNS=system.
+    if options["env"].get(config.DNS) == "system":
+        del options["env"][config.DNS]
     return options
 
 
@@ -129,6 +136,40 @@ def _read(path):
     if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid():
         raise ValueError(f"Expected a regular file owned by this user at {path}")
     return path.read_bytes()
+
+
+def managed_dns(names=None, *, configured_only=False):
+    receipt = json.loads(_read(runtime.HOME / "clients.json") or b"{}", object_pairs_hook=_pairs)
+    selected = (detected() if "all" in names else names) if names else receipt
+    values = set()
+    for name in selected:
+        if name in receipt:
+            saved = receipt[name]["written"]["env"]
+            if configured_only and config.DNS not in saved:
+                continue
+            value = saved.get(config.DNS, "system")
+            if not isinstance(value, str):
+                raise ValueError("Invalid managed DNS setting")
+            value = value.strip()
+            config.load({config.DNS: value})
+            values.add(value)
+    return values
+
+
+def preparation_dns(names=None, explicit=None):
+    from ..doh import endpoint
+
+    if explicit is None:
+        explicit = os.environ.get(config.DNS)
+    if explicit is None:
+        values = managed_dns(names)
+        if len(values) > 1:
+            raise ValueError("Managed clients have different resolvers. Specify --dns explicitly.")
+        values.discard("system")
+        return next(iter(values), None)
+    value = explicit.strip()
+    endpoint(value)
+    return value
 
 
 def _plan(name, receipt, env, replace):
@@ -167,6 +208,11 @@ def _plan(name, receipt, env, replace):
         desired = managed["original"]
         del receipt[name]
     else:
+        if managed and config.DNS not in env:
+            saved = managed["written"]["env"].get(config.DNS)
+            if saved is not None:
+                env = {**env, config.DNS: saved.strip()}
+                config.load(env)
         desired = entry(name, env)
         if desired == current:
             return None

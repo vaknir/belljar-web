@@ -478,3 +478,116 @@ async def test_a_public_ipv6_literal_is_dialled(wire):
     error = await attempt(f'http://[{PUBLIC_V6}]/')   # the recorder does not connect an IPv6 socket
     assert not isinstance(error, Blocked)
     assert wire.dials == [(PUBLIC_V6, 80)]
+
+
+@pytest.mark.parametrize('address', ['198.18.0.0', '198.18.128.9', '198.18.128.16', '198.19.255.255'])
+async def test_fake_ip_dns_hint_only_for_resolved_addresses(wire, address, monkeypatch):
+    monkeypatch.setenv('HTTPS_PROXY', 'http://127.0.0.1:8080')
+    wire.names['public.example'] = [address]
+    error = await attempt('https://public.example/private?value=secret')
+    assert isinstance(error, network.SyntheticDNSBlocked)
+    assert 'fake-IP DNS' in str(error) and 'real public DNS' in str(error)
+    assert 'public.example' not in str(error) and 'secret' not in str(error)
+    for host in [address, f'[::ffff:{address}]']:
+        error = await attempt(f'https://{host}/')
+        assert isinstance(error, Blocked) and 'fake-IP' not in str(error)
+    with pytest.raises(network.RefusedAddress):
+        network.public_socket((socket.AF_INET, socket.SOCK_STREAM, 6, '', (address, 443)))
+    assert wire.dials == []
+
+
+@pytest.mark.parametrize('other', [PUBLIC, '127.0.0.1', '169.254.169.254', '::1', '10.0.0.1'])
+@pytest.mark.parametrize('reverse', [True, False])
+async def test_mixed_synthetic_dns_is_never_a_proxy_exception(wire, other, reverse):
+    answers = [other, '198.18.128.9']
+    wire.names['public.example'] = answers[::-1] if reverse else answers
+    error = await attempt(START)
+    assert isinstance(error, Blocked) and 'fake-IP' not in str(error)
+    assert wire.dials == []
+
+
+@pytest.mark.parametrize('host', ['198.19.0.1', 'synthetic.example'])
+async def test_synthetic_redirect_never_dials_second_hop(wire, host):
+    wire.names['synthetic.example'] = ['198.18.128.9', '198.19.0.1']
+    wire.redirect(f'https://{host}/')
+    error = await attempt(START)
+    assert isinstance(error, Blocked)
+    assert isinstance(error, network.SyntheticDNSBlocked) == (host == 'synthetic.example')
+    assert wire.dials == [(PUBLIC, 80)]
+
+
+async def test_synthetic_answers_block_reader_feed_and_tunnel(wire, monkeypatch, tmp_path):
+    import runpy
+    from dataclasses import replace
+    from pathlib import Path
+
+    from belljar_web import online
+
+    monkeypatch.setattr(server, 'SETTINGS', replace(server.SETTINGS, reader=True))
+    wire.names['public.example'] = ['198.18.128.9']
+    wire.names['raw.githubusercontent.com'] = ['198.18.128.16']
+    url = 'https://public.example/'
+    for result in [await server.fetch(url, render=False), await server.research(url)]:
+        assert result['status'] == 'blocked'
+        assert 'fake-IP DNS' in result['reason']
+    with pytest.raises(network.SyntheticDNSBlocked):
+        await online.open_public_connection('public.example', 443)
+    script = runpy.run_path(str(Path(__file__).parents[1] / 'scripts/update-feeds.py'))
+    update = script['update_retire']
+    monkeypatch.setitem(update.__globals__, 'STATE', tmp_path)
+    feed = tmp_path / 'retire-feed.json'
+    feed.write_text('last good feed')
+    with pytest.raises(network.SyntheticDNSBlocked):
+        await update()
+    assert feed.read_text() == 'last good feed'
+    assert wire.dials == []
+    wire.names['public.example'] = [PUBLIC]
+    wire.page('<p>restored</p>')
+    assert 'restored' in (await network.fetch(START))[1]
+    assert wire.dials == [(PUBLIC, 80)]
+
+
+def test_retire_command_reports_synthetic_dns_without_traceback(monkeypatch):
+    import runpy
+    import sys
+    from pathlib import Path
+
+    async def synthetic(self, host, port, **kwargs):
+        assert host == 'raw.githubusercontent.com'
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('198.18.128.9', port))]
+
+    script = Path(__file__).parents[1] / 'scripts/update-feeds.py'
+    monkeypatch.setattr(asyncio.BaseEventLoop, 'getaddrinfo', synthetic)
+    monkeypatch.setattr(sys, 'argv', [str(script), 'retire'])
+    with pytest.raises(SystemExit) as error:
+        runpy.run_path(str(script), run_name='__main__')
+    assert str(error.value.code) == f"Feed update blocked. {network.SyntheticDNSBlocked()}"
+
+
+@pytest.mark.parametrize('unsafe', ['127.0.0.1', '198.18.0.4', '169.254.169.254', '::1'])
+async def test_doh_redirect_checks_the_new_answer(wire, monkeypatch, unsafe):
+    from belljar_web import config, doh
+
+    monkeypatch.setenv(config.DNS, 'google')
+    config.reset()
+    answers = iter([[PUBLIC], [PUBLIC, unsafe]])
+
+    async def resolve(host, target):
+        assert host == 'public.example'
+        return next(answers)
+
+    monkeypatch.setattr(doh, 'resolve', resolve)
+    wire.redirect('https://public.example/next')
+    assert isinstance(await attempt(START), Blocked)
+    assert wire.lookups == []
+    assert wire.dials == [(PUBLIC, 80)]
+
+
+async def test_invalid_proxy_exception_blocks_before_network(wire, monkeypatch):
+    from belljar_web import config
+
+    monkeypatch.setenv('BELLJAR_ALLOWED_PROXY_CIDRS', '198.18.0.0/15')
+    config.reset()
+    with pytest.raises(config.ConfigError, match='unknown setting'):
+        await network.fetch(START)
+    assert not wire.dials and not wire.lookups
