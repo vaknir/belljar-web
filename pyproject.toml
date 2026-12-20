@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling==1.30.0"]
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [project]
@@ -22,7 +22,7 @@ classifiers = [
     "Operating System :: POSIX :: Linux",
     "Topic :: Internet :: WWW/HTTP :: Browsers",
 ]
-dependencies = ["httpcore2[asyncio,http2]==2.16.2", "dnspython==2.9.2", "fastmcp==4.2.10", "aiohttp==3.14.5", "beautifulsoup4==4.15.0", "markdownify==1.2.3", "cryptography==50.0.2", "tomlkit==0.13.3"]
+dependencies = ["httpcore2[asyncio,http2]==2.18.1", "dnspython==2.9.2", "fastmcp==4.2.10", "aiohttp==3.14.5", "beautifulsoup4==4.15.0", "markdownify==1.2.4", "cryptography==51.0.1", "tomlkit==0.15.3"]
 
 [project.urls]
 Source = "https://github.com/vaknir/belljar-web"
