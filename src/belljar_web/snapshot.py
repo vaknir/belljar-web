@@ -58,6 +58,7 @@ DELTA_FALLBACKS = ("navigation", "url_change", "no_baseline", "large_change", "d
 OVERLAY_ROLES = frozenset({"dialog", "alertdialog", "listbox"})
 LAYOUT_DEGRADED = frozenset({"no_cdp", "timeout", "size", "drift", "no_document", "no_body", "error"})
 MAX_GROUPS = 40
+MAX_TABLE_COLS = 64
 MAX_ROWS = 20           # rows shown per folded list
 ROW_TEXT_CHARS = 300    # the text of one row
 NAME_CHARS = 500        # a node's name as it is stored: the container's cap (snapshot_v2.cjs NAME_CHARS)
@@ -164,6 +165,7 @@ class Node:
     # Snapshot v3 layout marks (absent from v2): (list id, item) of a repeated card, inside the active overlay, and an
     # interactive element the layout shows is invisible. Presentation only: the guards read every node regardless.
     card: tuple[int, int] | None = None
+    cell: int | None = None
     overlay: bool = False
     layout_hidden: bool = False
     page_group: int | None = None
@@ -242,6 +244,8 @@ class Layout:
     overlay_role: str | None = None
     overlay_name: str = ""
     groups: tuple[tuple[int, int], ...] = ()
+    table_groups: tuple[int, ...] = ()
+    table_headers: tuple[tuple[int, tuple[str, ...]], ...] = ()
     pruned: int = 0
     degraded: str | None = None
 
@@ -568,6 +572,10 @@ def _layout_marks(raw: Mapping, layout: Layout | None, kind: str, frame: int) ->
         if items is None:
             _fail("node.cg: unknown list")
         out["card"] = (group, _int(card[1], "node.cg", 0, items - 1))
+    if raw.get("cell") is not None:
+        if out.get("card") is None or frame != 0:
+            _fail("node.cell requires a main-frame grouped node")
+        out["cell"] = _int(raw["cell"], "node.cell", 0, MAX_TABLE_COLS - 1)
     if raw.get("page_group") is not None:
         target = _int(raw["page_group"], "node.page_group", 0, MAX_GROUPS - 1)
         if kind != "e" or frame != 0 or target not in dict(layout.groups):
@@ -607,6 +615,8 @@ def _layout(raw: object) -> Layout | None:
     if not isinstance(groups_raw, list) or len(groups_raw) > MAX_GROUPS:
         _fail(f"layout.groups: expected at most {MAX_GROUPS}")
     groups: dict[int, int] = {}
+    table_groups: list[int] = []
+    table_headers: list[tuple[int, tuple[str, ...]]] = []
     for item in groups_raw:
         if not isinstance(item, dict):
             _fail("layout.groups: expected objects")
@@ -614,7 +624,18 @@ def _layout(raw: object) -> Layout | None:
         if group in groups:
             _fail("layout.groups: duplicate id")
         groups[group] = _int(item.get("items"), "layout.groups.items", 3, 100_000)
+        is_table = _opt_bool(item, "table")
+        if is_table:
+            table_groups.append(group)
+            raw_headers = item.get("headers")
+            if raw_headers is not None:
+                if not isinstance(raw_headers, list) or len(raw_headers) > MAX_TABLE_COLS:
+                    _fail("layout.groups.headers: invalid list")
+                cleaned = tuple(clean_text(h, 60) if isinstance(h, str) else "" for h in raw_headers)
+                if any(cleaned):
+                    table_headers.append((group, cleaned))
     return Layout(overlay_role=role, overlay_name=name, groups=tuple(groups.items()),
+                  table_groups=tuple(table_groups), table_headers=tuple(table_headers),
                   pruned=_int(raw.get("pruned", 0), "layout.pruned", 0, 10**6), degraded=degraded)
 
 

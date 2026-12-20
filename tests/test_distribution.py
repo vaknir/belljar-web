@@ -29,7 +29,7 @@ def test_packaging_is_explicit():
     assert {"belljar", "belljar-web-mcp", "belljar-web"} <= set(
         meta["project"]["scripts"]
     )
-    assert meta["project"]["version"] == "1.4.0"
+    assert meta["project"]["version"] == "1.5.0"
     assert meta["tool"]["hatch"]["build"]["targets"]["sdist"]["include"]
 
 
@@ -205,7 +205,7 @@ def test_cli_runs_from_any_directory(tmp_path):
         capture_output=True,
         cwd=tmp_path,
     )
-    assert result.returncode == 0 and "1.4.0" in result.stdout
+    assert result.returncode == 0 and "1.5.0" in result.stdout
 
 
 def test_uninstall_defaults_to_managed_clients(modules):

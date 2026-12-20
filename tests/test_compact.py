@@ -401,3 +401,94 @@ def test_table_navigation_requires_one_associated_control():
     assert '[e10]' not in chosen['text'] and '[e11]' in chosen['text']
     ambiguous = render(rows + [dict(control, page_group=0), pager])
     assert ambiguous['pagination_ambiguous'] and '[e11]' not in ambiguous['text'] and '[e10]' not in ambiguous['text']
+
+
+def test_semantic_table_merges_nested_links_and_supports_column_projection_and_coverage():
+    import pytest
+
+    from belljar_web.session_output import Extract, extract_snapshot
+    from belljar_web.snapshot import validate_snapshot
+
+    with pytest.raises(ValueError, match="Use columns with table alone"):
+        Extract(fields=["text"], columns=["Symbol"])
+
+    nodes = [
+        {**fx.node('e1', 'a', 'link', 'JUNS', href='/symbols/NASDAQ-JUNS/'), 'cg': [0, 0], 'cell': 0},
+        {**fx.text('t2', 'Jupiter Neurosciences'), 'tag': 'div', 'cg': [0, 0], 'cell': 0},
+        {**fx.text('t3', '+219.68%'), 'tag': 'span', 'cg': [0, 0], 'cell': 1},
+        {**fx.text('t4', '3.20 USD'), 'tag': 'span', 'cg': [0, 0], 'cell': 2},
+        {**fx.node('e5', 'a', 'link', 'ACME', href='/symbols/NYSE-ACME/'), 'cg': [0, 1], 'cell': 0},
+        {**fx.text('t6', '+45.10%'), 'tag': 'span', 'cg': [0, 1], 'cell': 1},
+        {**fx.text('t7', '12.50 USD'), 'tag': 'span', 'cg': [0, 1], 'cell': 2},
+        {**fx.node('e8', 'a', 'link', 'ZETA', href='/symbols/NYSE-ZETA/'), 'cg': [0, 2], 'cell': 0},
+        {**fx.text('t9', '+18.40%'), 'tag': 'span', 'cg': [0, 2], 'cell': 1},
+        {**fx.text('t10', '8.15 USD'), 'tag': 'span', 'cg': [0, 2], 'cell': 2},
+    ]
+    raw = fx.v3(nodes, fx.PLAIN_URL, groups=[{'id': 0, 'items': 3, 'table': True, 'headers': ['Symbol', 'Change %', 'Price']}])
+    snap = validate_snapshot(raw)
+    full = extract_snapshot(snap, Extract(fields=['table']))
+    assert full['layout'] == 'table'
+    assert full['table_headers'] == ['Symbol', 'Change %', 'Price']
+    assert full['captured_rows'] == 3 and full['total_rows'] == 3 and full['coverage'] == 'complete'
+    assert 'Symbol | Change % | Price' in full['text']
+    assert 'JUNS · Jupiter Neurosciences | +219.68% | 3.20 USD' in full['text']
+    assert '[e1]' not in full['text'] and '/symbols/' not in full['text']
+
+    projected = extract_snapshot(snap, Extract(fields=['table'], columns=['Symbol', 'Price']))
+    assert projected['table_headers'] == ['Symbol', 'Price']
+    assert 'JUNS · Jupiter Neurosciences | 3.20 USD' in projected['text']
+    assert '+219.68%' not in projected['text']
+
+    partial_raw = fx.v3(nodes, fx.PLAIN_URL, groups=[{'id': 0, 'items': 10, 'table': True, 'headers': ['Symbol', 'Change %', 'Price']}])
+    partial = extract_snapshot(validate_snapshot(partial_raw), Extract(fields=['table']))
+    assert partial['captured_rows'] == 3 and partial['total_rows'] == 10 and partial['coverage'] == 'partial'
+
+
+def test_article_projection_skips_nav_and_formats_clean_markdown_without_refs():
+    import pytest
+
+    from belljar_web.session_output import Extract, extract_snapshot
+    from belljar_web.snapshot import validate_snapshot
+
+    with pytest.raises(ValueError, match="use article alone"):
+        Extract(fields=["text", "article"])
+
+    nodes = [
+        fx.node('e1', 'a', 'link', 'Home', href='/'),
+        fx.text('t2', 'Nav item'),
+        {**fx.text('t3', 'Quarterly Report'), 'role': 'heading', 'state': {'level': 1}},
+        fx.text('t4', 'Revenue rose 24% year over year.'),
+        {**fx.text('t5', 'Outlook'), 'role': 'heading', 'state': {'level': 2}},
+        fx.text('t6', 'Guidance remains unchanged.'),
+    ]
+    snap = validate_snapshot(fx.v3(nodes, fx.PLAIN_URL))
+    out = extract_snapshot(snap, Extract(fields=['article']))
+    assert out['layout'] == 'article'
+    assert out['rows'] == 4
+    assert '# Quarterly Report' in out['text']
+    assert '## Outlook' in out['text']
+    assert 'Revenue rose 24% year over year.' in out['text']
+    assert 'Nav item' not in out['text'] and '[t3]' not in out['text'] and 'Home' not in out['text']
+
+
+def test_missing_cells_unknown_columns_and_header_scrubbing():
+    from belljar_web.secret_scrub import SecretScrubber, scrub_snapshot
+    from belljar_web.session_output import Extract, extract_snapshot
+    from belljar_web.snapshot import validate_snapshot
+
+    nodes = [{**fx.text(f't{2*i+j+1}', value), 'tag': 'td', 'cg': [0, i], 'cell': j}
+             for i in range(3) for j, value in enumerate([f'item{i}', f'price{i}'])
+             if i != 2 or j == 0]
+    group = {'id': 0, 'items': 3, 'table': True, 'headers': ['ItemName', 'Price']}
+    snap = validate_snapshot(fx.v3(nodes, fx.PLAIN_URL, groups=[group]))
+    prices = extract_snapshot(snap, Extract(fields=['table'], columns=['Price']))
+    assert prices['rows'] == prices['captured_rows'] == 2
+    assert prices['coverage'] == 'partial' and prices['total_rows'] == 3
+    assert 'item' not in prices['text']
+    for columns in (['Unknown'], ['Price', 'Unknown'], ['Price', 'price']):
+        result = extract_snapshot(snap, Extract(fields=['table'], columns=columns))
+        assert result['columns_unavailable'] and result['rows'] == 0
+        assert 'price0' not in result['text'] and 'item0' not in result['text']
+    scrubber = SecretScrubber()
+    scrubber.add('ItemName')
+    assert 'ItemName' not in str(scrub_snapshot(snap, scrubber).layout.table_headers)

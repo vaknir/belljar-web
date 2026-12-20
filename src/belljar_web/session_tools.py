@@ -1264,6 +1264,7 @@ class SessionService:
             if kind in {"http_error", "rate_limited"}:
                 return self._base("blocked", reason="site_refused" if kind == "http_error" else "rate_limited",
                                   http_status=exc.frame.get("http_status"),
+                                  refusal=exc.frame.get("refusal", "unspecified"),
                                   guidance="Navigation refused before extraction. Stop here. Do not retry via another tool.")
             return self._base("unavailable", reason="open_failed", error_kind=kind)
         except SessionBudgetExhausted as exc:

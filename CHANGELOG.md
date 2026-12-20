@@ -5,6 +5,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-20
+
+- Read semantic tables by column name. Coverage reports how many observed rows contain the requested cells. Truncated snapshots remain partial.
+- Read articles as headings and prose from the saved snapshot, skipping navigation before the first main heading.
+- Classify initial HTTP refusals without returning raw headers or page content.
+
 ## [1.4.0] - 2026-12-18
 
 - New Optimized, Reader and Advanced setups include research guidance by default. Use `--no-research-skill` to opt out.

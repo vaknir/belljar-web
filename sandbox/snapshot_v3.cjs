@@ -25,6 +25,7 @@ const v2 = require('./snapshot_v2.cjs');
 const CAPTURE_MS = 3000;          // both CDP calls together; the action cap is 25 s
 const MAX_DOM_NODES = 250_000;    // a larger main document is not analysed
 const MAX_GROUPS = 40;
+const MAX_TABLE_COLS = 64;
 const MIN_ITEMS = 3;
 const MAX_DRIFT = 0.1;            // more than 10% of joined nodes with another tag: the page changed, analyse nothing
 const MAX_ANCESTORS = 40;
@@ -348,8 +349,119 @@ function findOverlay(D, axByBackend) {
 // Repeated cards
 // ---------------------------------------------------------------------------------------------
 
+const CELL_ROLES = new Set(['cell', 'gridcell']);
+const HEADER_CELL_ROLES = new Set(['columnheader', 'rowheader']);
+const TABLE_ROLES = new Set(['table', 'grid', 'treegrid']);
+const ROWGROUP_ROLES = new Set(['rowgroup']);
+
+function isTableRow(D, i) {
+  const tag = D.tagOf(i);
+  if (tag === 'tr') return true;
+  const role = String(D.attrs(i).role || '').toLowerCase().trim();
+  return role === 'row';
+}
+
+function rowCells(D, i) {
+  const kids = D.children[i].filter(D.isElement);
+  const cells = [], headers = [];
+  for (const k of kids) {
+    const tag = D.tagOf(k);
+    const role = String(D.attrs(k).role || '').toLowerCase().trim();
+    if (tag === 'td' || CELL_ROLES.has(role)) cells.push(k);
+    else if (tag === 'th' || HEADER_CELL_ROLES.has(role)) headers.push(k);
+  }
+  const members = new Set([...cells, ...headers]);
+  return {cells, headers, all: kids.filter(k => members.has(k))};
+}
+
+function elementText(D, root) {
+  for (let i = D.parent[root], depth = 0; i >= 0 && D.isElement(i); i = D.parent[i]) {
+    const attrs = D.attrs(i);
+    if (++depth > MAX_ANCESTORS || 'hidden' in attrs || 'inert' in attrs ||
+        String(attrs['aria-hidden']).toLowerCase() === 'true' || 'contenteditable' in attrs) return '';
+  }
+  const out = [];
+  const stack = [root];
+  let steps = 0;
+  while (stack.length && steps < 200) {
+    steps++;
+    const i = stack.pop();
+    if (D.type[i] === 3) {
+      // Only painted text is evidence. Never fall back to attributes or hidden labels.
+      const l = D.layoutOf.get(i);
+      const box = D.bounds(l);
+      if (l === undefined || !box || box[2] <= 1 || box[3] <= 1 ||
+          D.textOpacity(l) < 0.05 || boxHidden(D, D.parent[i], box)) continue;
+      const s = D.valueOf(i).replace(/\s+/g, ' ').trim();
+      if (s) out.push(s);
+      continue;
+    }
+    if (!D.isElement(i)) continue;
+    const tag = D.tagOf(i);
+    const attrs = D.attrs(i);
+    if (['script','style','noscript','textarea','select','input','template'].includes(tag) ||
+        'hidden' in attrs || 'inert' in attrs || String(attrs['aria-hidden']).toLowerCase() === 'true' ||
+        'contenteditable' in attrs || effectiveOpacity(D, i) < 0.05) continue;
+    const kids = D.children[i];
+    for (let k = kids.length - 1; k >= 0; k--) stack.push(kids[k]);
+  }
+  return out.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+function tableAncestor(D, rowEl) {
+  let p = D.parent[rowEl];
+  for (let hops = 0; hops < 2 && p >= 0; hops++, p = D.parent[p]) {
+    const tag = D.tagOf(p);
+    const role = String(D.attrs(p).role || '').toLowerCase().trim();
+    if (tag === 'table' || TABLE_ROLES.has(role)) return p;
+    if (tag !== 'tbody' && tag !== 'thead' && tag !== 'tfoot' && !ROWGROUP_ROLES.has(role)) break;
+  }
+  return -1;
+}
+
+function simpleCells(D, cells) {
+  return cells.length <= MAX_TABLE_COLS && cells.every((cell, i) => {
+    const a = D.attrs(cell);
+    return ['colspan','rowspan','aria-colspan','aria-rowspan'].every(k => !(k in a) || a[k] === '1') &&
+      (!('aria-colindex' in a) || Number(a['aria-colindex']) === i + 1);
+  });
+}
+
+function tableHeaders(D, tableEl, redact) {
+  if (tableEl < 0) return [];
+  const queue = [tableEl];
+  let steps = 0;
+  while (queue.length && steps < 80) {
+    steps++;
+    const cur = queue.shift();
+    for (const k of D.children[cur]) {
+      if (!D.isElement(k)) continue;
+      const tag = D.tagOf(k);
+      const role = String(D.attrs(k).role || '').toLowerCase().trim();
+      if (isTableRow(D, k)) {
+        const {cells, headers} = rowCells(D, k);
+        if (headers.length && !cells.length) {
+          if (!simpleCells(D, headers)) return [];
+          return headers.map(h => {
+            const label = elementText(D, h);
+            return String(redact(label)).replace(/\s+/g, ' ').trim().slice(0, 60);
+          });
+        }
+        continue;
+      }
+      if (tag === 'thead' || tag === 'tbody' || ROWGROUP_ROLES.has(role)) queue.push(k);
+    }
+  }
+  return [];
+}
+
 function skeleton(D, i) {
   const a = D.attrs(i);
+  if (isTableRow(D, i)) {
+    const {cells, headers} = rowCells(D, i);
+    if (cells.length) return `row|${D.tagOf(i)}|${a.role || ''}|data:${cells.length + headers.length}`;
+    if (headers.length) return `row|${D.tagOf(i)}|${a.role || ''}|hdr:${headers.length}`;
+  }
   const kids = D.children[i].filter(D.isElement);
   const level1 = new Set(kids.map(D.tagOf));
   const level2 = new Set();
@@ -464,21 +576,56 @@ function annotate(snapshot, paths, dom, ax, {redact = value => value, framePaths
     if (inside) overlayOut = {role: overlay.kind, name: String(redact(String(overlay.name))).slice(0, 200)};
     else for (const {index} of joined) delete snapshot.nodes[index].ov;
   }
-  // 3. Cards.
+  // 3. Cards & semantic tables.
+  const domOfIndex = new Map(joined.map(({index, i}) => [index, i]));
   const groups = findGroups(D, joined.filter(j => !drop.has(j.index)).map(({index, path}) => ({index, path})));
+  const tableGroups = new Map();
   const groupsOut = groups.map((g, id) => {
     for (const [index, item] of g.members) snapshot.nodes[index].cg = [id, item];
-    return {id, items: Math.min(g.items.length, 100_000)};
+    const isTable = g.items.every(i => isTableRow(D, i) && rowCells(D, i).cells.length > 0);
+    const out = {id, items: Math.min(g.items.length, 100_000)};
+    if (isTable) {
+      out.table = true;
+      const cellIndexByRow = g.items.map(rowEl => {
+        const list = rowCells(D, rowEl).all.slice(0, MAX_TABLE_COLS);
+        return new Map(list.map((cellEl, col) => [cellEl, col]));
+      });
+      for (const [index, item] of g.members) {
+        const cellMap = cellIndexByRow[item];
+        const rowEl = g.items[item];
+        let at = domOfIndex.get(index);
+        for (let hops = 0; hops < MAX_ANCESTORS && at !== undefined && at >= 0 && at !== rowEl; hops++) {
+          if (cellMap.has(at)) {snapshot.nodes[index].cell = cellMap.get(at); break;}
+          at = D.parent[at];
+        }
+      }
+      const tbl = tableAncestor(D, g.items[0]);
+      if (tbl >= 0) {
+        tableGroups.set(tbl, tableGroups.has(tbl) ? null : id);
+        const hdrs = tableHeaders(D, tbl, redact);
+        if (hdrs.some(Boolean) && g.items.every(i => {
+          const all = rowCells(D, i).all;
+          return all.length === hdrs.length && simpleCells(D, all);
+        })) out.headers = hdrs;
+      }
+    }
+    return out;
   });
+  // A visible irregular row or another rowgroup can fall outside the
+  // repeated pattern. Count it even when none of its cells were captured.
+  if (tableGroups.size) {
+    const counts = new Map();
+    for (let i = 0; i < D.n; i++) {
+      if (!D.isElement(i) || !isTableRow(D, i)) continue;
+      const id = tableGroups.get(tableAncestor(D, i));
+      if (id == null || !rowCells(D, i).cells.length) continue;
+      const box = D.bounds(D.layoutOf.get(i));
+      if (box && area(box) > 0 && !boxHidden(D, i, box)) counts.set(id, (counts.get(id) || 0) + 1);
+    }
+    for (const [id, count] of counts) groupsOut[id].items = Math.max(groupsOut[id].items, Math.min(count, 100_000));
+  }
   // Only expose a pager association, never the DOM id itself. Duplicate ids or
   // multiple groups under one table leave the association unknown.
-  const tableGroups = new Map();
-  groups.forEach((g, id) => {
-    if (!g.items.every(i => D.tagOf(i) === 'tr')) return;
-    let table = D.parent[g.items[0]];
-    if (D.tagOf(table) === 'tbody') table = D.parent[table];
-    if (D.tagOf(table) === 'table') tableGroups.set(table, tableGroups.has(table) ? null : id);
-  });
   if (tableGroups.size) {
     const ids = new Map();
     for (let i = 0; i < D.n; i++) {
@@ -532,8 +679,12 @@ async function collectGlassView(page, session, opts = {}) {
   const paths = new Map(), framePaths = new Map(), markerPaths = new Map();
   const snapshot = await v2.collectSnapshot(page, {...opts, paths, framePaths, markerPaths});
   try {
-    // Cost first, before a single CDP call: a page v2 already had to cut, or one with very many elements, is not analysed.
-    if (snapshot.limited_by || snapshot.omitted) throw new Degraded('size');
+    // A node-clipped table can still be annotated within the same CDP limits.
+    // Never extend the captured node set or clear its truncation flags.
+    if ((snapshot.limited_by || snapshot.omitted) &&
+        !(snapshot.limited_by === 'nodes' && snapshot.truncated &&
+          snapshot.nodes.some(n => n.tag === 'td' || n.role === 'cell' || n.role === 'gridcell')))
+      throw new Degraded('size');
     const cdp = session && typeof session.cdp === 'function' ? await session.cdp() : null;
     if (!cdp) throw new Degraded('no_cdp');
     // Every node the renderer holds (text, closed shadow trees and other frames included): counted by Blink, out of the
@@ -545,7 +696,7 @@ async function collectGlassView(page, session, opts = {}) {
     snapshot.layout = annotate(snapshot, paths, dom, ax, {redact, framePaths, markerPaths});
   } catch (error) {
     // The v2 snapshot stands as it is; nothing above has touched it unless annotate() returned.
-    for (const node of snapshot.nodes) {delete node.lh; delete node.ov; delete node.cg; delete node.page_group;}
+    for (const node of snapshot.nodes) {delete node.lh; delete node.ov; delete node.cg; delete node.cell; delete node.page_group;}
     snapshot.layout = {engine: 'v3', overlay: null, groups: [], pruned: 0,
       degraded: error instanceof Degraded ? error.kind : 'error'};
   }

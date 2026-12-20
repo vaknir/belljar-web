@@ -596,11 +596,17 @@ async def test_open_failure_mapping(harness):
                                  ('timeout', 'unavailable', 'open_failed')):
         service, container = harness()
         container.open_override = {'op': 'session_opened', 'outcome': 'failed', 'error_kind': kind, 'http_status': 403,
+                                   **({'refusal': 'plain_text'} if kind == 'http_error' else {}),
                                    'navigated': False, 'challenge': False, 'url': URL,
                                    'snapshot': {'title': '', 'url': '', 'nodes': [], 'truncated': False, 'omitted': 0},
                                    'network': {'requests': 1}}
         result = await service.open(URL)
         assert (result['status'], result['reason']) == (status, reason)
+        assert result.get('refusal') == {'http_error': 'plain_text', 'rate_limited': 'unspecified'}.get(kind)
+        from belljar_web.session import ProtocolViolation, validate_frame
+        for bad in ('alice@example.invalid', ['html'], {'raw': 'header'}):
+            with pytest.raises(ProtocolViolation):
+                validate_frame(dict(container.open_override, refusal=bad))
         assert service.manager.session is None
 
 
