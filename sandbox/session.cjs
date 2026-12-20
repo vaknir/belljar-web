@@ -247,6 +247,21 @@ function startSession(ctx, frame, overrides = {}) {
   return {onFrame: f => s.onFrame(f).catch(protocolError), onEof: () => s.shutdown(0), session: s};
 }
 
+// Only report a fixed category for failed initial navigation. Never export header
+// values, request metadata, body text or a guessed reason for a site's decision.
+function refusalCategory(response) {
+  try {
+    const h = response.headers();
+    if (h['cf-mitigated'] === 'challenge' || ['captcha', 'challenge'].includes(h['x-amzn-waf-action']))
+      return 'challenge';
+    if (h['www-authenticate']) return 'auth_requested';
+    const mime = (h['content-type'] || '').split(';', 1)[0].trim().toLowerCase();
+    if (mime === 'text/plain') return 'plain_text';
+    if (mime === 'text/html' || mime === 'application/xhtml+xml') return 'html';
+  } catch {} // Diagnosis must never change the outcome or initiate another request.
+  return 'unspecified';
+}
+
 class Session {
   constructor(ctx, params, hooks) {
     this.ctx = ctx; this.params = params; this.hooks = hooks;
@@ -620,7 +635,7 @@ class Session {
     // Only classify already refused third-party frame posts. No additional request grants.
     if (this.params.researchOnly) guards.armCommitGuard(this, false, {postOnly:true, backgroundOk:true});
     const {params, network} = this;
-    let outcome = 'done', kind;
+    let outcome = 'done', kind, refusal;
     try {
       this.phase = 'navigation';
       let response;
@@ -638,6 +653,7 @@ class Session {
       const status = response ? response.status() : 0;
       this.httpStatus = status;
       if (status >= 400 || status === 0) {
+        if (status >= 400 && status < 600) refusal = refusalCategory(response);
         outcome = 'failed'; kind = status === 429 ? 'rate_limited' : 'http_error';
       } else {
         this.phase = 'readiness';
@@ -664,6 +680,7 @@ class Session {
     const extra = outcome === 'failed' ? {outcome, error_kind: kind, phase: this.phase} : {};
     // A renderer can stop servicing evaluations after load. Never reuse its
     // references or leave it running while the host waits for its frame.
+    if (refusal) extra.refusal = refusal;
     const text = await withCap(this.resultFrame('session_opened',
       params.researchOnly ? this.withWindowExtras(extra) : extra), 6000);
     await this.write(text);
@@ -773,5 +790,5 @@ class Session {
   }
 }
 
-module.exports = {startSession, hooks, placeholderHooks, validateStart, capFrame, routeVerdict, standingRule, newNetwork, errorKind,
+module.exports = {refusalCategory, startSession, hooks, placeholderHooks, validateStart, capFrame, routeVerdict, standingRule, newNetwork, errorKind,
   FRAME_CAP, CEILINGS, HANDOFF_WALL_CEILING_MS, ACTION_CAP_MS, WALL_GRACE_MS, Session, PROTOCOL_VERSION, CAPABILITIES};

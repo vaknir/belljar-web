@@ -822,3 +822,14 @@ test('invalid session cannot prewarm the display or the driver', () => {
   assert.throws(() => session.startSession(ctx, {...good(), v: 0}));
   assert.equal(touched, false);
 });
+
+test('refusal categories never echo untrusted headers or read the body', () => {
+  const classify = headers => session.refusalCategory({headers: () => headers});
+  assert.equal(classify({'content-type': 'text/plain; charset=utf-8'}), 'plain_text');
+  assert.equal(classify({'content-type': 'text/html'}), 'html');
+  assert.equal(classify({'www-authenticate': 'Basic realm=private'}), 'auth_requested');
+  assert.equal(classify({'cf-mitigated': 'challenge'}), 'challenge');
+  assert.equal(classify({'x-amzn-waf-action': 'captcha'}), 'challenge');
+  assert.equal(classify({'content-type': 'private', 'set-cookie': 'secret'}), 'unspecified');
+  assert.equal(session.refusalCategory({}), 'unspecified');
+});

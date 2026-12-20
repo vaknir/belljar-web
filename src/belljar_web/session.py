@@ -389,7 +389,8 @@ SCHEMAS = {
                                   and all(f in ('username', 'password') for f in v) and len(set(v)) == len(v), False)},
     'hv_stopped': {'hid': (_hid, True), 'why': (lambda v: v in {'stop', 'start_failed'}, True),
                    'summary': (_hv_summary, True)},
-    'session_opened': {**_RESULT},
+    'session_opened': {**_RESULT, 'refusal': (lambda v: isinstance(v, str) and v in (
+        'challenge', 'auth_requested', 'plain_text', 'html', 'unspecified'), False)},
     'act_result': {'seq': (_is_int, True), **_RESULT},
     'session_closed': {'network': (_counters, True)},
     'budget_exhausted': {'kind': (lambda v: v in BUDGET_KINDS, True)},
