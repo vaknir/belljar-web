@@ -14,6 +14,7 @@ from .snapshot import (
     Snapshot,
     _is_heading,
     _wrap,
+    escape_text,
     full_row,
     render_node,
     view_nodes,
@@ -27,7 +28,7 @@ class Extract(BaseModel):
     """Select visible fields or use ["table"] alone for visible data rows with pagination. Match a literal substring ignoring case."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
-    fields: list[Literal["headings", "links", "buttons", "controls", "text", "results", "table"]] = Field(min_length=1, max_length=5)
+    fields: list[Literal["headings", "links", "buttons", "controls", "text", "results", "table", "article"]] = Field(min_length=1, max_length=5)
     refs: list[Annotated[str, Field(pattern=r"^[et][0-9]{1,10}$")]] = Field(
         default_factory=list, max_length=12, description="Expand stored labels for these visible refs, without a page request.")
     records: bool = Field(default=False, description="Return JSON lines with ref, role and full stored text for individual nodes.")
@@ -42,13 +43,17 @@ class Extract(BaseModel):
         default_factory=list, max_length=5, description="Also require one of these literal substrings, ignoring case.")
     limit: int = Field(default=10, ge=1, le=50)
     offset: int = Field(default=0, ge=0, lt=MAX_NODES)
+    columns: list[Annotated[str, Field(min_length=1, max_length=60)]] = Field(
+        default_factory=list, max_length=20, description="Optional column headers to include when fields=['table'].")
     include_links: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(
         default_factory=list, max_length=5, description="Also return the first visible link for each exact label, e.g. Next.")
 
     @model_validator(mode="after")
     def check_passages(self):
+        if self.columns and (self.fields != ["table"] or self.include_links or self.refs):
+            raise ValueError("Use columns with table alone.")
         if self.terms and (self.fields != ["text"] or self.contains or self.any_of or self.refs or self.records
-                           or self.from_heading or self.offset or self.include_links
+                           or self.from_heading or self.offset or self.include_links or self.columns
                            or any(not term.strip() for term in self.terms)):
             raise ValueError("Use terms with text alone, without other filters.")
         return self
@@ -58,6 +63,8 @@ class Extract(BaseModel):
     def standalone_results(cls, fields):
         if "table" in fields and len(fields) != 1:
             raise ValueError("use table alone")
+        if "article" in fields and len(fields) != 1:
+            raise ValueError("use article alone")
         if "results" in fields and len(fields) != 1 and sorted(fields) != ["results", "text"]:
             raise ValueError("use results alone, with include_links for navigation")
         return fields
@@ -106,13 +113,101 @@ def card_view(snapshot):
     return replace(snapshot, nodes=tuple(_card_view(n) for n in snapshot.nodes))
 
 
-def _matches(snapshot, visible, fields, groups, query, *, mark_lists=False):
+def _cell_piece(node):
+    """Compact scrubbed text of a single visible node inside a semantic table cell."""
+    if node.sensitive:
+        return "[redacted]"
+    clean = _without_value(node)
+    raw = ""
+    if clean.kind == "t":
+        raw = clean.text.strip()
+    elif clean.role in {"link", "button"} or clean.name or clean.own_text:
+        raw = (clean.name or clean.own_text).strip()
+    if not raw:
+        return ""
+    return escape_text(raw).replace("|", "/")
+
+
+def _table_rows(snapshot, visible, *, table_groups=frozenset(), header_map=None, wanted_columns=()):
+    header_map = header_map or {}
+    wanted = [c.casefold() for c in wanted_columns]
+    # Never infer rows across frame, layout group or card boundaries.
+    for (_, card), group_nodes in groupby(visible, key=lambda n: (n.frame, n.card)):
+        if card is None:
+            continue
+        nodes = list(group_nodes)
+        group_id = card[0]
+        semantic = group_id in table_groups or any(n.cell is not None for n in nodes)
+        if semantic:
+            by_col: dict[int, list[str]] = {}
+            unindexed: list[str] = []
+            for n in nodes:
+                piece = _cell_piece(n)
+                if not piece:
+                    continue
+                if n.cell is not None:
+                    bucket = by_col.setdefault(n.cell, [])
+                    if not bucket or bucket[-1] != piece:
+                        bucket.append(piece)
+                else:
+                    if not unindexed or unindexed[-1] != piece:
+                        unindexed.append(piece)
+            if not by_col and not unindexed:
+                continue
+            headers = header_map.get(group_id, ())
+            if by_col:
+                col_count = max(max(by_col) + 1, len(headers))
+                cells = [" · ".join(by_col.get(c, ())) for c in range(col_count)]
+                if wanted and headers:
+                    picked = [i for i, h in enumerate(headers) if h.casefold() in wanted]
+                    if picked:
+                        cells = [cells[i] if i < len(cells) else "" for i in picked]
+                if any(cells):
+                    yield " | ".join(cells)
+            elif unindexed and not wanted:
+                yield " | ".join(unindexed)
+            continue
+        # Legacy v3 fixtures: grouped text nodes tagged directly as <td>.
+        cells = [n for n in nodes if n.kind == "t" and n.tag == "td"]
+        if cells:
+            yield " | ".join(render_node(_without_value(n), page_url=snapshot.url, indent=False) for n in cells)
+
+
+def _article_lines(visible, *, skip_to_h1=True):
+    """Clean read-only prose and headings, skipping top nav chrome before the first H1."""
+    nodes = visible
+    if skip_to_h1:
+        h1 = next((i for i, n in enumerate(nodes)
+                   if n.kind == "t" and _is_heading(n) and dict(n.state).get("level") == 1), None)
+        if h1 is not None:
+            nodes = nodes[h1:]
+    prev = None
+    for node in nodes:
+        if node.kind != "t" or node.frame_host is not None or node.sensitive:
+            continue
+        raw = node.text.strip()
+        if not raw:
+            continue
+        text = escape_text(raw)
+        if _is_heading(node):
+            level = dict(node.state).get("level")
+            hashes = "#" * (level if type(level) is int and 1 <= level <= 6 else 2)
+            line = f"{hashes} {text}"
+        else:
+            line = text
+        if line == prev:
+            continue
+        prev = line
+        yield line
+
+
+def _matches(snapshot, visible, fields, groups, query, *, mark_lists=False, table_groups=frozenset(), header_map=None):
+    if "article" in fields:
+        yield from _article_lines(visible, skip_to_h1=not query.from_heading)
+        return
     if "table" in fields:
-        # Never infer rows across frame, layout group or card boundaries.
-        for _, nodes in groupby(visible, key=lambda n: (n.frame, n.card)):
-            cells = [n for n in nodes if n.kind == "t" and n.tag == "td" and n.card is not None]
-            if cells:
-                yield " | ".join(render_node(_without_value(n), page_url=snapshot.url, indent=False) for n in cells)
+        yield from _table_rows(snapshot, visible, table_groups=table_groups, header_map=header_map,
+                               wanted_columns=query.columns)
         return
     if "results" in fields:
         grouped = set()
@@ -200,16 +295,59 @@ def extract_snapshot(snapshot: Snapshot, query: Extract, *, groups: tuple[int, .
     links = []
     wanted = {label.casefold() for label in query.include_links}
     table = "table" in fields
+    if "article" in fields:
+        meta["layout"] = "article"
     pagers = set()
+    table_groups = frozenset(snapshot.layout.table_groups) if snapshot.layout else frozenset()
+    header_map = dict(snapshot.layout.table_headers) if snapshot.layout else {}
+    header_line = None
     if table:
         if query.from_heading:
             heading = query.from_heading.casefold()
             start = next((i for i, n in enumerate(visible) if _is_heading(n) and n.text.casefold() == heading), len(visible))
             visible = visible[start:]
         wanted.difference_update(("next", "previous"))
-        tables = {n.card[0] for n in visible if n.kind == "t" and n.tag == "td" and n.card is not None}
+        tables = {
+            n.card[0] for n in visible
+            if n.card is not None and (n.card[0] in table_groups or n.cell is not None or (n.kind == "t" and n.tag == "td"))
+        }
+        only = next(iter(tables)) if len(tables) == 1 else None
+        headers = header_map.get(only, ())
+        if query.columns:
+            names = [h.casefold() for h in headers]
+            wanted_names = [c.casefold() for c in query.columns]
+            if (only not in table_groups or len(set(wanted_names)) != len(wanted_names)
+                    or any(not name.strip() or names.count(name) != 1 for name in wanted_names)):
+                return {**meta, "columns_unavailable": True, "rows": 0,
+                        "text": _wrap(snapshot.url, [])}
+            selected = {names.index(name) for name in wanted_names}
+        else:
+            selected = set(range(len(headers)))
         if not tables:
             meta["table_unavailable"] = True
+        else:
+            meta["layout"] = "table"
+            # Count rows with evidence for every requested cell, independently
+            # of the page size. Missing and redacted values are never verified.
+            seen_cells = {}
+            for n in visible:
+                if n.card is None or n.card[0] not in tables or n.cell is None:
+                    continue
+                if not n.sensitive and _cell_piece(n):
+                    seen_cells.setdefault((n.frame, n.card), set()).add(n.cell)
+            group_sizes = dict(snapshot.layout.groups) if snapshot.layout else {}
+            total = sum(group_sizes.get(g, 0) for g in tables)
+            if total and only in table_groups and selected:
+                captured = sum(selected <= indices for indices in seen_cells.values())
+                meta.update(captured_rows=captured, total_rows=total,
+                            coverage="complete" if captured == total and not snapshot.truncated else "partial")
+            elif total:
+                meta.update(total_rows=total, coverage="partial")
+            if headers:
+                projected = [h for i, h in enumerate(headers) if i in selected]
+                meta["table_headers"] = projected
+                if query.offset == 0:
+                    header_line = " | ".join(escape_text(h).replace("|", "/") for h in projected)
         for label in ("next", "previous"):
             matches = [node for node in visible if node.role in {"link", "button"}
                        and node.name.casefold() == label and node.page_group in tables]
@@ -243,7 +381,12 @@ def extract_snapshot(snapshot: Snapshot, query: Extract, *, groups: tuple[int, .
     # Keep literal matching on the original names for filters spanning fragments.
     if card_parts and not needle and not terms:
         visible = [_card_view(n) for n in visible]
-    for line in _matches(snapshot, visible, fields, groups, query, mark_lists=card_parts and not needle and not terms):
+    if header_line and len(header_line) + 1 < remaining:
+        remaining -= len(header_line) + 1
+    else:
+        header_line = None
+    for line in _matches(snapshot, visible, fields, groups, query, mark_lists=card_parts and not needle and not terms,
+                         table_groups=table_groups, header_map=header_map):
         if not matches_filter(line):
             continue
         if skipped < query.offset:
@@ -262,7 +405,10 @@ def extract_snapshot(snapshot: Snapshot, query: Extract, *, groups: tuple[int, .
         meta["hint"] = ('Matching controls found in this snapshot. Repeat browse_extract with '
                         'fields=["controls"] and the same filter. No page reload needed.')
     extra = [link for link in links if link not in lines]
-    return {**meta, "rows": len(lines), "text": _wrap(snapshot.url, [*lines, *extra])}
+    out_lines = ([header_line, *lines] if header_line and lines else lines)
+    if meta.get("truncated") and meta.get("coverage") == "complete":
+        meta["coverage"] = "partial"
+    return {**meta, "rows": len(lines), "text": _wrap(snapshot.url, [*out_lines, *extra])}
 
 
 def changed_detail_refs(before: Snapshot, after: Snapshot) -> list[str]:

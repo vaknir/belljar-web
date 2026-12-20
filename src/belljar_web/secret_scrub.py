@@ -224,7 +224,9 @@ def scrub_snapshot(snapshot, scrubber: SecretScrubber):
                 changes["icons"] = tuple(clean)
         nodes.append(replace(node, **changes) if changes else node)
     layout = getattr(snapshot, "layout", None)
-    if layout is not None and layout.overlay_name:  # snapshot v3: the overlay's name is page text too
-        layout = replace(layout, overlay_name=scrubber.scrub(layout.overlay_name))
+    if layout is not None:
+        layout = replace(layout, overlay_name=scrubber.scrub(layout.overlay_name),
+                         table_headers=tuple((group, tuple(scrubber.scrub(h) for h in headers))
+                                             for group, headers in layout.table_headers))
     return replace(snapshot, title=scrubber.scrub(snapshot.title), url=scrubber.scrub_url(snapshot.url),
                    nodes=tuple(nodes), layout=layout)

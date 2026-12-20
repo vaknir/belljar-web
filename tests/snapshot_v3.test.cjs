@@ -382,3 +382,61 @@ test('pagination carries only the grouped table referenced by a unique aria-cont
     assert.equal(snapshot.nodes[4].page_group, undefined);
   }
 });
+
+test('semantic tables keep rows with mixed inner markup together, tag cell columns, and capture headers', () => {
+  const thead = el('thead', {},
+    el('tr', {box:[0, 0, 500, 28]},
+      el('th', {box:[0, 0, 200, 28], text:{value:'Symbol'}}),
+      el('th', {box:[200, 0, 150, 28], text:{value:'Change %'}}),
+      el('th', {box:[350, 0, 150, 28], text:{value:'Price'}},
+        el('span', {box:[350, 0, 50, 28], attrs:{'aria-hidden':'true'}, text:{value:'secret'}}))));
+  const mkRow = (i, sym, name, chg, price, useImg) => el('tr', {box:[0, 30*(i+1), 500, 28]},
+    el('td', {box:[0, 30*(i+1), 200, 28]},
+      useImg ? el('img', {box:[0, 30*(i+1), 16, 16]}) : el('span', {box:[0, 30*(i+1), 16, 16]}),
+      el('a', {box:[20, 30*(i+1), 80, 20], text:{value:sym}}),
+      el('div', {box:[100, 30*(i+1), 90, 20], text:{value:name}})),
+    el('td', {box:[200, 30*(i+1), 150, 28]}, el('span', {box:[200, 30*(i+1), 100, 20], text:{value:chg}})),
+    el('td', {box:[350, 30*(i+1), 150, 28]}, el('span', {box:[350, 30*(i+1), 100, 20], text:{value:price}})));
+  const tbody = el('tbody', {},
+    mkRow(0, 'JUNS', 'Jupiter', '+219.68%', '3.20 USD', true),
+    mkRow(1, 'ACME', 'Acme Corp', '+45.10%', '12.50 USD', false),
+    mkRow(2, 'ZETA', 'Zeta Inc', '+18.40%', '8.15 USD', true),
+    el('tr', {box:[0,120,500,20]}, el('td', {box:[0,120,500,20], text:{value:'irregular'}})));
+  const tree = dom([el('table', {box:[0, 0, 500, 140]}, thead, tbody)]);
+  const {snapshot, paths} = v2snap([
+    ['e1', 'a', '0.1.0.0.1', {name:'JUNS', role:'link'}], ['t2', 'div', '0.1.0.0.2', {text:'Jupiter'}],
+    ['t3', 'span', '0.1.0.1.0', {text:'+219.68%'}], ['t4', 'span', '0.1.0.2.0', {text:'3.20 USD'}],
+    ['e5', 'a', '0.1.1.0.1', {name:'ACME', role:'link'}], ['t6', 'div', '0.1.1.0.2', {text:'Acme Corp'}],
+    ['t7', 'span', '0.1.1.1.0', {text:'+45.10%'}], ['t8', 'span', '0.1.1.2.0', {text:'12.50 USD'}],
+    ['e9', 'a', '0.1.2.0.1', {name:'ZETA', role:'link'}], ['t10', 'div', '0.1.2.0.2', {text:'Zeta Inc'}],
+    ['t11', 'span', '0.1.2.1.0', {text:'+18.40%'}], ['t12', 'span', '0.1.2.2.0', {text:'8.15 USD'}],
+  ]);
+  const layout = v3.annotate(snapshot, paths, tree, {nodes:[]});
+  assert.equal(layout.groups.length, 1);
+  assert.equal(layout.groups[0].table, true);
+  assert.equal(layout.groups[0].items, 4);
+  assert.deepEqual(layout.groups[0].headers, ['Symbol', 'Change %', 'Price']);
+  assert.deepEqual(snapshot.nodes.slice(0, 4).map(n => [n.cg, n.cell]), [
+    [[0, 0], 0], [[0, 0], 0], [[0, 0], 1], [[0, 0], 2],
+  ]);
+});
+
+test('node-limited cell snapshots keep the truncation flag and CDP safety checks', async t => {
+  const original = v2.collectSnapshot;
+  t.after(() => {v2.collectSnapshot = original;});
+  const {snapshot, paths} = v2snap([['t1', 'td', '0', {text:'value'}]]);
+  Object.assign(snapshot, {truncated:true, limited_by:'nodes', omitted:2});
+  v2.collectSnapshot = async (_, opts) => {opts.paths.set('t1', paths.get('t1')); return snapshot;};
+  const methods = [];
+  const cdp = {send: async method => {
+    methods.push(method);
+    if (method === 'Memory.getDOMCounters') return COUNTERS;
+    return method === 'DOMSnapshot.captureSnapshot' ? dom([el('td', {box:[0,0,50,20], text:{value:'value'}})]) : {nodes:[]};
+  }};
+  const out = await v3.collectGlassView({}, {cdp:async()=>cdp});
+  assert.equal(methods[0], 'Memory.getDOMCounters');
+  assert.ok(methods.includes('DOMSnapshot.captureSnapshot'));
+  assert.equal(out.truncated, true);
+  assert.equal(out.omitted, 2);
+  assert.equal(out.nodes.length, 1);
+});
