@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-22
+
 - Links are complete or marked as left out. A page view shows `href_omitted` for a long address instead of cutting it. Use `browse_extract` with `refs`, `records` or `fields=["links"]` for the full address. Links to the same site now keep their `#` part.
 - Read tables built from ARIA grid blocks, including grids with layout wrappers. A header is only used when it stands above its column.
 - Report `unreadable_rows` when a page shows rows whose contents are missing from the snapshot.

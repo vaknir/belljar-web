@@ -33,7 +33,7 @@ If setup, `fetch` or `research` reports `198.18.0.0/15`, your resolver may be re
 
 ### DNS over HTTPS
 
-Belljar 1.5.0 supports an optional host-side resolver for Reader, the feed and isolated Chromium. System DNS remains the default. If the network administrator permits encrypted DNS and connections to real public addresses, try this with your chosen client.
+Belljar supports an optional host-side resolver for Reader, the feed and isolated Chromium. System DNS remains the default. If the network administrator permits encrypted DNS and connections to real public addresses, try this with your chosen client.
 
 ```sh
 belljar setup --profile reader --client claude --dns cloudflare --dry-run
@@ -41,7 +41,7 @@ belljar setup --profile reader --client claude --dns cloudflare
 belljar doctor --reader
 ```
 
-Restart the client and read `https://example.com/`. Doctor checks local readiness. It cannot verify that every site is reachable. For an existing managed entry, review the proposed changes before using `--replace`. Managed reinstalls preserve each client's selection. To roll back to a version before 1.5.0, first run `belljar install claude --profile reader --dns system` for each affected client, substituting its name, profile and existing flags. This removes the setting that older releases reject. Restart the client. Use the 1.5.0 launcher from a fresh package installation for these commands since an older launcher may still handle installation after an in-place update.
+Restart the client and read `https://example.com/`. Doctor checks local readiness. It cannot verify that every site is reachable. For an existing managed entry, review the proposed changes before using `--replace`. Managed reinstalls preserve each client's selection. To roll back to a version before 1.4.0, first run `belljar install claude --profile reader --dns system` for each affected client, substituting its name, profile and existing flags. This removes the setting that older releases reject. Restart the client. Use the current launcher from a fresh package installation for these commands since an older launcher may still handle installation after an in-place update.
 
 Doctor and update use the managed resolver when it is unambiguous. For different providers, pass `--dns` to choose one for that command. A blank `BELLJAR_DNS` is invalid. Each browser session may reuse its resolver connection. Every new tunnel still requests both A and AAAA records. A failure in either lookup blocks that destination, even if the other succeeded.
 
@@ -52,19 +52,19 @@ Doctor and update use the managed resolver when it is unambiguous. For different
 
 ## Choose one distribution
 
-Install Belljar Web 1.5.0 with uv or npm. For a source checkout, see the [source instructions](https://github.com/vaknir/belljar-web#quick-start). Use one installation method per machine.
+Install Belljar Web 1.6.0 with uv or npm. For a source checkout, see the [source instructions](https://github.com/vaknir/belljar-web#quick-start). Use one installation method per machine.
 
 ```sh
-uv tool install --python '>=3.13.15,<3.14' belljar-web==1.5.0
+uv tool install --python '>=3.13.15,<3.14' belljar-web==1.6.0
 belljar setup --client codex --profile optimized
 belljar doctor
 ```
 
 Other choices use the same wheel and create a private Python environment with uv on first launch.
 
-- For npm, run `npm install -g belljar-web@1.5.0` and then `belljar setup --client codex --profile optimized`.
-- For Debian or Ubuntu, verify the downloaded file against the release checksums and run `sudo apt install ./belljar-web_1.5.0_all.deb`. The package expects Node.js 20+ from a package visible to apt.
-- For a portable copy, verify and extract `belljar-1.5.0.tar.gz` and run `./belljar-1.5.0/belljar.cjs setup --client codex`.
+- For npm, run `npm install -g belljar-web@1.6.0` and then `belljar setup --client codex --profile optimized`.
+- For Debian or Ubuntu, verify the downloaded file against the release checksums and run `sudo apt install ./belljar-web_1.6.0_all.deb`. The package expects Node.js 20+ from a package visible to apt.
+- For a portable copy, verify and extract `belljar-1.6.0.tar.gz` and run `./belljar-1.6.0/belljar.cjs setup --client codex`.
 
 Run setup without sudo. Replace `codex` with your client. Use `--prepare-only` to download dependencies without configuring a client. Standard browser setup downloads the release's browser by digest, checks the protocol in isolation, installs the locked JS helpers with npm lifecycle scripts disabled, then downloads the public Retire.js feed. Run setup again to refresh the feed within seven days. Use `--skip-feed` if offline and accept reduced script analysis. Without a preinstalled image, npm packages and Python dependencies, setup still needs internet access.
 
@@ -117,7 +117,7 @@ Run `belljar setup --prepare-only --search` to start the optional local SearXNG 
 
 ## Update and remove
 
-`belljar update` prepares a PyPI release in a separate environment. Use `belljar update 1.5.0` for a specific release, or `belljar rollback` to switch to the previous one. Restart clients. Keep the original installation and Docker images for rollback. Use a single installation method per account. The managed switch applies to `belljar serve` and generated client entries. The direct `belljar-web-mcp` and `belljar-web` executables continue to run their installed version with sessions off by default.
+`belljar update` prepares a PyPI release in a separate environment. Use `belljar update 1.6.0` for a specific release, or `belljar rollback` to switch to the previous one. Restart clients. Keep the original installation and Docker images for rollback. Use a single installation method per account. The managed switch applies to `belljar serve` and generated client entries. The direct `belljar-web-mcp` and `belljar-web` executables continue to run their installed version with sessions off by default.
 
 Belljar refuses unmanaged or edited entries. Review them first, then use `belljar install codex --replace` to take over an entry. `belljar uninstall codex` restores the replaced entry or removes a new one. `belljar uninstall` restores all managed clients. Other client settings are retained. Private backups and receipts under `~/.local/share/belljar-web` can contain credentials. Keep this directory private.
 

@@ -25,7 +25,7 @@ Choose one installer. Replace `codex` with your client and keep the default `opt
 **PyPI**
 
 ```sh
-uv tool install --python '>=3.13.15,<3.14' belljar-web==1.5.0
+uv tool install --python '>=3.13.15,<3.14' belljar-web==1.6.0
 belljar setup --client codex --profile optimized
 belljar doctor
 ```
@@ -33,7 +33,7 @@ belljar doctor
 **npm**
 
 ```sh
-npm install -g belljar-web@1.5.0
+npm install -g belljar-web@1.6.0
 belljar setup --client codex --profile optimized
 belljar doctor
 ```
@@ -76,7 +76,7 @@ Expect **Example Domain** and the link. Then try “Read the Python tutorial at 
 | `optimized` (default) | Basic plus interactive sessions, compact replies, layout-aware snapshots, site tools, adaptive waits and direct same-site navigation. |
 | `advanced` | Optimized with optional sign-in and human handoff. Each requires explicit opt-in. |
 
-Upgrading from an earlier release? After installing 1.5.0, rerun `belljar install codex --profile optimized` for your client and restart it to enable same-site navigation. Existing client settings stay unchanged until you reconfigure them.
+Upgrading from an earlier release? After installing 1.6.0, rerun `belljar install codex --profile optimized` for your client and restart it to enable same-site navigation. Existing client settings stay unchanged until you reconfigure them.
 
 If the tool is missing, run `belljar status --json` and check the client entry. Run `belljar doctor` for the browser or `belljar doctor --reader` for Reader.
 
