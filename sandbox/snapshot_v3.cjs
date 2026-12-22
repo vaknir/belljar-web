@@ -361,8 +361,20 @@ function isTableRow(D, i) {
   return role === 'row';
 }
 
+// ARIA grids may put layout wrappers between a table, its rows and its cells. role=presentation (or none) says the wrapper
+// itself means nothing, so what it holds belongs to the element around it. No other wrapper is looked through.
+const MAX_WRAPPERS = 3;
+function isWrapper(D, i) {
+  return ['presentation', 'none'].includes(String(D.attrs(i).role || '').toLowerCase().trim());
+}
+
+function rowKids(D, i, level = 0) {
+  return D.children[i].filter(D.isElement).flatMap(k =>
+    level < MAX_WRAPPERS && !['td', 'th'].includes(D.tagOf(k)) && isWrapper(D, k) ? rowKids(D, k, level + 1) : [k]);
+}
+
 function rowCells(D, i) {
-  const kids = D.children[i].filter(D.isElement);
+  const kids = rowKids(D, i);
   const cells = [], headers = [];
   for (const k of kids) {
     const tag = D.tagOf(k);
@@ -410,7 +422,12 @@ function elementText(D, root) {
 
 function tableAncestor(D, rowEl) {
   let p = D.parent[rowEl];
-  for (let hops = 0; hops < 2 && p >= 0; hops++, p = D.parent[p]) {
+  for (let hops = 0, wrappers = 0; hops < 2 && p >= 0; p = D.parent[p]) {
+    if (D.tagOf(p) !== 'table' && isWrapper(D, p)) {
+      if (++wrappers > MAX_WRAPPERS) break;
+      continue;
+    }
+    hops++;
     const tag = D.tagOf(p);
     const role = String(D.attrs(p).role || '').toLowerCase().trim();
     if (tag === 'table' || TABLE_ROLES.has(role)) return p;
@@ -427,10 +444,24 @@ function simpleCells(D, cells) {
   });
 }
 
+// A header names a column only where it stands above it. In a native table the browser guarantees that. In a grid built from
+// blocks, one table can hold several panes that each number their columns from the start, so position on screen decides.
+function headersFit(D, tableEl, headerCells, cells) {
+  if (D.tagOf(tableEl) === 'table') return true;
+  return cells.every((cell, i) => {
+    const a = D.bounds(D.layoutOf.get(headerCells[i])), b = D.bounds(D.layoutOf.get(cell));
+    if (!a || !b || a[2] <= 1 || b[2] <= 1) return false;
+    return Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0]) >= 0.5 * Math.min(a[2], b[2]);
+  });
+}
+
 function tableHeaders(D, tableEl, redact) {
-  if (tableEl < 0) return [];
+  const none = {labels: [], cells: []};
+  if (tableEl < 0) return none;
+  // Several header rows in a grid built from blocks mean several sections or panes, and nothing says which data each one names.
+  const native = D.tagOf(tableEl) === 'table';
   const queue = [tableEl];
-  let steps = 0;
+  let steps = 0, found = null;
   while (queue.length && steps < 80) {
     steps++;
     const cur = queue.shift();
@@ -441,18 +472,20 @@ function tableHeaders(D, tableEl, redact) {
       if (isTableRow(D, k)) {
         const {cells, headers} = rowCells(D, k);
         if (headers.length && !cells.length) {
-          if (!simpleCells(D, headers)) return [];
-          return headers.map(h => {
+          if (!simpleCells(D, headers)) return none;
+          if (found) return none;
+          found = {cells: headers, labels: headers.map(h => {
             const label = elementText(D, h);
             return String(redact(label)).replace(/\s+/g, ' ').trim().slice(0, 60);
-          });
+          })};
+          if (native) return found;
         }
         continue;
       }
-      if (tag === 'thead' || tag === 'tbody' || ROWGROUP_ROLES.has(role)) queue.push(k);
+      if (tag === 'thead' || tag === 'tbody' || ROWGROUP_ROLES.has(role) || isWrapper(D, k)) queue.push(k);
     }
   }
-  return [];
+  return found && !queue.length ? found : none;
 }
 
 function skeleton(D, i) {
@@ -602,10 +635,10 @@ function annotate(snapshot, paths, dom, ax, {redact = value => value, framePaths
       const tbl = tableAncestor(D, g.items[0]);
       if (tbl >= 0) {
         tableGroups.set(tbl, tableGroups.has(tbl) ? null : id);
-        const hdrs = tableHeaders(D, tbl, redact);
+        const {labels: hdrs, cells: headerCells} = tableHeaders(D, tbl, redact);
         if (hdrs.some(Boolean) && g.items.every(i => {
           const all = rowCells(D, i).all;
-          return all.length === hdrs.length && simpleCells(D, all);
+          return all.length === hdrs.length && simpleCells(D, all) && headersFit(D, tbl, headerCells, all);
         })) out.headers = hdrs;
       }
     }

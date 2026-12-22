@@ -1,3 +1,7 @@
+import json
+import os
+import subprocess
+import sys
 from collections import OrderedDict
 
 import pytest
@@ -28,6 +32,39 @@ async def test_only_explicit_prefix_mode_can_return_incomplete_data():
     partial = await network._read_body(Stream(), 5, None, True)
     assert isinstance(partial, network.DocumentPrefix)
     assert partial == 'abcde'
+
+
+@pytest.mark.parametrize('limit,whole', [(None, False), ('3000000', True)])
+def test_a_large_server_rendered_page_reads_whole_when_the_operator_allows_it(limit, whole):
+    """Issue 19: a 2.4 MB page whose text comes after its embedded state. In its own process, since the server reads settings once."""
+    code = '''
+import asyncio, json
+from belljar_web import network, server
+async def fetch(url, types, max_bytes, charge, prefix):
+    page = "<main><p>first</p><script type='application/json'>" + "x" * 2_400_000 + "</script><p>last listing</p></main>"
+    class Stream:
+        async def iter_chunked(self, size):
+            for i in range(0, len(page), size): yield page[i:i + size].encode()
+    return url, await network._read_body(Stream(), max_bytes, charge, prefix), {}
+network._fetch = fetch
+async def main():
+    full = await server.fetch("https://example.com/", render=False)
+    assert server.page_slots._value == (2 if server.SETTINGS.max_page_bytes > 1_500_000 else 8)
+    short = await server.research("https://example.com/", static_only=True)
+    print(json.dumps([full["status"], full.get("reason", ""), "last listing" in full.get("markdown", ""),
+                      "last listing" in short.get("markdown", ""), bool(short.get("partial_document"))]))
+asyncio.run(main())
+'''
+    env = {k: v for k, v in os.environ.items() if not k.startswith('BELLJAR_')} | {'BELLJAR_READER': '1'}
+    if limit:
+        env['BELLJAR_MAX_PAGE_BYTES'] = limit
+    out = subprocess.run([sys.executable, '-c', code], env=env, capture_output=True, text=True, check=True).stdout
+    status, reason, full, short, partial = json.loads(out)
+    if whole:
+        assert (status, full, short, partial) == ('ok', True, True, False)
+    else:
+        assert (status, full, short, partial) == ('blocked', False, False, True)
+        assert 'BELLJAR_MAX_PAGE_BYTES' in reason
 
 
 async def test_prefix_is_text_only_and_preserves_linked_dates(monkeypatch):
