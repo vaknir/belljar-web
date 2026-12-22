@@ -1,9 +1,105 @@
 {
-  "checked_at": "2026-12-15T20:47:18.579750+00:00",
-  "fastmcp_version": "4.2.10",
-  "advisories_reviewed": 48,
+  "checked_at": "2026-12-22T12:52:45.550948+00:00",
+  "fastmcp_version": "4.2.11",
+  "advisories_reviewed": 54,
   "affected": [],
   "checks": [
+    {
+      "id": "GHSA-6hqr-xhrp-282v",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 4.1.2, < 4.2.11",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-6hqr-xhrp-282v"
+    },
+    {
+      "id": "GHSA-6hqr-xhrp-282v",
+      "cve": null,
+      "package": "fastmcp-slim",
+      "range": ">= 4.1.2, < 4.2.11",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-6hqr-xhrp-282v"
+    },
+    {
+      "id": "GHSA-c2xp-w798-5c6j",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 2.10.0, < 3.4.17",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-c2xp-w798-5c6j"
+    },
+    {
+      "id": "GHSA-c2xp-w798-5c6j",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 4.0.0a1, < 4.2.11",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-c2xp-w798-5c6j"
+    },
+    {
+      "id": "GHSA-c2xp-w798-5c6j",
+      "cve": null,
+      "package": "fastmcp-slim",
+      "range": ">= 3.3.0b1, < 3.4.17",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-c2xp-w798-5c6j"
+    },
+    {
+      "id": "GHSA-c2xp-w798-5c6j",
+      "cve": null,
+      "package": "fastmcp-slim",
+      "range": ">= 4.0.0a1, < 4.2.11",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-c2xp-w798-5c6j"
+    },
+    {
+      "id": "GHSA-qj57-rjw3-rgx3",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 2.13.0, < 3.4.17",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-qj57-rjw3-rgx3"
+    },
+    {
+      "id": "GHSA-qj57-rjw3-rgx3",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 4.0.0a1, < 4.2.11",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-qj57-rjw3-rgx3"
+    },
+    {
+      "id": "GHSA-qj57-rjw3-rgx3",
+      "cve": null,
+      "package": "fastmcp-slim",
+      "range": ">= 3.3.0b1, < 3.4.17",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-qj57-rjw3-rgx3"
+    },
+    {
+      "id": "GHSA-qj57-rjw3-rgx3",
+      "cve": null,
+      "package": "fastmcp-slim",
+      "range": ">= 4.0.0a1, < 4.2.11",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-qj57-rjw3-rgx3"
+    },
+    {
+      "id": "GHSA-rr78-9cpj-xghq",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 3.0.0, < 3.4.17",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-rr78-9cpj-xghq"
+    },
+    {
+      "id": "GHSA-rr78-9cpj-xghq",
+      "cve": null,
+      "package": "fastmcp-slim",
+      "range": ">= 3.3.0b1, < 3.4.17",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-rr78-9cpj-xghq"
+    },
     {
       "id": "GHSA-jqv4-p99g-86r2",
       "cve": null,
@@ -387,6 +483,38 @@
       "range": ">= 3.4.3, < 3.4.14",
       "affected": false,
       "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-8wrm-97hg-3347"
+    },
+    {
+      "id": "GHSA-7mhg-vrpr-rxvq",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 2.12.0, < 3.4.17",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-7mhg-vrpr-rxvq"
+    },
+    {
+      "id": "GHSA-7mhg-vrpr-rxvq",
+      "cve": null,
+      "package": "fastmcp",
+      "range": ">= 4.0.0a1, < 4.2.11",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-7mhg-vrpr-rxvq"
+    },
+    {
+      "id": "GHSA-7mhg-vrpr-rxvq",
+      "cve": null,
+      "package": "fastmcp-slim",
+      "range": ">= 3.3.0b1, < 3.4.17",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-7mhg-vrpr-rxvq"
+    },
+    {
+      "id": "GHSA-7mhg-vrpr-rxvq",
+      "cve": null,
+      "package": "fastmcp-slim",
+      "range": ">= 4.0.0a1, < 4.2.11",
+      "affected": false,
+      "url": "https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-7mhg-vrpr-rxvq"
     },
     {
       "id": "GHSA-j2vv-4fhq-qj77",

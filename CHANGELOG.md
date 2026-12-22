@@ -9,6 +9,7 @@ All notable changes to this project are documented here. The format follows
 - Read tables built from ARIA grid blocks, including grids with layout wrappers. A header is only used when it stands above its column.
 - Report `unreadable_rows` when a page shows rows whose contents are missing from the snapshot.
 - Raise the size limit for static page reads with `BELLJAR_MAX_PAGE_BYTES`, up to 5,000,000 bytes (#19). The default is unchanged.
+- Updated FastMCP to 4.2.11 to address published security advisories.
 
 ## [1.5.0] - 2026-12-20
 
