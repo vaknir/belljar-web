@@ -72,20 +72,24 @@ if SETTINGS.session_stats:
 mcp.add_middleware(VacuumSeal())
 slots = asyncio.Semaphore(2)
 light_slots = asyncio.Semaphore(8)
+# A parsed page takes up to about 300 times its size in memory, so larger pages are admitted two at a time.
+page_slots = asyncio.Semaphore(8 if SETTINGS.max_page_bytes == config.MAX_PAGE_BYTES_DEFAULT else 2)
 
 
-fetch_public = partial(network_fetch, allow_prefix=True)
+# Pages only. Scripts, feeds and rendered output keep their own limits.
+fetch_public = partial(network_fetch, allow_prefix=True, max_bytes=SETTINGS.max_page_bytes)
 
 
 async def page(url, compact=False):
-    async with light_slots:
+    async with page_slots, light_slots:
         try:
             async with asyncio.timeout(60):
                 final_url, html, headers = await fetch_public(url)
                 prefix = isinstance(html, DocumentPrefix)
                 if prefix:
                     if not compact:
-                        raise Blocked("Response exceeds the size limit. Use research for a bounded static read.")
+                        raise Blocked("Response exceeds the size limit. Use research for a bounded static read. "
+                                      "The operator can raise the limit with BELLJAR_MAX_PAGE_BYTES (up to 5000000).")
                     # Never load scripts, follow partial links or render a cut document.
                     soup, findings = await off_loop(html_checks, str(html), headers)
                     report = {"decision": "text_only", "complete": False, "findings": findings,

@@ -37,6 +37,7 @@ from .session_limits import (
 
 # Main settings
 DNS = 'BELLJAR_DNS'
+MAX_PAGE_BYTES = 'BELLJAR_MAX_PAGE_BYTES'
 READER = 'BELLJAR_READER'
 SESSIONS = 'BELLJAR_SESSIONS'
 LOGIN = 'BELLJAR_LOGIN'
@@ -67,11 +68,14 @@ SITE_NAVIGATE = 'BELLJAR_SITE_NAVIGATE'
 SESSION_MAX_S = 'BELLJAR_SESSION_MAX_S'
 SESSION_MAX_REQUESTS = 'BELLJAR_SESSION_MAX_REQUESTS'
 
-KNOWN = frozenset({DNS, READER, SESSIONS, LOGIN, SECRET_DIR, PACK_DIR, TAILSCALE_PHONE, SESSION_SLOTS, SESSION_IDLE_S, SESSION_AUTH_MODE,
+KNOWN = frozenset({DNS, MAX_PAGE_BYTES, READER, SESSIONS, LOGIN, SECRET_DIR, PACK_DIR, TAILSCALE_PHONE, SESSION_SLOTS, SESSION_IDLE_S, SESSION_AUTH_MODE,
                    CONNECTIONS, CONNECTION_DIR, CONNECTION_KEY_FILE, HANDOFF_CREDENTIALS, PREFER_ELICITATION,
                    HANDOFF_PAYMENT, COMPACT, TEXT_ONLY, RESEARCH_SKILL, SESSION_STATS, ADAPTIVE_READY, SNAPSHOT_V3, SITE_TOOLS, SITE_NAVIGATE, SESSION_MAX_S,
                    SESSION_MAX_REQUESTS})
 PREFIX = 'BELLJAR_'
+# A static page download. The ceiling bounds the parse, which costs CPU in proportion to the page.
+MAX_PAGE_BYTES_DEFAULT = 1_500_000
+MAX_PAGE_BYTES_RANGE = (MAX_PAGE_BYTES_DEFAULT, 5_000_000)
 TEST_PREFIX = 'BELLJAR_TEST_'
 # Phylax Web was renamed Belljar. For one release, every PHYLAX_* setting is REFUSED at startup with its new name: a setting
 # that was silently ignored could leave a protection off (or on) without the operator knowing.
@@ -161,6 +165,7 @@ class Settings:
     site_navigate: bool = False
     session_max_s: int = SESSION_MAX_S_DEFAULT
     session_max_requests: int = SESSION_MAX_REQUESTS_DEFAULT
+    max_page_bytes: int = MAX_PAGE_BYTES_DEFAULT
 
 
 def _shown(name: str) -> str:
@@ -324,6 +329,14 @@ def load(env: Mapping[str, str] | None = None, *, platform: str | None = None) -
             session_max_requests = int(req_raw)
         else:
             problems.append((SESSION_MAX_REQUESTS, f'must be a whole number of requests from {req_low} to {req_high}.'))
+    page_low, page_high = MAX_PAGE_BYTES_RANGE
+    max_page_bytes = MAX_PAGE_BYTES_DEFAULT
+    page_raw = (env.get(MAX_PAGE_BYTES) or '').strip()
+    if page_raw:
+        if page_raw.isascii() and page_raw.isdigit() and page_low <= int(page_raw) <= page_high:
+            max_page_bytes = int(page_raw)
+        else:
+            problems.append((MAX_PAGE_BYTES, f'must be a whole number of bytes from {page_low} to {page_high}.'))
     if connections and platform != 'darwin':
         problems.append((CONNECTIONS, 'connected accounts need the macOS sign-in window: not available on this system.'))
     connection_dir = path(CONNECTION_DIR)
@@ -373,7 +386,7 @@ def load(env: Mapping[str, str] | None = None, *, platform: str | None = None) -
                     research_skill=research_skill,
                     session_stats=session_stats, reader=reader, compact=compact, text_only=text_only, adaptive_ready=adaptive_ready,
                     snapshot_v3=snapshot_v3, site_tools=site_tools, site_navigate=site_navigate, session_max_s=session_max_s,
-                    session_max_requests=session_max_requests)
+                    session_max_requests=session_max_requests, max_page_bytes=max_page_bytes)
 
 
 @functools.cache

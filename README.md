@@ -175,6 +175,7 @@ See [manual session configuration](https://github.com/vaknir/belljar-web/blob/ma
 | Variable | Default | Purpose |
 |---|---|---|
 | `BELLJAR_DNS` | `system` | Optional [DNS over HTTPS](docs/install.md#dns-over-https) on the host. |
+| `BELLJAR_MAX_PAGE_BYTES` | 1500000 | Largest page a static read downloads, in bytes (1500000–5000000). |
 | `BELLJAR_READER` | `0` | Set to `1` for static reading only. Requires sessions off. |
 | `BELLJAR_SESSIONS` | `0` | Set to `1` to enable sessions. All options below require sessions. |
 | `BELLJAR_SESSION_IDLE_S` | 300 | Seconds before an idle session closes (1–600). |

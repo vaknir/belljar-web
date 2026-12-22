@@ -492,3 +492,84 @@ def test_missing_cells_unknown_columns_and_header_scrubbing():
     scrubber = SecretScrubber()
     scrubber.add('ItemName')
     assert 'ItemName' not in str(scrub_snapshot(snap, scrubber).layout.table_headers)
+
+
+def test_a_link_address_is_complete_or_left_out_never_cut():
+    from belljar_web.session_output import Extract, extract_snapshot
+    from belljar_web.snapshot import SnapshotTracker, validate_snapshot
+
+    long = '/hotel/blue.html?' + '&'.join(f'part{i}=value{i}' for i in range(30))
+    huge = 'https://a.example/x?q=' + 'a' * 2100
+    snap = validate_snapshot(fx.v3([
+        fx.node('e1', 'a', 'link', 'Short', href='/a?b=1#/route'),
+        fx.node('e2', 'a', 'link', 'Blue hotel', href=long),
+        fx.node('e3', 'a', 'link', 'Huge', href=huge[:1999] + '#'),
+        fx.text('t4', 'Words')], fx.PLAIN_URL))
+    page = SnapshotTracker().render(snap, 'full').text
+    assert 'href="/a?b=1#/route"' in page
+    assert '[e2] link "Blue hotel" href_omitted' in page and '/hotel/blue' not in page and '…"' not in page
+
+    for query in (Extract(fields=['links'], refs=['e2']), Extract(fields=['links']),
+                  Extract(fields=['text'], include_links=['Blue hotel']),
+                  Extract(fields=['controls'], refs=['e2'], records=True)):
+        assert long in extract_snapshot(snap, query)['text']
+    # The container keeps 2,000 characters, so an address that long may itself be cut.
+    assert '[e3] link "Huge" href_omitted' in extract_snapshot(snap, Extract(fields=['links'], refs=['e3']))['text']
+    # A mixed read is a page view: long addresses stay out of it.
+    assert long not in extract_snapshot(snap, Extract(fields=['text', 'links']))['text']
+
+
+def _grid_page():
+    """A div grid with focusable cells, as Finviz draws its screener. ``cell`` and headers come from the layout pass."""
+    nodes = []
+    for row, (ticker, price) in enumerate((('AAA', '10.50'), ('BBB', '20.75'), ('CCC', '30.10'))):
+        nodes += [
+            {**fx.node(f'e{row * 10 + 1}', 'a', 'link', '', href=f'/quote?t={ticker}'), 'cg': [0, row]},
+            {**fx.node(f'e{row * 10 + 2}', 'div', 'gridcell', ticker), 'cg': [0, row], 'cell': 0},
+            {**fx.node(f'e{row * 10 + 3}', 'div', 'gridcell', price), 'cg': [0, row], 'cell': 1}]
+    return nodes
+
+
+def test_focusable_grid_cells_are_read_as_table_and_as_text():
+    from belljar_web.session_output import Extract, extract_snapshot
+    from belljar_web.snapshot import validate_snapshot
+
+    table = {'id': 0, 'items': 3, 'table': True, 'headers': ['Ticker', 'Price']}
+    snap = validate_snapshot(fx.v3(_grid_page(), fx.PLAIN_URL, groups=[table]))
+    out = extract_snapshot(snap, Extract(fields=['table'], columns=['Price', 'Ticker']))
+    assert out['coverage'] == 'complete' and 'BBB | 20.75' in out['text']
+
+    # Without a verified table the words are still page text, and a phrase search finds them.
+    plain = validate_snapshot(fx.v3(_grid_page(), fx.PLAIN_URL, groups=[{'id': 0, 'items': 3}]))
+    text = extract_snapshot(plain, Extract(fields=['text']))
+    assert 'gridcell "20.75"' in text['text'] and 'unreadable_rows' not in text
+    found = extract_snapshot(plain, Extract(fields=['text'], terms=['30.10', 'absent']))
+    assert '30.10' in found['text'] and found['missing_term_indexes'] == [1]
+
+    # A cell that holds an input is a control, never page text.
+    for key, value in (('filled', True), ('contenteditable', True), ('sensitive_prefilter', True)):
+        nodes = _grid_page()
+        nodes[1][key] = value
+        field = validate_snapshot(fx.v3(nodes, fx.PLAIN_URL, groups=[{'id': 0, 'items': 3}]))
+        assert 'AAA' not in extract_snapshot(field, Extract(fields=['text']))['text'], key
+
+
+def test_rows_without_readable_contents_are_reported():
+    from belljar_web.session_output import Extract, extract_snapshot
+    from belljar_web.snapshot import validate_snapshot
+
+    def page(count, name='', to='/quote?t=X{}'):
+        return validate_snapshot(fx.v3(
+            [fx.text('t100', 'Ticker')] + [fx.node(f'e{i}', 'a', 'link', name, href=to.format(i)) for i in range(1, count + 1)],
+            fx.PLAIN_URL))
+
+    for query in (Extract(fields=['table']), Extract(fields=['table'], columns=['Ticker']), Extract(fields=['text']),
+                  Extract(fields=['results']), Extract(fields=['text'], terms=['Ticker'])):
+        out = extract_snapshot(page(20), query)
+        assert out['unreadable_rows'] == 20 and '20 rows' in out['hint']
+    assert 'unreadable_rows' not in extract_snapshot(page(4), Extract(fields=['text']))
+    assert 'unreadable_rows' not in extract_snapshot(page(20, 'Named'), Extract(fields=['text']))
+    assert extract_snapshot(page(6, to='/item/{}'), Extract(fields=['text']))['unreadable_rows'] == 6
+    # Unlabelled icons of a header, a footer or a share bar are not rows.
+    for to in ('/page{}', 'https://social{}.example/x', 'https://social.example/a/{}'):
+        assert 'unreadable_rows' not in extract_snapshot(page(6, to=to), Extract(fields=['text']))

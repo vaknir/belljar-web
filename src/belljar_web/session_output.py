@@ -5,6 +5,7 @@ import unicodedata
 from dataclasses import replace
 from itertools import groupby
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -30,8 +31,11 @@ class Extract(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     fields: list[Literal["headings", "links", "buttons", "controls", "text", "results", "table", "article"]] = Field(min_length=1, max_length=5)
     refs: list[Annotated[str, Field(pattern=r"^[et][0-9]{1,10}$")]] = Field(
-        default_factory=list, max_length=12, description="Expand stored labels for these visible refs, without a page request.")
-    records: bool = Field(default=False, description="Return JSON lines with ref, role and full stored text for individual nodes.")
+        default_factory=list, max_length=12, description=(
+            "Expand stored labels and complete link addresses for these visible refs, without a page request. "
+            "Use it where a link shows href_omitted or a result row shows only a ref."))
+    records: bool = Field(default=False, description=(
+        "Return JSON lines with ref, role and full stored text (complete link address included) for individual nodes."))
     brief: bool = Field(default=False, description=(
         "Omit routine telemetry and return site_tool_names instead of schemas. "
         "Before using a tool, get its schema via browse_extract without brief or catalog_version."))
@@ -111,6 +115,46 @@ def card_view(snapshot):
     if not snapshot or not any(n.card_runs for n in snapshot.nodes):
         return snapshot
     return replace(snapshot, nodes=tuple(_card_view(n) for n in snapshot.nodes))
+
+
+_CELL_ROLES = frozenset({"cell", "gridcell", "columnheader", "rowheader"})
+UNREADABLE_MIN = 5
+
+
+def _reads_as_text(node):
+    """Page words: a text node, or a focusable grid cell that holds no input. A cell is a control only to the keyboard."""
+    return node.kind == "t" or (node.role in _CELL_ROLES and bool(node.name) and node.filled is None and node.value is None
+                                and not (node.sensitive or node.sensitive_prefilter or node.contenteditable))
+
+
+def _row_target(node, page_url):
+    """Where a nameless link leads, as one kind of place: rows of a list open one page with different queries, or neighbours in one
+    folder, on this site. Unlabelled icons in a header or footer do neither."""
+    if (node.kind != "e" or node.role != "link" or node.href_kind != "valid"
+            or node.name or node.desc or node.own_text or node.icons):
+        return None
+    try:
+        here, there = urlsplit(page_url), urlsplit(node.href)
+    except ValueError:
+        return None
+    if here.netloc != there.netloc:
+        return None
+    folder = there.path.rstrip("/").rpartition("/")[0]
+    return (node.frame, there.path + "?" if there.query else folder) if there.query or folder else None
+
+
+def unreadable_rows(nodes, page_url):
+    """How many list or table rows show only a link without any words: the longest unbroken run of nameless links to different pages.
+    The page drew rows here and their contents are missing from the snapshot, which must not look like an empty page."""
+    best, run, kind = 0, set(), None
+    for node in nodes:
+        target = _row_target(node, page_url)
+        if target is None or target != kind:
+            run, kind = set(), target
+        if target is not None:
+            run.add(node.href)
+            best = max(best, len(run))
+    return best if best >= UNREADABLE_MIN else 0
 
 
 def _cell_piece(node):
@@ -221,7 +265,7 @@ def _matches(snapshot, visible, fields, groups, query, *, mark_lists=False, tabl
             return
         visible = [n for n in visible if n.id not in grouped]
     for node in visible:
-        if node.kind == "t":
+        if node.kind == "t" or ("text" in fields and _reads_as_text(node)):
             if "text" not in fields and not ("headings" in fields and _is_heading(node)):
                 continue
         elif not ("controls" in fields or ("links" in fields and node.role == "link")
@@ -229,6 +273,7 @@ def _matches(snapshot, visible, fields, groups, query, *, mark_lists=False, tabl
             continue
         clean = _without_value(node)
         line = render_node(clean, page_url=snapshot.url, indent=False,
+                           full_href=bool(query.refs or query.records or fields == {"links"}),
                            **({"name_chars": None} if query.refs or query.records or query.contains or query.any_of else {}))
         if query.records:
             yield json.dumps({"ref": node.id, "role": node.role or node.tag, "text": line},
@@ -256,9 +301,13 @@ def extract_snapshot(snapshot: Snapshot, query: Extract, *, groups: tuple[int, .
     if "results" in fields and not groups:
         meta["results_unavailable"] = True
     visible = view_nodes(snapshot)
+    if not query.refs and (unreadable := unreadable_rows(visible, snapshot.url)):
+        meta["unreadable_rows"] = unreadable
+        meta["hint"] = (f"Found {unreadable} rows or list items whose contents could not be read. This is not an empty page. "
+                        "Report the gap and never infer the values.")
     if query.terms:
         # Only classified, visible, scrubbed evidence. No form values or link destinations.
-        nodes = [n for n in visible if n.kind == "t" or n.role == "link"]
+        nodes = [n for n in visible if n.role == "link" or _reads_as_text(n)]
         labels = [(n.text if n.kind == "t" else n.name).casefold().replace("\xa0", " ").replace("\u202f", " ")
                   for n in nodes]
         if card_parts:
@@ -361,7 +410,7 @@ def extract_snapshot(snapshot: Snapshot, query: Extract, *, groups: tuple[int, .
             if table and node.name.casefold() in {"next", "previous"} and node.id not in pagers:
                 continue
             if (node.role == "link" or (table and node.role == "button")) and node.name.casefold() in wanted:
-                line = render_node(_without_value(node), page_url=snapshot.url, indent=False)
+                line = render_node(_without_value(node), page_url=snapshot.url, indent=False, full_href=True)
                 if len(line) + 1 > remaining:
                     meta["truncated"] = True
                     break

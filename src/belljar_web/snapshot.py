@@ -37,7 +37,9 @@ MAX_FRAMES = 8
 REMOVED_CAP = 50
 REMOVED_NAME_CHARS = 80
 WAS_CHARS = 80
-HREF_RENDER_CHARS = 100
+HREF_RENDER_CHARS = 100      # a longer address is left out of a page view, never cut: a cut one looks like a working link
+HREF_STORED_CHARS = 2000    # the container keeps at most this much of an address, so one this long may be incomplete
+HREF_OMITTED = "href_omitted"
 LARGE_CHANGE_RATIO = 0.5
 URL_CHANGE_SURVIVAL = 0.5   # an in-document address change keeps deltas while more than this share of the page's frame is still there
 GONE_LINES = 8              # ... and lists at most this many of the nodes it removed; more are one summary line
@@ -136,6 +138,7 @@ class Node:
     state: tuple[tuple[str, object], ...] = ()
     href: str | None = None
     href_kind: str = "none"  # none | valid | javascript | invalid
+    href_cut: bool = False      # the container may have cut this address
     icons: tuple[Icon, ...] = ()
     cls_state: tuple[str, ...] = ()
     input_type: str | None = None
@@ -539,6 +542,7 @@ def _parse_node(raw: object, frames: tuple[Frame, ...], base_url: str, layout: L
         id=node_id, frame=frame, depth=depth, tag=tag, role=role,
         name=_str(raw, "name", NAME_CHARS), desc=_str(raw, "desc", 150), text=_str(raw, "text", 300),
         value=None if value is None else clean_text(value, 200), filled=filled, state=_state(raw.get("state")), href=href, href_kind=href_kind,
+        href_cut=len(raw.get("href") or "") >= HREF_STORED_CHARS,
         icons=_icons(raw.get("icons")),
         card_runs=_card_runs(raw) if role == "link" and kind == "e" else (),
         cls_state=tuple(dict.fromkeys(s for s in cls_state[:6] if isinstance(s, str) and s in STATE_VOCAB))[:3],
@@ -831,7 +835,8 @@ def _icon_groups(node: Node) -> list[str]:
     return groups
 
 
-def _href_text(node: Node, page_url: str) -> str:
+def _href_text(node: Node, page_url: str, *, full: bool = False) -> str:
+    """The complete address of a link (same-origin ones without the origin), or a marker that it was left out. Never a part of one."""
     if node.href_kind != "valid" or not node.href:
         return ""
     href = node.href
@@ -840,15 +845,16 @@ def _href_text(node: Node, page_url: str) -> str:
     except ValueError:  # an unreadable page address shortens nothing
         base = target = None
     if base is not None and (base.scheme, base.netloc) == (target.scheme, target.netloc):
-        href = (target.path or "/") + (f"?{target.query}" if target.query else "")
-    if len(href) > HREF_RENDER_CHARS:
-        href = href[:HREF_RENDER_CHARS] + "…"
+        href = (target.path or "/") + (f"?{target.query}" if target.query else "") + (f"#{target.fragment}" if target.fragment else "")
+    if node.href_cut or (len(href) > HREF_RENDER_CHARS and not full):
+        return f" {HREF_OMITTED}"
     return f" href={quoted(href)}"
 
 
 def render_node(node: Node, *, page_url: str = "", indent: bool = True, href: bool = True,
-                name_chars: int | None = NAME_RENDER_CHARS) -> str:
-    """One line for one node. Never contains a newline. ``href=False`` leaves the link address out (a folded row). A name longer than
+                name_chars: int | None = NAME_RENDER_CHARS, full_href: bool = False) -> str:
+    """One line for one node. Never contains a newline. ``href=False`` leaves the link address out (a folded row);
+    ``full_href`` shows a long one too (the caller asked for this link). A name longer than
     ``name_chars`` is cut at a word (None: the caller already sized it)."""
     prefix = "  " * node.depth if indent else ""
     if node.kind == "t":
@@ -873,7 +879,7 @@ def render_node(node: Node, *, page_url: str = "", indent: bool = True, href: bo
         parts.append(f"value={quoted(node.value)}")
     if node.filled is not None:
         parts.append("filled" if node.filled else "empty")
-    line = " ".join(parts) + (_href_text(node, page_url) if href else "")
+    line = " ".join(parts) + (_href_text(node, page_url, full=full_href) if href else "")
     extra = []
     if node.sensitive:
         extra.append(f"sensitive={node.sensitive}")

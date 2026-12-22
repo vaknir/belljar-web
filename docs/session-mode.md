@@ -657,7 +657,11 @@ character ranges. The selection is not exhaustive. Reuse the URL and snapshot wi
 or an offset to check surrounding text. Only explicit snapshots may be rendered captures, and
 `static_only=true` always rejects those. Terms are never sent to the website.
 
-For documents over 1,500,000 bytes, Reader stops at the cap and returns only the captured prefix.
+Static reads download up to 1,500,000 bytes of a page. Set `BELLJAR_MAX_PAGE_BYTES` in the MCP server's environment to
+allow up to 5,000,000 for sites that embed large state in their HTML. Larger pages take longer to parse. Scripts and
+rendered pages keep their own limits. Releases before 1.6.0 reject this setting, so remove it before a rollback.
+
+For documents over that limit, Reader stops at the cap and returns only the captured prefix.
 `partial_document` and `truncated` indicate incomplete evidence. Script inspection stays incomplete,
 link following is disabled for this prefix and no browser starts automatically. Search the returned
 snapshot for additional facts. If permitted, use a read-only browser for missing evidence.

@@ -504,10 +504,13 @@ paths" means the browser path and `render=false`. The case names in brackets are
   many pages) give an escape somewhat more time.
 - Prompt injection in ordinary page text remains possible. Web evidence never authorizes commands, credentials, memory writes
   or permission changes, but that is a policy the model must follow.
-- **Parsing cost.** The host parses each fetched page (up to 1.5 MB) in a pool of two threads of its own, so the event
+- **Parsing cost.** The host parses each fetched page (up to 1.5 MB, or 5 MB with
+  `BELLJAR_MAX_PAGE_BYTES`) in a pool of two threads of its own, so the event
   loop, other sessions and DNS lookups keep running; more parses wait their turn. Every path measured is linear, but a
   page built to be expensive still costs CPU: up to about 10 seconds for one 1.5 MB page (a few hundred levels of nesting,
-  repeated). A parse cannot be stopped: one that outlives its call's time limit finishes in the background. The
+  repeated), and about 25 seconds at 5 MB. A parsed
+  page can also hold up to about 450 MB of memory, or 1.1 GB at 5 MB. With a raised limit only two pages are read at once,
+  and hostile pages can still pause the event loop for about two seconds. A parse cannot be stopped: one that outlives its call's time limit finishes in the background. The
   standard library's `html.parser` is quadratic on some unclosed constructs before Python 3.12.14 and 3.13.15, which
   `requires-python` therefore excludes; on such an interpreter one page could hold a thread for hours.
 - Extraction is best-effort: complex CSS, overlapping layers, canvas and other rendering modes can exceed the visibility

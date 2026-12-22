@@ -7,8 +7,8 @@ What is in this directory, and what is deliberately not.
 Re-run with `uv run python scripts/audit.py` (needs the internet). A finding or an incomplete audit makes the command fail.
 
 - `fastmcp-advisories.json`: the installed FastMCP version compared with the published upstream advisories (package and
-  version-range comparison for `fastmcp` and `fastmcp-slim`). The committed copy was checked on 2026-12-15 (FastMCP 4.2.10,
-  48 advisories, zero affected matches at that time); advisories published later are not in it. CI is configured to re-check
+  version-range comparison for `fastmcp` and `fastmcp-slim`). The committed copy was checked on 2026-12-22 (FastMCP 4.2.11,
+  54 advisories, zero affected matches at that time); advisories published later are not in it. CI is configured to re-check
   on every push and weekly.
 - `python.json`: `pip-audit` report for the pinned Python dependencies.
 - `node.json`: `npm audit` report.

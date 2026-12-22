@@ -235,6 +235,19 @@ def test_an_invalid_ceiling_or_request_budget_is_an_error_not_a_clamp(name, valu
     assert list(problems({name: '2000' if 'REQUESTS' in name else '1800'})) == [name], 'needs BELLJAR_SESSIONS=1'
 
 
+@pytest.mark.parametrize('value,expected', [(None, 1_500_000), ('', 1_500_000), ('1500000', 1_500_000), (' 5000000 ', 5_000_000)])
+def test_the_page_limit_needs_no_sessions(value, expected):
+    from belljar_web import network
+
+    assert mac({} if value is None else {'BELLJAR_MAX_PAGE_BYTES': value}).max_page_bytes == expected
+    assert network.MAX_BYTES == config.MAX_PAGE_BYTES_DEFAULT, 'scripts and feeds keep the default'
+
+
+@pytest.mark.parametrize('value', ['1499999', '5000001', '0', '-1', '3e6', '3MB', '\u0663'])
+def test_an_invalid_page_limit_is_an_error_not_a_clamp(value):
+    assert list(problems({'BELLJAR_MAX_PAGE_BYTES': value})) == ['BELLJAR_MAX_PAGE_BYTES']
+
+
 def test_the_request_ceiling_covers_the_largest_setting_and_the_container_mirrors_it():
     import json
     import subprocess
@@ -624,7 +637,8 @@ def test_links_into_the_documentation_resolve(name):
 def test_the_readme_documents_the_main_and_advanced_settings_and_leaves_experimental_ones_to_their_guides():
     readme = (ROOT / 'README.md').read_text()
     for name in (config.SESSIONS, config.LOGIN, config.SECRET_DIR, config.TAILSCALE_PHONE, config.SESSION_SLOTS,
-                 config.SESSION_IDLE_S, config.SESSION_MAX_S, config.SESSION_MAX_REQUESTS, config.SESSION_AUTH_MODE, config.PACK_DIR):
+                 config.SESSION_IDLE_S, config.SESSION_MAX_S, config.SESSION_MAX_REQUESTS, config.SESSION_AUTH_MODE, config.PACK_DIR,
+                 config.MAX_PAGE_BYTES):
         assert f'| `{name}` |' in readme, name
     experimental = {config.CONNECTIONS: 'docs/connected-accounts.md', config.CONNECTION_DIR: 'docs/connected-accounts.md',
                     config.CONNECTION_KEY_FILE: 'docs/connected-accounts.md',
@@ -641,7 +655,7 @@ def test_the_readme_documents_the_main_and_advanced_settings_and_leaves_experime
     assert set(experimental) | {config.READER, config.SESSIONS, config.LOGIN, config.SECRET_DIR, config.TAILSCALE_PHONE,
                                 config.SESSION_SLOTS, config.SESSION_IDLE_S, config.SESSION_MAX_S, config.SESSION_MAX_REQUESTS,
                                 config.SESSION_AUTH_MODE,
-                                config.DNS, config.PACK_DIR} == config.KNOWN
+                                config.DNS, config.MAX_PAGE_BYTES, config.PACK_DIR} == config.KNOWN
 
 
 def test_efficiency_flags_are_explicit_and_compact_requires_sessions():

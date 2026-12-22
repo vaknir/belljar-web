@@ -440,3 +440,63 @@ test('node-limited cell snapshots keep the truncation flag and CDP safety checks
   assert.equal(out.omitted, 2);
   assert.equal(out.nodes.length, 1);
 });
+
+test('an ARIA grid keeps its cells and headers through presentation wrappers, and through no other wrapper', () => {
+  const build = (role, order = [1, 2, 3]) => {
+    const lane = (y, cells) => cells.map(([part, x]) => el('div', {attrs:role ? {role} : {}, box:[x, y, 200, 20]}, ...part));
+    const cell = (kind, y, col, value) => el('div', {attrs:{role:kind, 'aria-colindex':String(order[col]), tabindex:'-1'},
+      box:[col * 100, y, 90, 20], text:{value}});
+    const row = (kind, y, values) => el('div', {attrs:{role:'row'}, box:[0, y, 400, 20]},
+      ...(kind === 'gridcell' ? [el('a', {attrs:{'aria-hidden':'true'}, box:[0, y, 400, 20]})] : []),
+      ...lane(y, [[[cell(kind, y, 0, values[0])], 0], [[cell(kind, y, 1, values[1]), cell(kind, y, 2, values[2])], 100]]));
+    const rows = [['A', 'Agilent', '186.86'], ['AA', 'Alcoa', '36.19'], ['AAC', 'Ares', '9.97']];
+    const tree = dom([el('div', {attrs:{role:'grid'}, box:[0, 0, 400, 100]},
+      el('div', {attrs:{role:'presentation'}, box:[0, 0, 400, 20]}, row('columnheader', 0, ['Ticker', 'Company', 'Price'])),
+      el('div', {attrs:{role:'rowgroup'}, box:[0, 20, 400, 60]},
+        el('div', {attrs:{role:'presentation'}, box:[0, 20, 400, 60]}, ...rows.map((r, i) => row('gridcell', 20 + 20 * i, r)))))]);
+    const {snapshot, paths} = v2snap(rows.flatMap((r, i) => [
+      [`e${i * 10 + 1}`, 'div', `0.1.0.${i}.1.0`, {role:'gridcell', name:r[0]}],
+      [`e${i * 10 + 2}`, 'div', `0.1.0.${i}.2.0`, {role:'gridcell', name:r[1]}],
+      [`e${i * 10 + 3}`, 'div', `0.1.0.${i}.2.1`, {role:'gridcell', name:r[2]}]]));
+    return {snapshot, group: v3.annotate(snapshot, paths, tree, {nodes:[]}).groups[0]};
+  };
+  const {snapshot, group} = build('presentation');
+  assert.equal(group.table, true);
+  assert.equal(group.items, 3);
+  assert.deepEqual(group.headers, ['Ticker', 'Company', 'Price']);
+  assert.deepEqual(snapshot.nodes.slice(0, 3).map(n => n.cell), [0, 1, 2]);
+  // Columns the page numbers in another order are never matched to headers by position.
+  assert.equal(build('presentation', [2, 1, 3]).group.headers, undefined);
+  // A wrapper that means something, or says nothing, is not looked through.
+  assert.equal(build('group').group.table, undefined);
+  assert.equal(build('').group.table, undefined);
+});
+
+test('a grid with several header rows gives none of them to the data', () => {
+  const pane = (x, y, headers, rows) => el('div', {attrs:{role:'presentation'}, box:[x, y, 200, 80]},
+    ...[headers, ...rows].map((values, i) => el('div', {attrs:{role:'row'}, box:[x, y + 20 * i, 200, 20]},
+      ...values.map((v, c) => el('div', {attrs:{role:i ? 'gridcell' : 'columnheader'}, box:[x + 100 * c, y + 20 * i, 100, 20], text:{value:v}})))));
+  const read = panes => {
+    const tree = dom([el('div', {attrs:{role:'grid'}, box:[0, 0, 400, 200]}, ...panes.map(p => pane(...p)))]);
+    const {snapshot, paths} = v2snap(panes.flatMap(([, , , rows], p) => rows.flatMap((values, r) =>
+      values.map((v, c) => [`t${p * 100 + r * 10 + c + 1}`, 'div', `0.${p}.${r + 1}.${c}`, {text:v}]))));
+    return v3.annotate(snapshot, paths, tree, {nodes:[]}).groups;
+  };
+  const stocks = [['Agilent', '186.86'], ['Alcoa', '36.19'], ['Ares', '9.97']], coins = [['Bitcoin', '2.1%'], ['Ether', '1.4%'], ['Sol', '0.3%']];
+  assert.deepEqual(read([[0, 0, ['Company', 'Price'], stocks]])[0].headers, ['Company', 'Price']);
+  // One above the other, and side by side.
+  for (const second of [[0, 100, ['Coin', 'Change'], coins], [200, 0, ['Coin', 'Change'], coins]]) {
+    const groups = read([[0, 0, ['Company', 'Price'], stocks], second]);
+    assert.ok(groups.length);
+    assert.ok(groups.every(g => g.table && !g.headers));
+  }
+});
+
+test('a header away from its data column is not used', () => {
+  const cell = (role, x, y, value) => el('div', {attrs:{role}, box:[x, y, 100, 20], text:{value}});
+  const tree = dom([el('div', {attrs:{role:'grid'}, box:[0, 0, 400, 100]},
+    el('div', {attrs:{role:'row'}, box:[0, 0, 400, 20]}, cell('columnheader', 0, 0, 'Company')),
+    ...[1, 2, 3].map(i => el('div', {attrs:{role:'row'}, box:[0, 20 * i, 400, 20]}, cell('gridcell', 200, 20 * i, String(i)))))]);
+  const {snapshot, paths} = v2snap([1, 2, 3].map(i => [`t${i}`, 'div', `0.${i}.0`, {text:String(i)}]));
+  assert.equal(v3.annotate(snapshot, paths, tree, {nodes:[]}).groups[0].headers, undefined);
+});
