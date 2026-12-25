@@ -165,9 +165,6 @@ class Node:
         else:
             self.role, self.name, self.tail = m.group('role'), m.group('name') or '', m.group('tail')
 
-    def __repr__(self):
-        return f'[{self.ref}] {self.raw}'
-
 
 def strip_was(rest):
     return re.sub(r' \(was: .*\)$', '', rest)
@@ -245,7 +242,7 @@ class MemorySampler:
     """Reads the session container's cgroup (memory.current/peak/anon) every few seconds from the host."""
 
     def __init__(self):
-        self.samples, self.name, self.stop, self.errors = [], None, False, []
+        self.samples, self.name, self.errors = [], None, []
 
     async def find(self):
         mine = descendant_pids()
@@ -259,7 +256,7 @@ class MemorySampler:
 
     async def run(self):
         started = time.monotonic()
-        while not self.stop:
+        while True:
             try:
                 self.name = self.name or await self.find()
                 if self.name:
@@ -484,8 +481,6 @@ async def pick_dates(h, depart, ret, found):
     heads = month_headers(h.view)
     if len(heads) < 2:
         raise Stop('obstacle', 'date picker month headers not found')
-    if (depart.year, depart.month) != (ret.year, ret.month):
-        raise Stop('obstacle', 'this agent only handles a depart and return in the same month')
     first = month_index(int(heads[0].name[3:]), MONTHS[heads[0].name[:3].lower()])
     want = month_index(depart.year, depart.month)
     clicks = max(want - first, 0)
@@ -706,7 +701,6 @@ async def evaluate(site, out, sc):
                 closed = await h.call('browse_close', {'session_id': h.session_id}, 'close')
                 report['close'] = {'status': closed.get('status'), 'already_expired': closed.get('already_expired')}
             await asyncio.sleep(0.5)
-            sampler.stop = True
             sampler_task.cancel()
     elapsed = time.monotonic() - started
     acts = [c for c in h.calls if c['tool'] == 'browse_act']

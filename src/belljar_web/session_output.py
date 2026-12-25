@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .reader import _spaces
 from .snapshot import (
     MAX_NODES,
     NAME_RENDER_CHARS,
@@ -308,19 +309,19 @@ def extract_snapshot(snapshot: Snapshot, query: Extract, *, groups: tuple[int, .
     if query.terms:
         # Only classified, visible, scrubbed evidence. No form values or link destinations.
         nodes = [n for n in visible if n.role == "link" or _reads_as_text(n)]
-        labels = [(n.text if n.kind == "t" else n.name).casefold().replace("\xa0", " ").replace("\u202f", " ")
+        labels = [_spaces((n.text if n.kind == "t" else n.name).casefold())
                   for n in nodes]
         if card_parts:
             nodes = [_card_view(n) for n in nodes]
         hits = []
         positions = []
         for term in query.terms:
-            literal = term.casefold().replace("\xa0", " ").replace("\u202f", " ")
+            literal = _spaces(term.casefold())
             hit = next((i for i, label in enumerate(labels) if literal in label), None)
             positions.append(hit)
             if hit is not None and hit not in hits:
                 hits.append(hit)
-        indexes = set()
+        indexes, lines = set(), {}
         for shift in (0, -1, 1, -2, 2):
             for hit in hits:
                 i = hit + shift
@@ -332,15 +333,15 @@ def extract_snapshot(snapshot: Snapshot, query: Extract, *, groups: tuple[int, .
                     continue
                 remaining -= len(line) + 1
                 indexes.add(i)
+                lines[i] = line
         for key, omitted in (
             ("missing_term_indexes", [i for i, pos in enumerate(positions) if pos is None]),
             ("omitted_term_indexes", [i for i, pos in enumerate(positions) if pos is not None and pos not in indexes]),
         ):
             if omitted:
                 meta[key] = omitted
-        lines = [render_node(_without_value(nodes[i]), indent=False, href=False, name_chars=None)
-                 for i in sorted(indexes)]
-        return {**meta, "rows": len(lines), "text": _wrap(snapshot.url, lines)}
+        ordered = [lines[i] for i in sorted(indexes)]
+        return {**meta, "rows": len(ordered), "text": _wrap(snapshot.url, ordered)}
     links = []
     wanted = {label.casefold() for label in query.include_links}
     table = "table" in fields

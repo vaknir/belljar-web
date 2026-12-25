@@ -161,7 +161,7 @@ def check_secret_dir(env: dict[str, str] | None = None) -> CheckResult:
         st = os.lstat(path)
     except OSError:
         return CheckResult("secret_dir", "fail", f"{raw} does not exist", "Create it with `mkdir -m 0700` outside the agent's writable workspace.")
-    if not stat.S_ISDIR(st.st_mode) or stat.S_ISLNK(st.st_mode) or st.st_uid != os.geteuid() or (stat.S_IMODE(st.st_mode) & 0o077):
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid() or (stat.S_IMODE(st.st_mode) & 0o077):
         return CheckResult("secret_dir", "fail", f"{raw} must be an owner-only (0700) real directory", "Run `chmod 0700` and ensure it is not a symlink.")
     return CheckResult("secret_dir", "ok", f"Owner-only 0700 directory ({raw})")
 

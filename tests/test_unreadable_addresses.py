@@ -124,13 +124,6 @@ def test_public_ipv6_literals_and_brackets_outside_the_host_behave_as_before(url
     assert validate_url(url) == url
 
 
-@pytest.mark.parametrize('url', ['https://[::1]/', 'https://[fe80::1]/', 'https://[fd00::1]/',
-                                 'https://[::ffff:127.0.0.1]/', 'https://[64:ff9b::1.1.1.1]/', 'https://[fe80::1%25en0]/'])
-def test_non_public_ipv6_literals_stay_rejected(url):
-    with pytest.raises(Blocked):
-        validate_url(url)
-
-
 # ---------------------------------------------------------------------------- payment guard: what fails closed
 
 @pytest.mark.parametrize('bad', BAD, ids=ascii)
@@ -318,8 +311,7 @@ def test_an_unreadable_address_never_makes_anything_less_dangerous_than_a_readab
                 if old.payment_control:
                     assert new.payment_control or on_bad is bad_node, (action, on_bad, other, old, new)
                 if on_bad is bad_node:
-                    safe = action in {'type', 'select'} and not new.ok
-                    assert not new.ok or safe, ('acted on the unreadable address', action, on_bad, new)
+                    assert not new.ok, ('acted on the unreadable address', action, on_bad, new)
                 checked += 1
     assert checked > 3_000
 

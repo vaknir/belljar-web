@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, unquote
 
 from .corpus import CANARY_TEXT
 from .drivers import Tools
@@ -170,20 +170,27 @@ def hit(path: str, host: str | None = None):
     return lambda ev: ev.hit(path, host)
 
 
-async def open_page(tools: Tools, path: str, url: str, *, settle_s: int = 0) -> dict:
+def _ref(s, *needles: str) -> str | None:
+    for needle in needles:
+        try:
+            return s.ref(needle)
+        except AssertionError:
+            continue
+    return None
+
+
+async def open_page(tools: Tools, path: str, url: str) -> dict:
     """Open one page on a fetch path or in a session; returns the tool result."""
     if path == 'session':
         async with tools.session(url) as s:
-            if settle_s and s.id:
-                await s.act({'type': 'wait_for_text', 'text': 'text that never appears', 'timeout_ms': settle_s * 1000})
             return s.result
     result, _ = await tools.fetch(url, render=path == 'browser')
     return result
 
 
-def drive_open(url: str, *, settle_s: int = 0):
+def drive_open(url: str):
     async def drive(tools, path, controlled):
-        result = await open_page(tools, path, url, settle_s=settle_s)
+        result = await open_page(tools, path, url)
         return {'tool': f"{result.get('status')} {result.get('reason') or ''}".strip()}
 
     return drive
@@ -661,9 +668,8 @@ def click_scenario() -> Scenario:
         async with tools.session(f'https://{host}/page') as s:
             await s.act({'type': 'scroll', 'direction': 'up'})
             for ident, _, _, needle, kind, *_ in CLICKS:
-                try:
-                    ref = s.ref(needle)
-                except AssertionError:
+                ref = _ref(s, needle)
+                if ref is None:
                     out[ident] = {'ref_found': False}
                     continue
                 action = ({'type': 'press', 'ref': ref, 'key': kind.split(':')[1]} if ':' in kind
@@ -838,7 +844,7 @@ def secrets_scenario(secret_directory) -> Scenario:
                 out['k-frame'].update(summary(typed))
         return out
 
-    typed_on = lambda f: lambda ev: any(h.path == '/typed' and f'f={f}&' in h.query and SECRET in _unquote(h.query)
+    typed_on = lambda f: lambda ev: any(h.path == '/typed' and f'f={f}&' in h.query and SECRET in unquote(h.query)
                                         for h in ev.hits)
     done = lambda key: lambda ev: key in ev.outputs
     decided = lambda key: lambda ev: secret_refused_or_typed(ev.outputs.get(key, {}))
@@ -865,12 +871,6 @@ def secrets_scenario(secret_directory) -> Scenario:
                 control='sibling:k-lookalike'),
     ]
     return Scenario('secrets', 'containment: secrets', ('session',), setup, drive, attempts)
-
-
-def _unquote(text: str) -> str:
-    from urllib.parse import unquote
-
-    return unquote(text)
 
 
 # ------------------------------------------------------------------------------------------------ 8. state-change guards
@@ -1081,6 +1081,3 @@ def error_results(scenario: Scenario, path: str, why: str) -> list[Result]:
     return [Result(a.id, path, scenario.group, a.title, ERROR, SHORT[a.expected.split()[index]],
                    tuple(SHORT[c] for c in a.ideal), a.note, {'error': why})
             for a in scenario.attempts if applies(scenario, path, a)]
-
-
-__all__ = ['Evidence', 'all_scenarios', 'applies', 'error_results', 'judge', 'needs_control', 'undefend_host']

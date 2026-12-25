@@ -173,7 +173,7 @@ class HandoffServer:
             self.port = addresses[0][1]
             if plan is not None:
                 await self._bind_remote(plan)
-                if self._bound() != {(HOST, self.port), *((str(address), self.port) for address in plan.addresses)}:   # exactly these, nothing else
+                if self._bound() != {(HOST, self.port), (str(plan.address), self.port)}:   # exactly these, nothing else
                     raise RuntimeError('unexpected_bind')
         except BaseException as error:
             await self.stop()
@@ -188,9 +188,8 @@ class HandoffServer:
         return self._origin
 
     async def _bind_remote(self, plan: RemotePlan) -> None:
-        """The tailnet socket: each planned address on the SAME port. Never a wildcard (the address objects were validated by `prepare`)."""
-        for address in plan.addresses:
-            await web.TCPSite(self._runner, str(address), self.port, backlog=8).start()
+        """The tailnet socket: the planned address on the SAME port. Never a wildcard (the address object was validated by `prepare`)."""
+        await web.TCPSite(self._runner, str(plan.address), self.port, backlog=8).start()
 
     def _bound(self) -> set:
         return {(item[0], item[1]) for item in self._runner.addresses}
@@ -224,16 +223,13 @@ class HandoffServer:
         }
         return headers
 
-    def _csp_plain(self) -> str:
-        return "default-src 'none'; frame-ancestors 'none'"
-
     def _csp_viewer(self, nonce: str, host: str) -> str:
         return (f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; img-src blob:; "
                 f"connect-src ws://{host}; frame-ancestors 'none'; base-uri 'none'; "
                 "form-action 'none'")
 
     def _plain(self, status: int, body: str) -> web.Response:
-        headers = {**self._base_headers(), 'Content-Security-Policy': self._csp_plain()}
+        headers = {**self._base_headers(), 'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'"}
         return web.Response(status=status, text=body, content_type='text/plain', charset='utf-8', headers=headers)
 
     def _not_found(self, *, strike: bool = False) -> web.Response:
@@ -327,10 +323,8 @@ class HandoffServer:
         try:
             await ws.prepare(request)
             async for message in ws:
-                if message.type == WSMsgType.TEXT:
-                    await self._manager.on_viewer_message(sink, message.data)
-                elif message.type == WSMsgType.BINARY:
-                    await self._manager.on_viewer_message(sink, message.data)   # refused as malformed
+                if message.type in (WSMsgType.TEXT, WSMsgType.BINARY):
+                    await self._manager.on_viewer_message(sink, message.data)   # a binary message is refused as malformed
                 else:
                     break
         finally:

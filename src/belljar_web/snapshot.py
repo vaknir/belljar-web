@@ -50,12 +50,10 @@ STATE_VOCAB = frozenset({"available", "unavailable", "disabled", "included", "ex
                          "selected", "sold-out", "error", "warning", "success"})
 BOOL_STATES = ("disabled", "selected", "required", "invalid", "readonly", "focused", "struck", "expanded")
 TRISTATE = ("checked", "pressed")  # True / False / "mixed"
-ALL_STATE_KEYS = frozenset(BOOL_STATES + TRISTATE + ("level",))
 CONTROL_KINDS = frozenset({"payment_control", "commit_like", "unverified_control", "account_action"})
 SENSITIVE_CLASSES = frozenset({"password", "new_password", "payment", "otp", "username"})
 SECRET_CLASSES = frozenset({"password", "new_password", "payment", "otp"})  # values are never rendered
 
-DELTA_FALLBACKS = ("navigation", "url_change", "no_baseline", "large_change", "delta_too_large", "overlay", "window")
 # Snapshot v3 (BELLJAR_SNAPSHOT_V3): what the container may report about the layout, and how much of it is drawn.
 OVERLAY_ROLES = frozenset({"dialog", "alertdialog", "listbox"})
 LAYOUT_DEGRADED = frozenset({"no_cdp", "timeout", "size", "drift", "no_document", "no_body", "error"})
@@ -147,7 +145,6 @@ class Node:
     form_action: str = ""
     form_action_host: str = ""
     maxlength: int | None = None
-    inputmode: str = ""
     label: str = ""
     name_matches_payment: bool | None = None  # None: the container did not say, so unknown
     name_matches_otp: bool | None = None
@@ -200,7 +197,7 @@ class Node:
         if self.input_type is not None:
             facts["input_type"] = self.input_type
         # guards.py wants a frame-local form id as a string, or None.
-        facts["form"] = None if self.form is None else self.form
+        facts["form"] = self.form
         for key in ("autocomplete", "form_action", "form_action_host", "label"):
             if getattr(self, key):
                 facts[key] = getattr(self, key)
@@ -264,7 +261,6 @@ class Snapshot:
     frames: tuple[Frame, ...] = ()
     limited_by: str | None = None
     # What lives in OPEN shadow roots, which the walker does not enter: counts only, plus one security fact (a payment field in there).
-    shadow_roots: int = 0
     shadow_controls: int = 0
     shadow_payment_field: bool = False
     # Every submit control of every form the container found, visible or not: (frame origin, form id) -> ({text, hidden, outside, action}, ...). A hidden
@@ -548,7 +544,7 @@ def _parse_node(raw: object, frames: tuple[Frame, ...], base_url: str, layout: L
         cls_state=tuple(dict.fromkeys(s for s in cls_state[:6] if isinstance(s, str) and s in STATE_VOCAB))[:3],
         input_type=input_type, autocomplete=_str(raw, "autocomplete", 100).lower(), form=form,
         form_action=_str(raw, "form_action", 300), form_action_host=_str(raw, "form_action_host", 253).lower(),
-        maxlength=maxlength, inputmode=_str(raw, "inputmode", 20).lower(), label=_str(raw, "label", 200),
+        maxlength=maxlength, label=_str(raw, "label", 200),
         name_matches_payment=facts["name_matches_payment"], name_matches_otp=facts["name_matches_otp"],
         sensitive_prefilter=facts["sensitive_prefilter"],
         submit=bool(_opt_bool(raw, "submit")), clickable=bool(_opt_bool(raw, "clickable")),
@@ -754,7 +750,6 @@ def validate_snapshot(raw: object) -> Snapshot:
     if not isinstance(shadow.get("payment_field", False), bool):
         _fail("shadow.payment_field: expected boolean")
     return Snapshot(
-        shadow_roots=_int(shadow.get("roots", 0), "shadow.roots", 0, 10**6),
         shadow_controls=_int(shadow.get("controls", 0), "shadow.controls", 0, 10**6),
         shadow_payment_field=shadow.get("payment_field", False),
         form_submits=_form_submits(raw.get("form_submits"), frames),

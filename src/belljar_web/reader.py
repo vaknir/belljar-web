@@ -331,11 +331,6 @@ def _windows(text, terms, offsets, maximum=3600):
     return merged
 
 
-def passages(url, token, terms):
-    """Extract bounded literal matches from an exact-URL snapshot. No untrusted text in metadata."""
-    return passage_data(*passage_inputs(url, token, terms))
-
-
 def passage_inputs(url, token, terms):
     result = excerpt(url, token, 0, None, "")
     text = _pages[token][1]["markdown"] if result.get("status") == "ok" else None

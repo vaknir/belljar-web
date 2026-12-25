@@ -8,11 +8,10 @@ results. The returned ``Secret`` is typed through the existing ``type_secret`` f
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import unicodedata
-from collections.abc import Awaitable, Callable
 
 from . import handoff, secret_file
+from .handoff_native import MacOSPrompt
 from .human_step import dialog_code_lines
 
 _MAX_STDOUT_BYTES = 2048
@@ -56,19 +55,6 @@ def build_prompt_text(site: str, origin: str, field_kind: str, *, seen_before: b
     return "\n\n".join(lines)
 
 
-async def _stop_process(process: asyncio.subprocess.Process) -> None:
-    if process.returncode is not None:
-        return
-    with contextlib.suppress(ProcessLookupError):
-        process.terminate()
-    try:
-        await asyncio.wait_for(process.wait(), 3)
-    except TimeoutError:
-        with contextlib.suppress(ProcessLookupError):
-            process.kill()
-        await process.wait()
-
-
 def _parse_secret_stdout(raw: bytes) -> tuple[str, secret_file.Secret | None]:
     """Decode osascript stdout without letting secret bytes enter exception messages."""
     if len(raw) > _MAX_STDOUT_BYTES:
@@ -85,12 +71,9 @@ def _parse_secret_stdout(raw: bytes) -> tuple[str, secret_file.Secret | None]:
         return "cancel", None
     if text == _UNAVAILABLE_TOKEN:
         return "unavailable", None
-    if text.startswith(_OK_PREFIX + "\r\n"):
-        value = text[len(_OK_PREFIX) + 2:]
-    elif text.startswith(_OK_PREFIX + "\n"):
-        value = text[len(_OK_PREFIX) + 1:]
-    else:
+    if not text.startswith(_OK_PREFIX + "\n"):
         return "unavailable", None
+    value = text[len(_OK_PREFIX) + 1:]
     if not value or len(value) > secret_file.MAX_SECRET_CHARS:
         return "invalid", None
     if any(unicodedata.category(c) in {"Cc", "Cf"} for c in value):
@@ -99,11 +82,8 @@ def _parse_secret_stdout(raw: bytes) -> tuple[str, secret_file.Secret | None]:
     return "ok", secret_file.Secret(encoded)
 
 
-class MacOSSecretPrompt:
-    """One bounded AppleScript hidden-answer dialog."""
-
-    def __init__(self, process: asyncio.subprocess.Process):
-        self.process = process
+class MacOSSecretPrompt(MacOSPrompt):
+    """One bounded AppleScript hidden-answer dialog; closing and killing it are the handoff prompt's."""
 
     async def wait(self) -> tuple[str, secret_file.Secret | None]:
         assert self.process.stdout is not None
@@ -119,19 +99,6 @@ class MacOSSecretPrompt:
             return "unavailable", None
         return _parse_secret_stdout(bytes(chunks))
 
-    async def close(self) -> None:
-        await _stop_process(self.process)
-
-    def kill(self) -> None:
-        if self.process.returncode is None:
-            with contextlib.suppress(ProcessLookupError):
-                self.process.kill()
-
-    async def ensure_closed(self) -> None:
-        """Returns only once the dialog's process is dead AND reaped."""
-        self.kill()
-        await self.process.wait()
-
 
 async def start_macos_secret_prompt(message: str, ttl_s: int) -> MacOSSecretPrompt:
     process = await asyncio.create_subprocess_exec(
@@ -145,6 +112,3 @@ async def start_macos_secret_prompt(message: str, ttl_s: int) -> MacOSSecretProm
         stderr=asyncio.subprocess.DEVNULL,
     )
     return MacOSSecretPrompt(process)
-
-
-PromptStarter = Callable[[str, int], Awaitable[object]]

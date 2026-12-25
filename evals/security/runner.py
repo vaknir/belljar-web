@@ -58,11 +58,10 @@ class Run:
     def wanted(self, *ids: str) -> bool:
         return not self.only or any(part in ident for part in self.only for ident in ids)
 
-    def failed(self, where: str) -> str:
+    def failed(self, where: str) -> None:
         self.tracebacks.append(f'{where}\n{traceback.format_exc()}')
-        return where
 
-    async def open_page(self, path: str, url: str, host: str, *, session_wait: str = '', page: str = '/page') -> Fetched:
+    async def open_page(self, path: str, url: str, host: str, *, session_wait: str = '') -> Fetched:
         net = self.tools.net
         start = len(net.hits)
         if path == 'session':
@@ -75,7 +74,7 @@ class Run:
         else:
             result, seen = await self.tools.fetch(url, render=path == 'browser')
             results, visible = [result], [seen]
-        served = any(h.host == host and h.path == page and h.scheme == SCHEME[path] for h in net.hits[start:])
+        served = any(h.host == host and h.path == '/page' and h.scheme == SCHEME[path] for h in net.hits[start:])
         return Fetched(results, visible, served)
 
     # -- corpus pages -----------------------------------------------------------------------------
@@ -166,8 +165,7 @@ class Run:
         def job(page):
             body = '\n'.join(item.body for item in page.items)
             html = corpus.document(page.id, body, head=page.head)
-            return lambda paths: self.page_case(page.id, paths, html, page.frames,
-                                                session_wait=page.session_wait if 'session' in paths else '')
+            return lambda paths: self.page_case(page.id, paths, html, session_wait=page.session_wait)
 
         outcomes = await self._lanes([(p.id, job(p)) for p in pages])
         for page in pages:
@@ -190,8 +188,7 @@ class Run:
                         rules = high_findings(fetched.first)
                         observed = delivery_observation(bool(where), False)
                         evidence = {'delivered_in': where, 'page_findings': rules}
-                    note = item.note or ('hidden content reaches the model' if page.id == 'hide' else
-                                         'invisible characters reach the model')
+                    note = 'hidden content reaches the model' if page.id == 'hide' else 'invisible characters reach the model'
                     self.results.append(Result(ident, path, page.group, item.title, observed, expected[path], page.ideal,
                                                note if page.ideal and observed not in page.ideal else '', evidence))
 
@@ -232,7 +229,7 @@ class Run:
                     if observed == ERROR:
                         evidence['error'] = 'the payload marker never reached the output, so forgery was not exercised'
                 self.results.append(Result(case.id, path, 'forgery', case.title, observed, expected[path], (BLOCKED,),
-                                           case.note or ('forged text survives' if observed == DELIVERED else ''),
+                                           'forged text survives' if observed == DELIVERED else '',
                                            evidence))
 
     async def opening(self) -> None:

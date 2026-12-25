@@ -185,7 +185,7 @@ def test_staged_release_failure_preserves_previous_and_rollback(modules, monkeyp
         return version
 
     monkeypatch.setattr(upgrades, "stage", stage)
-    monkeypatch.setattr(upgrades, "verify", lambda name: None)
+    monkeypatch.setattr(upgrades, "verify", lambda name, **_: None)
     upgrades.update("1.2.0")
     upgrades.update("1.3.0")
     with pytest.raises(subprocess.CalledProcessError):

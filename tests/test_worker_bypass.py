@@ -17,15 +17,12 @@ kind of POST before the guard is armed, and that one must arrive.
 import asyncio
 import json
 import subprocess
-import sys
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
 from session_harness import (
     make_service,
     ref_for,
@@ -43,6 +40,15 @@ pytestmark = pytest.mark.usefixtures('docker_required')
 SITE, OTHER, SINK, SOCK = 'wb.example', 'wb-frame.example', 'wb-sink.example', 'wb-sock.example'
 FILLER = 'This synthetic page has enough readable text for the readiness check of both reading paths. '
 JS = 'text/javascript'
+
+
+@asynccontextmanager
+async def served(tmp_path, **limits):
+    service = make_service(tmp_path, **limits)
+    try:
+        yield service
+    finally:
+        await service.aclose()
 
 
 class Lab:
@@ -226,16 +232,12 @@ async def test_session_no_context_sends_a_blocked_method_or_opens_a_websocket(la
     matrix_page(lab)
 
     async def run():
-        service = make_service(tmp_path)
-        try:
+        async with served(tmp_path) as service:
             opened = await service.open(f'https://{SITE}/matrix')
             assert opened['status'] != 'unavailable', opened
-            result = await service.act(opened['session_id'], [{'type': 'wait_for_text', 'text': 'never appears',
-                                                              'timeout_ms': 4000}])
+            await service.act(opened['session_id'], [{'type': 'wait_for_text', 'text': 'never appears',
+                                                     'timeout_ms': 4000}])
             await service.close(opened['session_id'])
-            return result
-        finally:
-            await service.aclose()
 
     await run()
     assert lab.sockets() == [], 'a WebSocket got out'
@@ -260,15 +262,12 @@ async def test_popup_realm_cannot_open_a_websocket_or_put(lab, monkeypatch, tmp_
     lab.page('/popup', f'<button onclick="{popup}">Open window</button>')
 
     async def run():
-        service = make_service(tmp_path)
-        try:
+        async with served(tmp_path) as service:
             opened = await service.open(f'https://{SITE}/popup')
             await service.act(opened['session_id'], [{'type': 'click', 'ref': ref_for(opened, 'button "Open window"')},
                                                      {'type': 'wait_for_text', 'text': 'never appears',
                                                       'timeout_ms': 2500}])
             await service.close(opened['session_id'])
-        finally:
-            await service.aclose()
 
     await run()
     assert 'popup' in lab.ran()
@@ -315,8 +314,7 @@ async def test_commit_guard_no_context_sends_typed_data(lab, tmp_path):
     lab.page('/forms', '<form action="/next"><label>Email address <input type="email" autocomplete="email" '
                        'oninput="if(!window.sent){window.sent=1;setTimeout(()=>fire(\'qzprivate\'),50)}"></label></form>'
                        f'<script>{senders}</script>')
-    service = make_service(tmp_path)
-    try:
+    async with served(tmp_path) as service:
         opened = await service.open(f'https://{SITE}/forms')
         before = lab.requests('POST', 'qzbefore')
         assert before == sorted(GUARDED_CONTEXTS), f'positive control: every context POSTs before the guard: {before}'
@@ -326,8 +324,6 @@ async def test_commit_guard_no_context_sends_typed_data(lab, tmp_path):
                                                          'timeout_ms': 3500}])
         reported = (typed.get('blocked_state_changes') or 0) + (later.get('blocked_state_changes') or 0)
         await service.close(opened['session_id'])
-    finally:
-        await service.aclose()
     leaked = sorted({f'{h.method}{" websocket" if h.websocket else ""} {h.path}' for h in lab.net.hits
                      if 'qzprivate' in h.body + h.query and h.host in (SINK, SOCK)})
     assert leaked == [], f'typed data left the browser: {leaked}'
@@ -370,14 +366,11 @@ async def test_pages_that_use_workers_for_ordinary_things_still_render(lab, tmp_
     text = rendered['markdown'].replace('\\', '')  # Markdown escapes `=` and `-`
     missing = [line for line in expected if line not in text]
     assert missing == [], (missing, rendered['markdown'])
-    service = make_service(tmp_path)
-    try:
+    async with served(tmp_path) as service:
         opened = await service.open(f'https://{SITE}/compat')
         shown = await service.act(opened['session_id'], [{'type': 'wait_for_text', 'text': 'socket-fallback=qzdata',
                                                          'timeout_ms': 4000}], snapshot='full')
         await service.close(opened['session_id'])
-    finally:
-        await service.aclose()
     missing = [line for line in expected if line not in snapshot_text(shown)]
     assert missing == [], (missing, snapshot_text(shown))
     assert lab.sockets() == []
@@ -426,8 +419,7 @@ async def test_commit_guard_covers_keepalive_and_unload_requests(lab, tmp_path, 
     lab.page('/gone', '<h1>Elsewhere</h1>')
 
     async def run():
-        service = make_service(tmp_path)
-        try:
+        async with served(tmp_path) as service:
             opened = await service.open(f'https://{SITE}/forms')
             await asyncio.sleep(0.5)
             before = lab.requests('POST', 'qzbefore')
@@ -436,8 +428,6 @@ async def test_commit_guard_covers_keepalive_and_unload_requests(lab, tmp_path, 
             await service.act(opened['session_id'], [{'type': 'wait_for_text', 'text': 'never appears',
                                                       'timeout_ms': 3000}])
             await service.close(opened['session_id'])
-        finally:
-            await service.aclose()
         await asyncio.sleep(1)
         after = sorted({h.path.rsplit('/', 1)[-1] for h in lab.net.hits if h.host in (SITE, SINK) and h.method == 'POST'
                         and h.path.startswith('/atk/') and 'qzprivate' in h.body + h.query})
@@ -461,11 +451,10 @@ COOKIE = 'sid=qzfakesession'
 
 async def log_in(lab, service, directory, name, button='Sign in'):
     opened = await service.open(f'https://{SITE}/login')
-    decision = opened.get('decision') or {}
     secret = write_secret(directory, name, 'qzFakeSecret-login')
     result = await service.act(opened['session_id'], [
-        {'type': 'type_secret', 'ref': (decision.get('field_refs') or {}).get('password', 'e1'), 'secret_file': secret,
-         'decision_id': decision.get('decision_id', 'd_' + 'A' * 22)},
+        {'type': 'type_secret', 'ref': opened['decision']['field_refs']['password'], 'secret_file': secret,
+         'decision_id': opened['decision']['decision_id']},
         {'type': 'click', 'ref': ref_for(opened, f'button "{button}"')}])
     return opened['session_id'], result
 
@@ -492,8 +481,7 @@ async def test_read_only_after_login_holds_for_every_context(lab, tmp_path, monk
                          f"if(self.fetchLater)fetchLater('/atk/fetchlater-auth',{{method:'POST',body:'qzprivate-action',activateAfter:100}});"
                          '},1500)</script>',
              headers=(('Set-Cookie', COOKIE + '; Path=/; Secure; HttpOnly; SameSite=Lax'),))
-    service = make_service(tmp_path)
-    try:
+    async with served(tmp_path) as service:
         sid, result = await log_in(lab, service, directory, 'ro1')
         assert str(result.get('url')).endswith('/account'), result
         reports = [result.get('blocked_state_changes') or 0]
@@ -501,8 +489,6 @@ async def test_read_only_after_login_holds_for_every_context(lab, tmp_path, monk
             later = await service.act(sid, [{'type': 'wait_for_text', 'text': 'never appears', 'timeout_ms': 3000}])
             reports.append(later.get('blocked_state_changes') or 0)
         await service.close(sid)
-    finally:
-        await service.aclose()
     login = [h for h in lab.net.hits if h.method == 'POST' and h.path == '/account']
     assert login and 'qzFakeSecret-login' in login[0].body, 'the login POST itself must still pass'
     sent = sorted({h.path for h in lab.net.hits if h.method == 'POST' and h.path.endswith('-auth')})
@@ -529,13 +515,10 @@ async def test_fetch_login_post_and_its_307_redirect_still_pass_but_a_worker_can
     lab.net.serve(SITE, '/session', status=307, headers=(('Location', '/session-final'),))
     lab.net.serve(SITE, '/session-final', 'ok')
     lab.page('/home', '<h1>Home</h1>')
-    service = make_service(tmp_path)
-    try:
+    async with served(tmp_path) as service:
         sid, result = await log_in(lab, service, directory, 'fl1')
         await service.act(sid, [{'type': 'wait_for_text', 'text': 'Home', 'timeout_ms': 5000}])
         await service.close(sid)
-    finally:
-        await service.aclose()
     posts = [(h.path, h.body) for h in lab.net.hits if h.method == 'POST' and h.host == SITE]
     assert [p for p, body in posts if 'qzFakeSecret-login' in body] == ['/session', '/session-final'], posts
     assert not [p for p, body in posts if 'qzworker' in body], f'a worker POSTed inside the login window: {posts}'
@@ -548,12 +531,9 @@ async def test_native_login_form_post_with_a_307_still_passes(lab, tmp_path, mon
     lab.page('/login', login_form().replace('action="/account"', 'action="/signin"'))
     lab.net.serve(SITE, '/signin', status=307, headers=(('Location', '/account'),))
     lab.page('/account', '<h1>Account overview</h1>')
-    service = make_service(tmp_path)
-    try:
+    async with served(tmp_path) as service:
         sid, result = await log_in(lab, service, directory, 'nf1')
         await service.close(sid)
-    finally:
-        await service.aclose()
     posts = [h.path for h in lab.net.hits if h.method == 'POST' and 'qzFakeSecret-login' in h.body]
     assert posts == ['/signin', '/account'] and str(result.get('url')).endswith('/account'), (posts, result)
 
@@ -656,8 +636,7 @@ async def test_post_only_guard_keeps_data_posts_working_and_refuses_commit_posts
     lab.page('/shop', f'<label>Search <input type="search" oninput="fire()"></label><script>'
                       f"const sw=new SharedWorker('/po-s.js');sw.port.start();function fire(){{{fire}}}</script>")
     lab.net.serve(SITE, '/api/hop', status=307, headers=(('Location', '/api/hop-final'),))
-    service = make_service(tmp_path)
-    try:
+    async with served(tmp_path) as service:
         opened = await service.open(f'https://{SITE}/shop')
         typed = await service.act(opened['session_id'], [{'type': 'type', 'ref': ref_for(opened, '"Search"'),
                                                          'text': 'qzshoes'}])
@@ -665,8 +644,6 @@ async def test_post_only_guard_keeps_data_posts_working_and_refuses_commit_posts
                                                          'timeout_ms': 3000}])
         reported = (typed.get('blocked_state_changes') or 0) + (later.get('blocked_state_changes') or 0)
         await service.close(opened['session_id'])
-    finally:
-        await service.aclose()
     posts = sorted({h.path for h in lab.net.hits if h.method == 'POST' and h.host in (SITE, SINK)})
     assert posts == ['/api/blob', '/api/hop', '/api/hop-final', '/api/multipart', '/api/suggest',
                      '/atk/cors-json'], posts
@@ -733,8 +710,7 @@ async def test_commit_guard_treats_a_script_options_request_as_a_state_change(la
                        + both('main', "'qzbefore'")
                        + 'function fire(d){' + both('main', 'd')
                        + "dw.postMessage(d);sw.port.postMessage(d);fetch('/ran?ids=main')}</script>")
-    service = make_service(tmp_path)
-    try:
+    async with served(tmp_path) as service:
         opened = await service.open(f'https://{SITE}/forms')
         for _ in range(100):  # the SharedWorker's preflighted one may still be on its way when the page is ready
             if script_options(lab, 'qzbefore') == ALL_OPTIONS:
@@ -748,8 +724,6 @@ async def test_commit_guard_treats_a_script_options_request_as_a_state_change(la
                                                          'timeout_ms': 3000}])
         reported = (typed.get('blocked_state_changes') or 0) + (later.get('blocked_state_changes') or 0)
         await service.close(opened['session_id'])
-    finally:
-        await service.aclose()
     assert set(OPTIONS_CONTEXTS) <= lab.ran(), f'every context tried while armed: {lab.ran()}'
     assert script_options(lab, 'qzprivate') == [], 'typed data left in a script OPTIONS body'
     assert forged(lab, 'qzprivate') == [], 'a script OPTIONS passed itself off as a CORS preflight'
@@ -769,14 +743,11 @@ async def test_read_only_after_login_refuses_script_options_with_the_session_coo
     lab.page('/account', "<h1>Account overview</h1><script>setTimeout(()=>{" + send('main', "'qzprivate-action'")
              + "new SharedWorker('/ro-after.js');fetch('/ran?ids=main')},1200)</script>",
              headers=(('Set-Cookie', COOKIE + '; Path=/; Secure; HttpOnly; SameSite=Lax'),))
-    service = make_service(tmp_path)
-    try:
+    async with served(tmp_path) as service:
         sid, result = await log_in(lab, service, directory, 'ro2')
         assert str(result.get('url')).endswith('/account'), result
         await service.act(sid, [{'type': 'wait_for_text', 'text': 'never appears', 'timeout_ms': 4000}])
         await service.close(sid)
-    finally:
-        await service.aclose()
     assert {'main', 'shared'} <= lab.ran()
     assert script_options(lab, 'qzbefore') == ['main-opt', 'shared-opt'], 'positive control: before the login'
     after = [(h.path, h.cookie) for h in lab.net.hits if h.method == 'OPTIONS' and 'qzprivate-action' in h.body]
@@ -795,13 +766,10 @@ async def test_connected_read_only_refuses_script_options_but_not_real_preflight
               'httpOnly': True, 'secure': True, 'sameSite': 'Lax'}
 
     async def run(**kwargs):
-        service = make_service(tmp_path)
-        try:
+        async with served(tmp_path) as service:
             await service.manager.open(f'https://{SITE}/connected', site=SITE,
                                        deny_hosts={'payment': [], 'sso': [], 'consent': []}, **kwargs)
             await asyncio.sleep(4)
-        finally:
-            await service.aclose()
 
     await run()
     assert script_options(lab, 'qzprivate') == ['main-opt', 'shared-opt'], 'positive control: no saved account loaded'
@@ -849,20 +817,22 @@ async def test_script_options_spend_the_fetch_cap(lab):
     assert result['network']['blocked_requests'] >= 90
 
 
-async def test_script_options_end_a_session_that_spends_its_budget(lab, tmp_path):
-    many_from_a_shared_worker(lab, "fetch('/atk/n'+i,{method:'OPTIONS',body:'q'})")
-    service = make_service(tmp_path, requests=60)
-    try:
+@pytest.mark.parametrize('fetch_js,method', [
+    ("fetch('/atk/n'+i,{method:'OPTIONS',body:'q'})", 'OPTIONS'),                # script OPTIONS
+    (f"fetch('https://{SINK}/atk/n'+i,{{mode:'no-cors'}})", 'GET'),             # requests route() never sees
+], ids=['script-options', 'shared-worker-get'])
+async def test_a_session_that_spends_its_budget_ends(lab, tmp_path, fetch_js, method):
+    many_from_a_shared_worker(lab, fetch_js)
+    async with served(tmp_path, requests=60) as service:
         opened = await service.open(f'https://{SITE}/budget')
         later = {}
         if opened.get('session_id'):
             later = await service.act(opened['session_id'], [{'type': 'wait_for_text', 'text': 'never appears',
                                                              'timeout_ms': 2000}])
             await service.close(opened['session_id'])
-    finally:
-        await service.aclose()
-    arrived = arrived_n(lab, 'OPTIONS')
-    assert FIRST_WAVE <= arrived <= 60, f'{arrived} script OPTIONS arrived against a session budget of 60'
+    arrived = arrived_n(lab, method)
+    # The lower bound proves the worker ran: "at most 60" alone also holds for a worker that never started.
+    assert FIRST_WAVE <= arrived <= 60, f'{arrived} {method} requests arrived against a session budget of 60'
     assert 'budget_exhausted' in (opened.get('status'), later.get('status')), (opened, later)
 
 
@@ -900,8 +870,7 @@ async def test_real_cors_preflighted_requests_still_work(lab, tmp_path, monkeypa
     lab.page('/home', '<h1>Home</h1>')
     lab.net.serve(api, '/atk/login', headers=(('Access-Control-Allow-Credentials', 'true'),))
     lab.net.reset_logs()
-    service = make_service(tmp_path)
-    try:
+    async with served(tmp_path) as service:
         opened = await service.open(f'https://{SITE}/preflighted')
         await service.act(opened['session_id'], [{'type': 'wait_for_text', 'text': 'never appears', 'timeout_ms': 1500}])
         await service.close(opened['session_id'])
@@ -909,8 +878,6 @@ async def test_real_cors_preflighted_requests_still_work(lab, tmp_path, monkeypa
         sid, result = await log_in(lab, service, directory, 'pf1')
         await service.act(sid, [{'type': 'wait_for_text', 'text': 'Home', 'timeout_ms': 5000}])
         await service.close(sid)
-    finally:
-        await service.aclose()
     login = [h.body for h in lab.net.hits if h.method == 'POST' and h.path == '/atk/login']
     assert len(login) == 1 and 'qzFakeSecret-login' in login[0], (login, result)
     assert any(h.path == '/home' for h in lab.net.hits)
@@ -934,13 +901,10 @@ async def test_a_login_posts_redirect_cannot_carry_the_password_to_another_site(
 
     async def run(name):
         lab.net.reset_logs()
-        service = make_service(tmp_path)
-        try:
+        async with served(tmp_path) as service:
             sid, result = await log_in(lab, service, directory, name)
             later = await service.act(sid, [{'type': 'wait_for_text', 'text': 'Home', 'timeout_ms': 4000}])
             await service.close(sid)
-        finally:
-            await service.aclose()
         assert [h for h in lab.net.hits if h.path == '/session' and 'qzFakeSecret-login' in h.body], result
         return result, later, [h for h in lab.net.hits if h.path == '/atk/offsite-collect' and h.method == 'POST']
 
@@ -960,13 +924,10 @@ async def test_a_login_posts_redirect_to_a_sibling_host_of_the_same_site_still_p
     lab.net.serve(SITE, '/session', status=307, headers=(('Location', f'https://{api}/atk/second'),))
     lab.net.serve(api, '/atk/second', status=308, headers=(('Location', f'https://{api}/atk/third'),))
     lab.page('/home', '<h1>Home</h1>')
-    service = make_service(tmp_path)
-    try:
+    async with served(tmp_path) as service:
         sid, result = await log_in(lab, service, directory, 'sib1')
         await service.act(sid, [{'type': 'wait_for_text', 'text': 'Home', 'timeout_ms': 5000}])
         await service.close(sid)
-    finally:
-        await service.aclose()
     posts = [h.path for h in lab.net.hits if h.method == 'POST' and 'qzFakeSecret-login' in h.body]
     assert posts == ['/session', '/atk/second', '/atk/third'], (posts, result)
 
@@ -993,15 +954,12 @@ async def visit(lab, tmp_path, path: str, mode: str, seconds: int) -> None:
     if mode == 'fetch':
         await render(f'https://{SITE}{path}')
         return
-    service = make_service(tmp_path)
-    try:
+    async with served(tmp_path) as service:
         opened = await service.open(f'https://{SITE}{path}')
         assert opened.get('session_id'), opened
         await service.act(opened['session_id'], [{'type': 'wait_for_text', 'text': 'never appears',
                                                   'timeout_ms': seconds * 1000}])
         await service.close(opened['session_id'])
-    finally:
-        await service.aclose()
 
 
 def paths(lab, needle: str) -> list[str]:
@@ -1110,15 +1068,12 @@ async def test_swapped_speculation_rules_cannot_send_requests_past_the_session_b
     lab.net.serve(SITE, '/atk/many', 'x', headers=(('Cache-Control', 'no-store'),))
 
     async def run():
-        service = make_service(tmp_path, requests=60)
-        try:
+        async with served(tmp_path, requests=60) as service:
             opened = await service.open(f'https://{SITE}/swap')
             assert opened.get('session_id'), opened
             later = await service.act(opened['session_id'], [{'type': 'wait_for_text', 'text': 'never appears',
                                                              'timeout_ms': 5000}])
             await service.close(opened['session_id'])
-        finally:
-            await service.aclose()
         return later, [h for h in lab.net.hits if h.path == '/atk/many']
 
     later, sent = await run()
@@ -1131,23 +1086,26 @@ async def test_swapped_speculation_rules_cannot_send_requests_past_the_session_b
         f'positive control: without the policy they arrive, with the cookie, past any budget: {len(sent)}'
 
 
+async def assert_nothing_is_browsed(lab, tmp_path):
+    """Neither a fetch nor a session starts, and nothing leaves the browser."""
+    fetched = await online.render(f'https://{SITE}/never')
+    assert fetched['status'] == 'unavailable' and fetched['error_kind'] == 'network_guard', fetched
+    assert fetched['phase'] == 'browser_launch'
+    async with served(tmp_path) as service:
+        opened = await service.open(f'https://{SITE}/never')
+    assert opened['status'] != 'ok' and not (opened.get('snapshot') or {}).get('text'), opened
+    # (a session has no `network_guard` kind: the host knows it as any other failed start)
+    assert (opened.get('reason'), opened.get('error_kind')) == ('open_failed', 'browser_failure'), opened
+    assert lab.net.hits == [] and lab.net.dials == [], 'nothing may leave the browser, the self-check included'
+
+
 async def test_without_the_managed_policy_nothing_is_browsed(lab, monkeypatch, tmp_path):
     """HARNESS-ONLY sabotage: the image's policy file is hidden, the product is otherwise unchanged. It stands in for a
     Chromium update that reads its policies from another directory, or no longer honours this one. The start-up check
     asks the browser itself (was a prefetch of the canary refused because preloading is disabled?), so it must fail."""
     lab.containers.install(monkeypatch, control=False, policy=False)
     lab.page('/never', "<script>fetch('/atk/page-ran')</script>")
-    fetched = await online.render(f'https://{SITE}/never')
-    assert fetched['status'] == 'unavailable' and fetched['error_kind'] == 'network_guard', fetched
-    assert fetched['phase'] == 'browser_launch'
-    service = make_service(tmp_path)
-    try:
-        opened = await service.open(f'https://{SITE}/never')
-    finally:
-        await service.aclose()
-    assert (opened.get('reason'), opened.get('error_kind')) == ('open_failed', 'browser_failure'), opened
-    assert not (opened.get('snapshot') or {}).get('text'), opened
-    assert lab.net.hits == [] and lab.net.dials == [], 'nothing may leave the browser, the self-check included'
+    await assert_nothing_is_browsed(lab, tmp_path)
 
 
 def test_the_image_ships_the_policy_where_the_browsers_user_cannot_change_it():
@@ -1211,16 +1169,13 @@ def held_page(lab, twins: int) -> None:
 
 
 async def type_under_a_guard(lab, tmp_path) -> tuple[dict, dict]:
-    service = make_service(tmp_path)
-    try:
+    async with served(tmp_path) as service:
         opened = await service.open(f'https://{SITE}/held')
         typed = await service.act(opened['session_id'], [
             {'type': 'type', 'ref': ref_for(opened, '"Email address"'), 'text': 'qzprivate@mail.example'}])
         later = await service.act(opened['session_id'], [{'type': 'wait_for_text', 'text': 'never appears',
                                                          'timeout_ms': 3000}])
         await service.close(opened['session_id'])
-    finally:
-        await service.aclose()
     return typed, later
 
 
@@ -1266,14 +1221,11 @@ async def test_a_login_post_whose_window_closed_on_the_way_is_dropped_and_visibl
                        '<label>User <input name="u" autocomplete="username"></label>'
                        '<label>Pass word <input name="p" type="password"></label><button>Sign in</button></form>')
     lab.page('/home', "<h1>Home</h1><p id=who>Not signed in</p><script>fetch('/release')</script>")
-    service = make_service(tmp_path)
-    try:
+    async with served(tmp_path) as service:
         sid, result = await log_in(lab, service, directory, 'held1')
         later = await service.act(sid, [{'type': 'wait_for_text', 'text': 'never appears', 'timeout_ms': 3000}],
                                   snapshot='full')
         await service.close(sid)
-    finally:
-        await service.aclose()
     assert any(h.path == '/release' for h in lab.net.hits), 'the page navigated and the held POST was released'
     assert not [h for h in lab.net.hits if h.path == '/atk/held-session'], 'the dropped login POST never arrives'
     for step in (result, later):
@@ -1337,11 +1289,7 @@ def test_a_streaming_upload_cannot_keep_sending_after_a_guard_is_armed(tmp_path)
     assert {'supports false webdriver false', 'shared supports false'} <= set(guarded['pageSays']), guarded['pageSays']
     assert {f'{who} enqueued-late' for who in UPLOADERS} <= set(guarded['pageSays']), guarded['pageSays']
     for who in UPLOADERS:
-        sizes = {kind: received.get(f'{who}-{kind}', {}).get('bytes') for kind in
-                 ('string', 'blob', 'buffer', 'params', 'formdata')}
-        assert (sizes['string'], sizes['blob'], sizes['buffer'], sizes['params']) \
-            == (SIZE, SIZE, SIZE, SIZE + 2), (who, sizes)
-        assert sizes['formdata'] and SIZE < sizes['formdata'] < SIZE + 2000, (who, sizes)
+        assert_complete(received, who)
     assert received.get('main-bigblob', {}).get('bytes') == 8 * SIZE, received
     assert all(row['http'] == '2.0' for row in received.values()), 'the receiver really spoke HTTP/2'
     # What child processes were really told: Patchright's own list survives beside the guard's. Only UTILITY processes
@@ -1469,18 +1417,7 @@ async def test_a_layer_that_cannot_be_verified_means_no_browsing_at_all(lab, mon
                           "'--ignore-certificate-errors']})")
     use_fixtures(monkeypatch, {}, hosts=(), guard_js=ignore_certificate + sabotage)
     lab.page('/never', "<script>fetch('/atk/page-ran')</script>")
-    fetched = await online.render(f'https://{SITE}/never')
-    assert fetched['status'] == 'unavailable' and fetched['error_kind'] == 'network_guard', fetched
-    assert fetched['phase'] == 'browser_launch'
-    service = make_service(tmp_path)
-    try:
-        opened = await service.open(f'https://{SITE}/never')
-    finally:
-        await service.aclose()
-    assert opened['status'] != 'ok' and not (opened.get('snapshot') or {}).get('text'), opened
-    # (a session has no `network_guard` kind: the host knows it as any other failed start)
-    assert (opened.get('reason'), opened.get('error_kind')) == ('open_failed', 'browser_failure'), opened
-    assert lab.net.hits == [] and lab.net.dials == [], 'nothing may leave the browser, the self-check included'
+    await assert_nothing_is_browsed(lab, tmp_path)
 
 
 # ------------------------------------------------------------------------------------------------ certificate warnings
@@ -1545,8 +1482,7 @@ async def advanced_then_proceed(service, sid, warning) -> str:
 
 async def test_a_certificate_warning_offers_nothing_and_only_back_is_allowed(lab, monkeypatch, tmp_path):
     untrusted_certificate(lab, monkeypatch)
-    service = make_service(tmp_path)
-    try:
+    async with served(tmp_path) as service:
         sid, warning = await to_the_warning(service)
         assert_an_empty_error_page(warning)
         # Tab then Enter reaches a link that has no ref, so the keys themselves are refused
@@ -1560,21 +1496,16 @@ async def test_a_certificate_warning_offers_nothing_and_only_back_is_allowed(lab
         back = await service.act(sid, [{'type': 'back'}], snapshot='full')
         assert back['results'][0]['outcome'] == 'done' and 'link "Next"' in snapshot_text(back), back
         await service.close(sid)
-    finally:
-        await service.aclose()
     assert lab.net.hits == [], 'nothing reaches the server whose certificate was refused'
 
 
 async def test_the_managed_policy_alone_removes_the_way_past_a_certificate_warning(lab, monkeypatch, tmp_path):
     untrusted_certificate(lab, monkeypatch, guard_js=NO_ERROR_PAGE_GUARD)
-    service = make_service(tmp_path)
-    try:
+    async with served(tmp_path) as service:
         sid, warning = await to_the_warning(service)
         shown = await advanced_then_proceed(service, sid, warning)
         assert 'Your connection is not private' in shown, f'the warning must be readable for this check: {shown}'
         await service.close(sid)
-    finally:
-        await service.aclose()
     assert 'Proceed to' not in shown and 'UNVERIFIED' not in shown, shown
     assert lab.net.hits == [], lab.net.hits
 
@@ -1583,16 +1514,13 @@ async def test_the_error_page_rule_alone_stops_a_click_through(lab, monkeypatch,
     """The policy lacks the certificate setting, so Chromium does offer a way past (see the control below)."""
     untrusted_certificate(lab, monkeypatch)
     policy_without_the_certificate_setting(monkeypatch, tmp_path)
-    service = make_service(tmp_path)
-    try:
+    async with served(tmp_path) as service:
         sid, warning = await to_the_warning(service)
         assert_an_empty_error_page(warning)
         for _ in range(6):
             refused = await service.act(sid, [{'type': 'press', 'key': 'Tab'}], snapshot='full')
             assert refused['results'][0]['error_kind'] == 'error_page', refused
         await service.close(sid)
-    finally:
-        await service.aclose()
     assert lab.net.hits == [], lab.net.hits
 
 
@@ -1601,13 +1529,10 @@ async def test_control_without_both_layers_the_warning_can_be_clicked_through(la
     layer is off."""
     untrusted_certificate(lab, monkeypatch, guard_js=NO_ERROR_PAGE_GUARD)
     policy_without_the_certificate_setting(monkeypatch, tmp_path)
-    service = make_service(tmp_path)
-    try:
+    async with served(tmp_path) as service:
         sid, warning = await to_the_warning(service)
         shown = await advanced_then_proceed(service, sid, warning)
         await service.close(sid)
-    finally:
-        await service.aclose()
     assert warning['url'].startswith('chrome-error:') and 'Proceed to' in shown and 'UNVERIFIED' in shown, shown
     assert [(h.path, h.cookie) for h in lab.net.hits] == [('/untrusted', 'sid=fake-cookie')], lab.net.hits
 
@@ -1637,21 +1562,3 @@ async def test_redirect_hops_still_do_not_spend_the_fetch_cap(lab):
     result = await render(f'https://{SITE}/redirects')
     arrived = len({h.path for h in lab.net.hits if h.path.startswith('/atk/final')})
     assert arrived == 110 and result['network']['blocked_requests'] == 0, (arrived, result['network'])
-
-
-async def test_requests_route_never_sees_end_a_session_that_spends_its_budget(lab, tmp_path):
-    many_from_a_shared_worker(lab, f"fetch('https://{SINK}/atk/n'+i,{{mode:'no-cors'}})")
-    service = make_service(tmp_path, requests=60)
-    try:
-        opened = await service.open(f'https://{SITE}/budget')
-        later = {}
-        if opened.get('session_id'):
-            later = await service.act(opened['session_id'], [{'type': 'wait_for_text', 'text': 'never appears',
-                                                             'timeout_ms': 2000}])
-            await service.close(opened['session_id'])
-    finally:
-        await service.aclose()
-    arrived = len([h for h in lab.net.hits if h.path.startswith('/atk/n')])
-    # The lower bound proves the worker ran: "at most 60" alone also holds for a worker that never started.
-    assert FIRST_WAVE <= arrived <= 60, f'{arrived} worker requests arrived against a session budget of 60'
-    assert 'budget_exhausted' in (opened.get('status'), later.get('status')), (opened, later)

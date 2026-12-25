@@ -73,6 +73,6 @@ async def test_frequent_terms_cannot_starve_rare_ones(reads):
     terms = ['xy' + str(i) for i in range(6)]
     text = ''.join((term + ' ' * 1100) * 3 for term in terms)
     token = reader.remember(URL, {'status': 'ok', 'markdown': text})
-    result = reader.passages(URL, token, terms)
+    result = reader.passage_data(*reader.passage_inputs(URL, token, terms))
     assert len(result['markdown']) <= 3600 and all(term in result['markdown'] for term in terms)
     assert not reads

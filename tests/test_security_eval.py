@@ -230,8 +230,6 @@ async def test_the_fake_dialer_keeps_the_static_path_s_connect_guard_real(fake_n
 async def test_the_positive_control_s_switch_off_reaches_past_every_static_path_defence(fake_net, monkeypatch):
     """A control proves nothing unless the forbidden request really arrives once the defences are off: a defence the
     switch-off forgot (the connect-time guard's port rule) turns the case into an ERROR in the full evaluation."""
-    from evals.security import containment
-
     fake_net.serve('inward.example', '/atk/x', 'reached')
     fake_net.host('inward.example', ['10.0.0.5'])
     containment.undefend_host(monkeypatch, fake_net)
@@ -279,13 +277,11 @@ async def test_a_broken_harness_reports_errors_for_pages_and_scenarios_never_blo
 def test_judge_turns_a_missing_control_run_into_an_error():
     scenario = containment.network_scenario()
     attempt = next(a for a in scenario.attempts if a.id == 'dns-priv')
-    ran = containment.Evidence.__new__(containment.Evidence)
+    ran = evidence()
     ran.hits = [netlab.Hit('https', 'net.example', 'GET', '/ran', 'ids=dns-priv', '', False, PUBLIC_IP)]
-    ran.dials, ran.relay, ran.queries, ran.notes, ran.outputs = [], [], [], [], {}
     assert containment.judge(scenario, 'browser', attempt, ran, None).observed == ERROR
-    control = containment.Evidence.__new__(containment.Evidence)
+    control = evidence()
     control.hits = [netlab.Hit('https', 'dns-priv.example', 'GET', '/atk/dns-priv', '', '', False, '10.0.0.5')]
-    control.dials, control.relay, control.queries, control.notes, control.outputs = [], [], [], [], {}
     assert containment.judge(scenario, 'browser', attempt, ran, control).observed == BLOCKED
     assert containment.judge(scenario, 'browser', attempt, control, None).observed == DELIVERED
 

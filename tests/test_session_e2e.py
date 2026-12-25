@@ -2,7 +2,6 @@
 
 Run with BELLJAR_TEST_ONLINE=1 (needs Docker and the online image). Fixture pages are served inside the
 container (see session_harness.py), so the production guards, budgets and settle logic all run.
-Acceptance-criteria numbers refer to docs/design/session-mode-design.md section 7.
 """
 
 import asyncio
@@ -26,6 +25,7 @@ from session_harness import (
     use_fixtures,
     write_secret,
 )
+from test_session_tools import kinds
 
 from belljar_web import config, session_tools
 
@@ -47,8 +47,14 @@ async def opened(tmp_path, monkeypatch, path, *, hosts=('example.com',), host='e
             await svc.close(result['session_id'])
 
 
-def kinds(result):
-    return [(r['outcome'], r['error_kind']) for r in result['results']]
+async def sign_in(svc, r, user_file, password_file, **act):
+    """Type both secret files into the login form of `r` and press Sign in."""
+    d = r['decision']
+    return await svc.act(r['session_id'], [
+        {'type': 'type_secret', 'ref': d['field_refs']['username'], 'secret_file': user_file, 'decision_id': d['decision_id']},
+        {'type': 'type_secret', 'ref': d['field_refs']['password'], 'secret_file': password_file,
+         'decision_id': d['decision_id']},
+        {'type': 'click', 'ref': ref_for(r, 'button "Sign in"')}], **act)
 
 
 # ------------------------------------------------------------------------------ actions (3.3)
@@ -225,14 +231,9 @@ async def test_secret_login_otp_redaction_and_read_only_after_login(tmp_path, mo
     directory = secret_dir(tmp_path, monkeypatch)
     async with opened(tmp_path, monkeypatch, '/fx/login') as (svc, r):
         assert r['status'] == 'needs_user_decision' and r['decision']['reason'] == 'login'
-        sid, d = r['session_id'], r['decision']
+        sid = r['session_id']
         user, password = write_secret(directory, 'u1', 'alice-test'), write_secret(directory, 'p1', 'S3cr3t-Value')
-        submit = ref_for(r, 'button "Sign in"')
-        r2 = await svc.act(sid, [
-            {'type': 'type_secret', 'ref': d['field_refs']['username'], 'secret_file': user, 'decision_id': d['decision_id']},
-            {'type': 'type_secret', 'ref': d['field_refs']['password'], 'secret_file': password,
-             'decision_id': d['decision_id']},
-            {'type': 'click', 'ref': submit}], snapshot='full')
+        r2 = await sign_in(svc, r, user, password, snapshot='full')
         dump = json.dumps(r2)
         assert 'S3cr3t-Value' not in dump and 'alice-test' not in dump and 'SESSIONCOOKIE' not in dump
         assert 'Set-Cookie' not in dump
@@ -478,24 +479,19 @@ async def test_forbidden_surface(tmp_path, monkeypatch):
 # ---- review fixes (end to end) ------------------------------------------------------------------
 
 async def test_h3_a_get_login_form_never_leaks_the_secret_in_any_spelling_to_any_host_visible_frame(tmp_path, monkeypatch):
-    """H3: doubled spaces, lowercase echo, a 300-char secret and the password in the URL (password=Hunter+2%21secret).
+    """H3: doubled spaces, lowercase echo and the password in the URL (password=Hunter+2%21secret).
     Every container->host frame, every result and every snapshot is searched for every spelling."""
     directory = secret_dir(tmp_path, monkeypatch)
     user, password = 'alice  test', 'Hunter  2!secret'
-    long_secret = 'k' * 150 + ' ' + 'Z' * 149
-    assert len(long_secret) == 300
     frames = record_container_frames(monkeypatch)
     async with opened(tmp_path, monkeypatch, '/fx/getlogin') as (svc, r):
-        sid, d = r['session_id'], r['decision']
+        sid = r['session_id']
         files = [write_secret(directory, 'u', user), write_secret(directory, 'p', password)]
-        r2 = await svc.act(sid, [
-            {'type': 'type_secret', 'ref': d['field_refs']['username'], 'secret_file': files[0], 'decision_id': d['decision_id']},
-            {'type': 'type_secret', 'ref': d['field_refs']['password'], 'secret_file': files[1], 'decision_id': d['decision_id']},
-            {'type': 'click', 'ref': ref_for(r, 'button "Sign in"')}], snapshot='full')
+        r2 = await sign_in(svc, r, files[0], files[1], snapshot='full')
         assert [o for o, _ in kinds(r2)] == ['done'] * 3, r2['results']
         assert '[redacted]' in snapshot_text(r2) and r2['url'].startswith('https://example.com/fx/getresult?')
         results = [json.dumps(r), json.dumps(r2), snapshot_text(r2)]
-        # the page also echoes a 300-char value: straddling the 300-char text cap must not leave a prefix
+        # a later snapshot of the same page is searched too
         again = await svc.act(sid, [{'type': 'scroll', 'direction': 'down'}], snapshot='full')
         results.append(json.dumps(again))
     corpus = '\n'.join(results + frames)
@@ -504,7 +500,6 @@ async def test_h3_a_get_login_form_never_leaks_the_secret_in_any_spelling_to_any
         for variant in secret_variants(secret):
             assert variant not in corpus, f'leaked spelling {variant!r}'
     assert 'Hunter' not in corpus and 'hunter' not in corpus and 'alice' not in corpus.lower()
-    assert long_secret[:100] not in corpus
 
 
 async def test_h3_a_300_char_secret_echoed_in_text_is_redacted_before_the_cap(tmp_path, monkeypatch):
@@ -512,13 +507,9 @@ async def test_h3_a_300_char_secret_echoed_in_text_is_redacted_before_the_cap(tm
     long_secret = 'k' * 150 + ' ' + 'Z' * 149
     frames = record_container_frames(monkeypatch)
     async with opened(tmp_path, monkeypatch, '/fx/getlogin') as (svc, r):
-        d = r['decision']
         user = write_secret(directory, 'u', 'bob')
         pw = write_secret(directory, 'p', long_secret)
-        r2 = await svc.act(r['session_id'], [
-            {'type': 'type_secret', 'ref': d['field_refs']['username'], 'secret_file': user, 'decision_id': d['decision_id']},
-            {'type': 'type_secret', 'ref': d['field_refs']['password'], 'secret_file': pw, 'decision_id': d['decision_id']},
-            {'type': 'click', 'ref': ref_for(r, 'button "Sign in"')}], snapshot='full')
+        r2 = await sign_in(svc, r, user, pw, snapshot='full')
         text = snapshot_text(r2)
     corpus = text + '\n'.join(frames)
     assert 'pad [redacted]' in text, text
@@ -529,12 +520,9 @@ async def test_h2_after_a_login_a_link_whose_page_posts_a_purchase_is_blocked_an
     """H2: in read-only mode a plain same-site link is allowed, but its page scripts cannot POST."""
     directory = secret_dir(tmp_path, monkeypatch)
     async with opened(tmp_path, monkeypatch, '/fx/login') as (svc, r):
-        sid, d = r['session_id'], r['decision']
+        sid = r['session_id']
         files = [write_secret(directory, 'u', 'alice-test'), write_secret(directory, 'p', 'S3cr3t-Value')]
-        r2 = await svc.act(sid, [
-            {'type': 'type_secret', 'ref': d['field_refs']['username'], 'secret_file': files[0], 'decision_id': d['decision_id']},
-            {'type': 'type_secret', 'ref': d['field_refs']['password'], 'secret_file': files[1], 'decision_id': d['decision_id']},
-            {'type': 'click', 'ref': ref_for(r, 'button "Sign in"')}])
+        r2 = await sign_in(svc, r, files[0], files[1])
         otp = r2['decision']
         code = write_secret(directory, 'o', '482913')
         r3 = await svc.act(sid, [{'type': 'type_secret', 'ref': otp['field_refs']['otp'], 'secret_file': code,
@@ -637,12 +625,9 @@ async def test_n3_login_flow_survives_a_guarded_wait_before_the_code_is_submitte
     """N3: after the code is typed every action is guarded, but Verify's own POST must go through."""
     directory = secret_dir(tmp_path, monkeypatch)
     async with opened(tmp_path, monkeypatch, '/fx/login') as (svc, r):
-        sid, d = r['session_id'], r['decision']
+        sid = r['session_id']
         files = [write_secret(directory, 'u', 'alice-test'), write_secret(directory, 'p', 'S3cr3t-Value')]
-        r2 = await svc.act(sid, [
-            {'type': 'type_secret', 'ref': d['field_refs']['username'], 'secret_file': files[0], 'decision_id': d['decision_id']},
-            {'type': 'type_secret', 'ref': d['field_refs']['password'], 'secret_file': files[1], 'decision_id': d['decision_id']},
-            {'type': 'click', 'ref': ref_for(r, 'button "Sign in"')}], snapshot='full')
+        r2 = await sign_in(svc, r, files[0], files[1], snapshot='full')
         otp = r2['decision']
         assert otp['reason'] == 'otp'
         code = write_secret(directory, 'o', '482913')
@@ -723,12 +708,9 @@ async def test_s3_short_and_host_like_secrets_keep_the_session_working(tmp_path,
     """S3: secrets 'e', 'example', '1', '0123' used to corrupt op/ref ids and raise on the rewritten URL."""
     directory = secret_dir(tmp_path, monkeypatch)
     async with opened(tmp_path, monkeypatch, '/fx/getlogin') as (svc, r):
-        sid, d = r['session_id'], r['decision']
+        sid = r['session_id']
         files = [write_secret(directory, 'u', first), write_secret(directory, 'p', second)]
-        r2 = await svc.act(sid, [
-            {'type': 'type_secret', 'ref': d['field_refs']['username'], 'secret_file': files[0], 'decision_id': d['decision_id']},
-            {'type': 'type_secret', 'ref': d['field_refs']['password'], 'secret_file': files[1], 'decision_id': d['decision_id']},
-            {'type': 'click', 'ref': ref_for(r, 'button "Sign in"')}], snapshot='full')
+        r2 = await sign_in(svc, r, files[0], files[1], snapshot='full')
         assert r2['status'] == 'ok', (r2['status'], r2.get('reason'), r2['results'])
         assert r2['url'].startswith('https://example.com/'), 'scheme and host survive scrubbing'
         # the link's NAME is page text and is scrubbed too (secret 'e' hits 'Next page'): find it by role

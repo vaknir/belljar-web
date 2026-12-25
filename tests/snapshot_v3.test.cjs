@@ -29,7 +29,7 @@ function dom(bodyChildren, {contentWidth = 1200, contentHeight = 4000} = {}) {
     return index;
   };
   const visit = (node, parent) => {
-    const index = add(parent, node.shadow ? 1 : 1, node.tag.toUpperCase(), node.attrs);
+    const index = add(parent, 1, node.tag.toUpperCase(), node.attrs);
     if (node.box !== null) addLayout(index, node.box || [0, 0, 100, 20], node.style, node.paint);
     if (node.shadow) add(index, 11, '#document-fragment');   // a shadow root: the element is a shadow host
     for (const ws of node.whitespace || []) {                  // blank text nodes Chromium lays out as 0x0 boxes
@@ -207,9 +207,14 @@ test('a document over the size cap is not analysed', () => {
   assert.throws(() => v3.indexDocument(big), error => error.kind === 'size');
 });
 
-test('collectGlassView falls back to the untouched v2 snapshot without CDP, on a timeout or on drift', async t => {
+// Puts the real v2.collectSnapshot back once the test that stubs it is over.
+const restoreV2 = t => {
   const original = v2.collectSnapshot;
   t.after(() => {v2.collectSnapshot = original;});
+};
+
+test('collectGlassView falls back to the untouched v2 snapshot without CDP, on a timeout or on drift', async t => {
+  restoreV2(t);
   const make = () => {
     const {snapshot, paths: issued} = v2snap([['e1', 'button', '0', {name: 'Go'}], ['t2', 'p', '1', {text: 'hello'}]]);
     v2.collectSnapshot = async (page, opts) => {for (const [k, p] of issued) opts.paths.set(k, p); return snapshot;};
@@ -301,8 +306,7 @@ test('an aria-modal cookie bar that leaves the page usable is not an overlay; a 
 });
 
 test('capture asks the accessibility tree about dialogs only, never for the whole tree', async t => {
-  const original = v2.collectSnapshot;
-  t.after(() => {v2.collectSnapshot = original;});
+  restoreV2(t);
   const {snapshot, paths: issued} = v2snap([['e1', 'button', '0', {name: 'Go'}]]);
   v2.collectSnapshot = async (page, opts) => {for (const [k, p] of issued) opts.paths.set(k, p); return snapshot;};
   const methods = [];
@@ -319,8 +323,7 @@ test('capture asks the accessibility tree about dialogs only, never for the whol
 });
 
 test('a page v2 had to cut, or one Blink counts too many nodes for (text, shadow, frames), gets no snapshot call', async t => {
-  const original = v2.collectSnapshot;
-  t.after(() => {v2.collectSnapshot = original;});
+  restoreV2(t);
   for (const [patch, counters] of [[{limited_by: 'nodes'}, COUNTERS], [{}, {nodes: v3.LIMITS.MAX_DOM_COUNTER_NODES + 1}],
     [{}, null]]) {
     const calls = [];
@@ -339,8 +342,7 @@ test('a page v2 had to cut, or one Blink counts too many nodes for (text, shadow
 });
 
 test('marks set before a failure are all cleared on the way out', async t => {
-  const original = v2.collectSnapshot;
-  t.after(() => {v2.collectSnapshot = original;});
+  restoreV2(t);
   const {snapshot, paths: issued} = v2snap([['e1', 'button', '0'], ['t2', 'p', '1', {text: 'x'}]]);
   v2.collectSnapshot = async (page, opts) => {for (const [k, p] of issued) opts.paths.set(k, p); return snapshot;};
   snapshot.nodes[0].lh = true; snapshot.nodes[0].cg = [0, 0]; snapshot.nodes[1].ov = true;   // as if annotate had begun
@@ -366,6 +368,19 @@ test('what a frame inside the overlay holds is marked with it: inlined same-site
     {framePaths: new Map([[1, '2.1']]), markerPaths: new Map([['t4', '2.2']])});
   assert.equal(layout.overlay.role, 'dialog');
   assert.deepEqual(snapshot.nodes.map(n => [n.id, !!n.ov]), [['e1', false], ['t2', true], ['e3', true], ['t4', true]]);
+});
+
+test('an overlay that holds only a frame is still reported, so no node is marked without one', () => {
+  const tree = dom([el('main', {box: [0, 0, 1200, 900], paint: 1}, el('button', {box: [10, 10, 100, 30], paint: 2})),
+    el('div', {box: [0, 0, 1200, 900], style: {position: 'fixed'}, paint: 40}),
+    el('div', {attrs: {role: 'dialog', 'aria-modal': 'true'}, box: [300, 200, 600, 400], paint: 50},
+      el('iframe', {box: [310, 240, 300, 100], paint: 51}))]);
+  const {snapshot, paths} = v2snap([['e1', 'button', '0.0']]);
+  snapshot.frames.push({index: 1, origin: 'https://shop.example', same_site: true, document_id: 2});
+  snapshot.nodes.push({id: 'e3', tag: 'input', role: 'textbox', name: 'Email', depth: 0, frame: 1});
+  const layout = v3.annotate(snapshot, paths, tree, {nodes: []}, {framePaths: new Map([[1, '2.0']])});
+  assert.equal(layout.overlay.role, 'dialog');
+  assert.deepEqual(snapshot.nodes.map(n => [n.id, !!n.ov]), [['e1', false], ['e3', true]]);
 });
 
 test('pagination carries only the grouped table referenced by a unique aria-controls id', () => {
@@ -422,8 +437,7 @@ test('semantic tables keep rows with mixed inner markup together, tag cell colum
 });
 
 test('node-limited cell snapshots keep the truncation flag and CDP safety checks', async t => {
-  const original = v2.collectSnapshot;
-  t.after(() => {v2.collectSnapshot = original;});
+  restoreV2(t);
   const {snapshot, paths} = v2snap([['t1', 'td', '0', {text:'value'}]]);
   Object.assign(snapshot, {truncated:true, limited_by:'nodes', omitted:2});
   v2.collectSnapshot = async (_, opts) => {opts.paths.set('t1', paths.get('t1')); return snapshot;};

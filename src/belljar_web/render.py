@@ -7,10 +7,10 @@ import uuid
 
 from bs4 import BeautifulSoup
 
-from .analysis import ROOT, inspect, to_markdown
+from .analysis import inspect, to_markdown
 from .headers import USER_AGENT
 from .network import fetch
-from .runtime import INSTALLED, WORK
+from .runtime import INSTALLED, ROOT, WORK
 
 
 async def render(url):

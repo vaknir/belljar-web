@@ -10,7 +10,6 @@ noted). Required keys, otherwise the node is classified ``unverified_control`` (
     role           ARIA/implicit role (str); generic clickables use ``clickable``
     name           accessible name (str, may be empty: empty means "unlabeled")
     input_type     str; required when tag == "input". For ``button`` it is the button type.
-                   ``type`` is accepted as an alias.
     form           frame-local form id or None; required when tag is button or input
 Optional keys:
     ref, label (str) or labels (list[str]), autocomplete, form_action (path or URL), form_action_host (the host the
@@ -187,9 +186,6 @@ class PublicSuffixList:
             return None
         return ".".join(labels[-(suffix_len + 1):])
 
-    def same_site(self, host: object, site: object) -> bool:
-        return host_in_site(host, site)
-
     def rules_below(self, site: object) -> tuple[str, ...]:
         """Every rule strictly below ``site``: ``x.site`` (that name and everything under it is another site) and ``*.p`` (every
         host under ``p`` is). Exception rules are left out, which can only make more hosts count as another site."""
@@ -228,8 +224,6 @@ def load_psl(directory: Path | str | None = None) -> PublicSuffixList:
         if digest != pins[0]:
             raise PslUnavailable("Public Suffix List does not match its pinned hash")
         return PublicSuffixList.parse(data.decode("utf-8"))
-    except PslUnavailable:
-        raise
     except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:
         raise PslUnavailable("Public Suffix List is missing or unreadable") from exc
 
@@ -483,8 +477,6 @@ def evaluate_open(url: object, psl: PublicSuffixList | None = None) -> OpenDecis
         return OpenDecision("blocked", f"{category}_host", host=host)
     try:
         site = (psl or get_psl()).registrable_domain(host)
-    except PslUnavailable:
-        return OpenDecision("unavailable", "psl_unavailable", host=host)
     except Exception:  # noqa: BLE001 - any matcher failure fails closed
         return OpenDecision("unavailable", "psl_unavailable", host=host)
     if site is None:
@@ -705,8 +697,6 @@ def _norm(text: object) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-_NON_LATIN = re.compile(r"[^\x00-ɏ]")
-
 # Latin script: whole-phrase matches. Spec 5.3 rule 5 list plus other common languages.
 _PAYMENT_LATIN = re.compile(
     r"\b(?:pay(?: now| later| with [a-z ]+)?|payment|purchase|buy(?: now)?|check ?out|"
@@ -822,8 +812,8 @@ def _check_node(node: object) -> Mapping:
     _str_fact(node, "role", required=True)
     if "name" not in node or not isinstance(node["name"], str):
         raise FactError("missing fact: name")
-    if "input_type" in node or "type" in node:
-        _str_fact(node, "input_type" if "input_type" in node else "type")
+    if "input_type" in node:
+        _str_fact(node, "input_type")
     elif tag == "input":
         raise FactError("missing fact: input_type")
     if tag in {"button", "input"}:
@@ -940,7 +930,7 @@ def _role(node: Mapping) -> str:
 
 
 def _itype(node: Mapping) -> str:
-    return _norm(node.get("input_type", node.get("type")))
+    return _norm(node.get("input_type"))
 
 
 def _label_sources(node: Mapping) -> list[str]:
@@ -1086,37 +1076,14 @@ def classify_field(node: Mapping, page: Mapping | None = None, *,
         return "payment"
 
 
-def _password_groups(page: Mapping) -> frozenset:
-    """Groups (frame origin, form) holding a current-password field (new-password excluded)."""
+def _password_groups(page: Mapping, *, any_password: bool = False) -> frozenset:
+    """Groups (frame origin, form) holding a current-password field; with ``any_password``, new-password fields count too."""
     def compute():
         return frozenset(
             _group(other) for other in page["nodes"] if isinstance(other, Mapping)
-            and _group(other) is not None and _safe_itype(other) == "password"
-            and "new-password" not in _safe_ac(other))
-    return _memo(page, "password_groups", compute)
-
-
-def _any_password_groups(page: Mapping) -> frozenset:
-    """Groups holding any password-typed field (new-password included)."""
-    def compute():
-        return frozenset(
-            _group(other) for other in page["nodes"] if isinstance(other, Mapping)
-            and _group(other) is not None and _safe_itype(other) == "password")
-    return _memo(page, "any_password_groups", compute)
-
-
-def _safe_itype(node: Mapping) -> str:
-    try:
-        return _itype(node)
-    except Exception:  # noqa: BLE001
-        return ""
-
-
-def _safe_ac(node: Mapping) -> set[str]:
-    try:
-        return _autocomplete(node)
-    except Exception:  # noqa: BLE001
-        return set()
+            and _group(other) is not None and _itype(other) == "password"
+            and (any_password or "new-password" not in _autocomplete(other)))
+    return _memo(page, ("password_groups", any_password), compute)
 
 
 # ---------------------------------------------------------------------------------------------------
@@ -1384,7 +1351,7 @@ def _personal_field(node: Mapping, page: Mapping) -> bool:
         return False
     group = _group(node)
     # A login form's username/email field is not personal data.
-    return not (group is not None and group in _any_password_groups(page))
+    return not (group is not None and group in _password_groups(page, any_password=True))
 
 
 def _is_funnel(page: Mapping) -> bool:
@@ -1635,8 +1602,9 @@ def _identifier_field(node: Mapping) -> bool:
         _IDENTIFIER_LABEL.search(_labels(node)))
 
 
-def _auth_address(url: object) -> bool:
-    """A host label or path segment that names a sign-in (login.example.com, /signin, /auth/identifier)."""
+def _auth_address(url: object, token: re.Pattern | None = None) -> bool:
+    """A host label or path segment that names a sign-in (login.example.com, /signin, /auth/identifier). ``token``: another
+    word list in place of _AUTH_ADDRESS_TOKEN."""
     if not isinstance(url, str) or not url.strip():
         return False
     try:
@@ -1644,7 +1612,7 @@ def _auth_address(url: object) -> bool:
     except ValueError:
         return False
     pieces = (parts.hostname or "").split(".") + re.split(r"[/._~+%]+", (parts.path or "").lower())
-    return any(_AUTH_ADDRESS_TOKEN.match(piece) for piece in pieces if piece)
+    return any((token or _AUTH_ADDRESS_TOKEN).match(piece) for piece in pieces if piece)
 
 
 def _recovery_address(url: object) -> bool:
@@ -1691,7 +1659,7 @@ def is_identifier_sign_in(node: Mapping, page: Mapping, *, says_so: bool = False
     actions = [urljoin(page["url"], str(m["form_action"]).strip()) for m in controls
                if isinstance(m.get("form_action"), str) and m["form_action"].strip()]
     if says_so:
-        return any(_sign_in_flow_address(a) for a in actions)
+        return any(_auth_address(a, _SIGN_IN_FLOW_TOKEN) for a in actions)
     return _auth_address(page["url"]) or any(_auth_address(a) for a in actions)
 
 
@@ -1704,24 +1672,13 @@ _SIGN_IN_FLOW_TOKEN = re.compile(
     r"cvf)$")
 
 
-def _sign_in_flow_address(url: object) -> bool:
-    if not isinstance(url, str) or not url.strip():
-        return False
-    try:
-        parts = urlsplit(url.strip())
-    except ValueError:
-        return False
-    pieces = (parts.hostname or "").split(".") + re.split(r"[/._~+%]+", (parts.path or "").lower())
-    return any(_SIGN_IN_FLOW_TOKEN.match(piece) for piece in pieces if piece)
-
-
 def is_sign_in_page(page: Mapping) -> bool:
     """The page is still part of a sign-in: a sign-in address, a visible password/OTP form, or an identifier-first sign-in
     form that says so (judged as an anonymous session would be, with no address fallback: an "Invite" e-mail form on
     /account is no sign-in). A session that is ``pending`` with no login mark (an identifier-first sign-in approved on a
     phone) completes on the first page past the sign-in for which this is False."""
     page = prepare_page(page)
-    if _sign_in_flow_address(page["url"]) or has_credential_form(page):
+    if _auth_address(page["url"], _SIGN_IN_FLOW_TOKEN) or has_credential_form(page):
         return True
     anon = prepare_page({**page, "login_state": LOGIN_ANON, "authenticated": False})
     return any(_group(n) is not None and _identifier_field(n) and is_identifier_sign_in(n, anon, says_so=True)
@@ -1804,10 +1761,7 @@ def _label_evidence(node: Mapping, page: Mapping, authed: bool = False) -> bool:
     toggle = _structurally_exempt(node)
     if not (role in LABEL_ROLES or tag in {"button", "a"} or _is_button_like(node) or toggle):
         return False
-    hints = {h for icon in (node.get("icons") or ()) if isinstance(icon, Mapping)
-             for h in ([icon.get("name")] + list(icon.get("hint") or ())) if isinstance(h, str)}
-    said = _control_label_says_payment(node) or bool(hints & _PAYMENT_ICON_HINTS)
-    if not said:
+    if not _says_payment(node):
         return False
     if _is_link(node) and not authed:
         state, host, path = _href_info(node, page)
@@ -1961,7 +1915,6 @@ STATUS_OK = "ok"
 STATUS_DECISION = "needs_user_decision"
 STATUS_FIELD_FORBIDDEN = "field_forbidden"
 STATUS_SECRET_NOT_ALLOWED = "secret_not_allowed"
-STATUS_BLOCKED = "blocked"
 
 SAFE_ACTIONS = {"scroll", "wait_for_text", "back"}
 REF_ACTIONS = {"click", "type", "select", "press", "type_secret"}
@@ -2205,16 +2158,12 @@ def _types_a_line_break(action: Mapping) -> bool:
     return bool(action.get("keys")) and isinstance(text, str) and any(c in _LINE_BREAKS for c in text)
 
 
-_TYPABLE_INPUT_TYPES = frozenset({"", "text", "email", "tel", "password", "search", "url", "number", "date", "month", "week", "time",
-                                  "datetime-local"})
-
-
 def _is_typable(node: Mapping) -> bool:
     """Only a text input, a textarea, or an editable element that is not itself a control takes typed text. A `div role=textbox` that is not
     editable, a button, a link, a summary and a submit/checkbox/radio input do not."""
     tag = _tag(node)
     if tag == "input":
-        return _itype(node) in _TYPABLE_INPUT_TYPES
+        return _itype(node) in _FIELD_TYPES
     if tag == "textarea":
         return True
     if tag in {"button", "a", "summary", "select", "label"}:

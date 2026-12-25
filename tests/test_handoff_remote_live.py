@@ -27,7 +27,8 @@ from belljar_web.session_limits import HandoffLimits
 pytestmark = pytest.mark.skipif(os.environ.get('BELLJAR_TEST_TAILSCALE') != '1', reason='Explicit test: binds this machine\'s real tailnet address for a moment')
 
 
-def own_address():
+@pytest.fixture
+def tailnet():
     """This machine's tailnet address, or a clean skip."""
     cli = TailscaleCli()
     if cli.locate() is None:
@@ -36,11 +37,6 @@ def own_address():
     if address is None:
         pytest.skip('tailscale is not running or has no IPv4 address')
     return address
-
-
-@pytest.fixture
-def tailnet():
-    return own_address()
 
 
 def refused(host, port):
@@ -67,8 +63,10 @@ def stand_in_for(phone):
     """The real server, told that every connection comes from the pinned phone: this machine is never let in as itself, so
     this is how the tests reach the viewer from here. The sockets, Host, Origin and token rules stay real."""
     class StandIn(HandoffServer):
+        peer = phone
+
         def _peer_host(self, request):
-            return phone
+            return type(self).peer
 
     return StandIn
 
@@ -166,11 +164,7 @@ async def test_a_wrong_host_or_origin_is_refused_over_the_real_tailnet_socket(ta
     mgr, _, _, _, port, token = await start()
     try:
         for host in (f'{tailnet}:{port + 1}', tailnet, f'evil.example:{port}', f'localhost:{port}', f'0.0.0.0:{port}', f'[::1]:{port}'):
-            reader, writer = await asyncio.open_connection(tailnet, port)
-            writer.write(f'GET /h/{token} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n'.encode())
-            await writer.drain()
-            assert b' 421 ' in (await reader.readuntil(b'\r\n'))
-            writer.close()
+            assert (await raw_to(tailnet, port, f'/h/{token}', host))[0] == 421
         async with aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar(unsafe=True)) as session:
             async with session.get(f'http://{tailnet}:{port}/h/{token}') as page:
                 assert page.status == 200
@@ -185,11 +179,7 @@ async def test_a_wrong_host_or_origin_is_refused_over_the_real_tailnet_socket(ta
 
 
 async def test_only_the_simulated_phone_is_accepted_over_both_sockets(tailnet):
-    class Pretend(HandoffServer):
-        peer = STAND_IN
-
-        def _peer_host(self, request):
-            return type(self).peer
+    Pretend = stand_in_for(STAND_IN)
 
     mgr, _, _, _, port, token = await start(Pretend)
     try:
@@ -210,11 +200,7 @@ async def test_only_the_simulated_phone_is_accepted_over_both_sockets(tailnet):
 
 
 async def test_pinning_a_phone_address_accepts_only_that_address(tailnet):
-    class Pretend(HandoffServer):
-        peer = '100.64.0.77'
-
-        def _peer_host(self, request):
-            return type(self).peer
+    Pretend = stand_in_for('100.64.0.77')
 
     mgr, _, _, _, port, token = await start(Pretend, '100.64.0.77')
     try:

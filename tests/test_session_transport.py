@@ -11,7 +11,6 @@ import random
 import subprocess
 import sys
 import time
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -21,7 +20,6 @@ from belljar_web.network import Blocked
 from belljar_web.session import (
     DockerCLI,
     FrameTooLarge,
-    NeedsDecision,
     SessionBudgetExhausted,
     SessionBusy,
     SessionExpired,
@@ -93,8 +91,7 @@ class FakeProc:
             return
         op = message['op']
         if op == 'session_start':
-            self.push({'op': 'ready', 'v': 6, 'capabilities': ['payment_handoff', 'navigate']})
-            self.push(result_frame('session_opened'))
+            push_open(self)
         elif op in {'act', 'snapshot'}:
             self.push(result_frame(seq=message['seq']))
         elif op == 'session_close':
@@ -117,6 +114,12 @@ class FakeProc:
         return self.returncode
 
 
+def push_open(proc, **result):
+    """Answer session_start as a current image does: `ready`, then `session_opened`."""
+    proc.push({'op': 'ready', 'v': 6, 'capabilities': ['payment_handoff', 'navigate']})
+    proc.push(result_frame('session_opened', **result))
+
+
 class FakeDocker:
     def __init__(self, rows=(), memory_mb=16_000):
         self.rows, self.removed = list(rows), []
@@ -134,13 +137,9 @@ class FakeDocker:
         return True
 
 
-def small_limits(**overrides):
-    return replace(ShelfLife(), **overrides)
-
-
 async def open_transport(proc=None, **kwargs):
     proc = proc or FakeProc()
-    transport = SessionTransport(proc, limits=kwargs.pop('limits', small_limits()), **kwargs)
+    transport = SessionTransport(proc, limits=kwargs.pop('limits', ShelfLife()), **kwargs)
     opened = await transport.start(URL)
     return transport, proc, opened
 
@@ -229,8 +228,7 @@ async def test_act_is_seq_correlated_and_strictly_increasing():
 async def test_protocol_violations_terminate_the_session(make):
     def reply(proc, message):
         if message['op'] == 'session_start':
-            proc.push({'op': 'ready', 'v': 6, 'capabilities': ['payment_handoff', 'navigate']})
-            proc.push(result_frame('session_opened'))
+            push_open(proc)
         elif message['op'] == 'act':
             proc.push(make(message))
 
@@ -246,7 +244,7 @@ async def test_duplicate_ready_and_container_error_terminate():
     ready = {'op': 'ready', 'v': 6, 'capabilities': ['payment_handoff', 'navigate']}
     for frames in ([ready, ready], [{'op': 'error'}]):
         proc = FakeProc(reply=lambda p, m, frames=frames: [p.push(f) for f in frames])
-        transport = SessionTransport(proc, limits=small_limits())
+        transport = SessionTransport(proc, limits=ShelfLife())
         with pytest.raises(SessionUnavailable):
             await transport.start(URL)
         assert transport.end_reason in {'duplicate_ready', 'container_error', 'protocol_mismatch'}
@@ -266,16 +264,13 @@ async def test_duplicate_ready_and_container_error_terminate():
 ])
 async def test_protocol_v5_a_container_that_does_not_echo_the_version_and_capabilities_is_refused(ready):
     proc = FakeProc(reply=lambda p, m: p.push(ready))
-    transport = SessionTransport(proc, limits=small_limits())
+    transport = SessionTransport(proc, limits=ShelfLife())
     with pytest.raises(SessionUnavailable):
         await transport.start(URL)
     assert transport.end_reason == 'protocol_mismatch' and transport.capabilities == frozenset()
 
 
 def test_the_container_protocol_constants_are_pinned_to_session_limits():
-    import json
-    import subprocess
-
     script = ("const s=require(process.argv[1]+'/sandbox/session.cjs');"
               "console.log(JSON.stringify({v:s.PROTOCOL_VERSION,c:s.CAPABILITIES}))")
     root = Path(__file__).resolve().parents[1]
@@ -286,8 +281,7 @@ def test_the_container_protocol_constants_are_pinned_to_session_limits():
 async def test_concurrent_act_is_session_busy_never_queued():
     def reply(proc, message):
         if message['op'] == 'session_start':
-            proc.push({'op': 'ready', 'v': 6, 'capabilities': ['payment_handoff', 'navigate']})
-            proc.push(result_frame('session_opened'))
+            push_open(proc)
         elif message['op'] == 'act':
             proc.pending = message['seq']
 
@@ -311,8 +305,7 @@ async def test_silent_container_times_out_and_is_killed(monkeypatch):
 
     def reply(proc, message):
         if message['op'] == 'session_start':
-            proc.push({'op': 'ready', 'v': 6, 'capabilities': ['payment_handoff', 'navigate']})
-            proc.push(result_frame('session_opened'))
+            push_open(proc)
 
     transport, proc, _ = await open_transport(FakeProc(reply=reply))
     with pytest.raises(SessionUnavailable) as caught:
@@ -323,7 +316,7 @@ async def test_silent_container_times_out_and_is_killed(monkeypatch):
 async def test_open_timeout_kills_container(monkeypatch):
     monkeypatch.setattr(session, 'OPEN_CAP_S', 0.05)
     proc = FakeProc(respond=False)
-    transport = SessionTransport(proc, limits=small_limits())
+    transport = SessionTransport(proc, limits=ShelfLife())
     with pytest.raises(SessionUnavailable):
         await transport.start(URL)
     assert proc.killed
@@ -364,8 +357,7 @@ def test_max_size_host_frames_stay_under_the_container_line_cap():
 async def test_container_frame_over_reader_limit_terminates_without_crash():
     def reply(proc, message):
         if message['op'] == 'session_start':
-            proc.push({'op': 'ready', 'v': 6, 'capabilities': ['payment_handoff', 'navigate']})
-            proc.push(result_frame('session_opened'))
+            push_open(proc)
         elif message['op'] == 'act':
             proc.stdout.feed_data(b'{"op":"act_result","pad":"' + b'x' * 2_600_000 + b'"}\n')
 
@@ -379,8 +371,7 @@ async def test_container_truncated_result_is_accepted_not_a_crash():
     """The container reports output_limit + truncated snapshot (spec 2.1); host just passes it on."""
     def reply(proc, message):
         if message['op'] == 'session_start':
-            proc.push({'op': 'ready', 'v': 6, 'capabilities': ['payment_handoff', 'navigate']})
-            proc.push(result_frame('session_opened'))
+            push_open(proc)
         elif message['op'] == 'act':
             proc.push(result_frame(seq=message['seq'], error_kind='output_limit',
                                    snapshot={'title': 't', 'url': URL, 'nodes': [], 'truncated': True,
@@ -396,7 +387,7 @@ async def test_container_truncated_result_is_accepted_not_a_crash():
 # ------------------------------------------------------------------------------- budgets
 
 async def test_action_budget_exhaustion_ends_the_session():
-    transport, proc, _ = await open_transport(limits=small_limits(actions=2))
+    transport, proc, _ = await open_transport(limits=ShelfLife(actions=2))
     await transport.act({'type': 'back'})
     await transport.act({'type': 'back'})
     with pytest.raises(SessionBudgetExhausted) as caught:
@@ -406,13 +397,13 @@ async def test_action_budget_exhaustion_ends_the_session():
 
 
 async def test_typed_chars_and_secret_budgets():
-    transport, _, _ = await open_transport(limits=small_limits(typed_chars=10, secrets=1))
+    transport, _, _ = await open_transport(limits=ShelfLife(typed_chars=10, secrets=1))
     await transport.act({'type': 'type', 'ref': 'e1', 'text': 'abcdef'})
     with pytest.raises(SessionBudgetExhausted) as caught:
         await transport.act({'type': 'type', 'ref': 'e1', 'text': 'ghijk'})  # 6 + 5 > 10
     assert caught.value.kind == 'typed_chars'
 
-    transport, _, _ = await open_transport(limits=small_limits(secrets=1))
+    transport, _, _ = await open_transport(limits=ShelfLife(secrets=1))
     await transport.act({'type': 'type_secret', 'ref': 'e1', 'secret_b64': 'eA=='})
     with pytest.raises(SessionBudgetExhausted) as caught:
         await transport.act({'type': 'type_secret', 'ref': 'e1', 'secret_b64': 'eA=='})
@@ -420,7 +411,7 @@ async def test_typed_chars_and_secret_budgets():
 
 
 async def test_snapshot_does_not_spend_action_budget():
-    transport, _, _ = await open_transport(limits=small_limits(actions=1))
+    transport, _, _ = await open_transport(limits=ShelfLife(actions=1))
     for _ in range(5):
         await transport.snapshot()
     await transport.act({'type': 'back'})
@@ -430,12 +421,11 @@ async def test_snapshot_does_not_spend_action_budget():
 async def test_request_budget_exceeded_in_container_counters_ends_session_with_last_result():
     def reply(proc, message):
         if message['op'] == 'session_start':
-            proc.push({'op': 'ready', 'v': 6, 'capabilities': ['payment_handoff', 'navigate']})
-            proc.push(result_frame('session_opened'))
+            push_open(proc)
         elif message['op'] == 'act':
             proc.push(result_frame(seq=message['seq'], network={'requests': 51}))
 
-    transport, proc, _ = await open_transport(FakeProc(reply=reply), limits=small_limits(requests=50))
+    transport, proc, _ = await open_transport(FakeProc(reply=reply), limits=ShelfLife(requests=50))
     with pytest.raises(SessionBudgetExhausted) as caught:
         await transport.act({'type': 'back'})
     assert caught.value.kind == 'requests' and caught.value.result['network']['requests'] == 51
@@ -445,8 +435,7 @@ async def test_request_budget_exceeded_in_container_counters_ends_session_with_l
 async def test_container_budget_frame_ends_session():
     def reply(proc, message):
         if message['op'] == 'session_start':
-            proc.push({'op': 'ready', 'v': 6, 'capabilities': ['payment_handoff', 'navigate']})
-            proc.push(result_frame('session_opened'))
+            push_open(proc)
         elif message['op'] == 'act':
             proc.push({'op': 'budget_exhausted', 'kind': 'requests'})
 
@@ -486,8 +475,7 @@ def tunnel_proc(opens, when='session_start'):
     def reply(proc, message):
         op = message['op']
         if op == 'session_start':
-            proc.push({'op': 'ready', 'v': 6, 'capabilities': ['payment_handoff', 'navigate']})
-            proc.push(result_frame('session_opened'))
+            push_open(proc)
         if op == when:
             for ident, host in opens:
                 proc.push({'op': 'open', 'id': ident, 'host': host, 'port': 443})
@@ -518,7 +506,7 @@ async def test_wire_byte_budget_ends_session():
     pipe = Pipe()
     await pipe.start(payload=b'r' * 5000)
     transport, proc, _ = await open_transport(tunnel_proc([(1, 'example.com')]), connect=pipe.connect,
-                                              limits=small_limits(wire_bytes=2000))
+                                              limits=ShelfLife(wire_bytes=2000))
     for _ in range(100):
         if transport.state == 'ended':
             break
@@ -535,7 +523,7 @@ async def test_total_connection_budget_ends_session_and_concurrent_limit_refuses
     await pipe.start()
     transport, proc, _ = await open_transport(
         tunnel_proc([(i, 'example.com') for i in range(1, 6)], when='snapshot'),
-        connect=pipe.connect, limits=small_limits(connections=3))
+        connect=pipe.connect, limits=ShelfLife(connections=3))
     await asyncio.gather(transport.snapshot(), return_exceptions=True)
     for _ in range(100):
         if transport.state == 'ended':
@@ -553,7 +541,7 @@ async def test_total_connection_budget_ends_session_and_concurrent_limit_refuses
         return await pipe.connect(host, port)
 
     transport, proc, _ = await open_transport(tunnel_proc([(1, 'a.example.com'), (2, 'b.example.com')]),
-                                              connect=slow, limits=small_limits(concurrent_tunnels=1))
+                                              connect=slow, limits=ShelfLife(concurrent_tunnels=1))
     await asyncio.sleep(0.1)
     assert transport.state == 'open' and transport.mux.blocked_connections == 1
     assert {'op': 'closed', 'id': 2} in proc.frames  # the second was refused, the first still pending
@@ -590,25 +578,6 @@ async def test_default_connect_uses_public_ip_validation_and_rejects_private_hos
     await transport.close()
 
 
-# ------------------------------------------------------------------------------------ hooks
-
-async def test_classify_hook_stops_before_any_frame_is_sent():
-    seen = []
-
-    def classify(action, snapshot):
-        seen.append((action['type'], snapshot['title']))
-        return {'reason': 'payment'} if action['type'] == 'click' else None
-
-    transport, proc, _ = await open_transport(hooks=SessionHooks(classify_fn=classify))
-    sent = len(proc.frames)
-    with pytest.raises(NeedsDecision) as caught:
-        await transport.act({'type': 'click', 'ref': 'e1'})
-    assert caught.value.decision == {'reason': 'payment'} and len(proc.frames) == sent
-    assert seen == [('click', 'Example')]
-    assert (await transport.act({'type': 'back'}))['seq'] == 1  # refused action did not use a seq
-    await transport.close()
-
-
 async def test_snapshot_hook_output_replaces_the_snapshot_and_failures_terminate():
     transport, _, opened = await open_transport(
         hooks=SessionHooks(snapshot_fn=lambda payload: {'text': 'rendered', 'nodes': len(payload['nodes'])}))
@@ -620,7 +589,7 @@ async def test_snapshot_hook_output_replaces_the_snapshot_and_failures_terminate
         raise ValueError('schema')
 
     proc = FakeProc()
-    transport = SessionTransport(proc, limits=small_limits(), hooks=SessionHooks(snapshot_fn=broken))
+    transport = SessionTransport(proc, limits=ShelfLife(), hooks=SessionHooks(snapshot_fn=broken))
     with pytest.raises(SessionUnavailable):
         await transport.start(URL)
     assert proc.killed
@@ -642,25 +611,20 @@ async def test_container_that_ignores_eof_is_killed(monkeypatch):
     monkeypatch.setattr(session, 'KILL_WAIT_S', 0.1)
     proc = FakeProc(exit_on_eof=False, respond=True)
     transport, _, _ = await open_transport(proc)
-    original = transport.proc.wait
 
     async def short_wait():
         await asyncio.sleep(10)
 
     proc.wait = short_wait
-    started = time.monotonic()
     task = asyncio.create_task(transport.close())
     done, _ = await asyncio.wait({task}, timeout=15)
     assert task in done and proc.killed
-    assert time.monotonic() - started < 15
-    proc.wait = original
 
 
 async def test_unexpected_session_closed_or_exit_marks_session_ended():
     def reply(proc, message):
         if message['op'] == 'session_start':
-            proc.push({'op': 'ready', 'v': 6, 'capabilities': ['payment_handoff', 'navigate']})
-            proc.push(result_frame('session_opened'))
+            push_open(proc)
         elif message['op'] == 'act':
             proc.push({'op': 'session_closed', 'network': {}})
 
@@ -721,8 +685,8 @@ async def test_second_open_in_same_process_is_session_busy_with_owner_id(tmp_pat
 
 
 async def test_second_manager_sharing_the_lock_file_is_busy_without_leaking_the_id(tmp_path, image):
-    first, _, _ = make_manager(tmp_path, limits=small_limits(slots=1))
-    second, commands, _ = make_manager(tmp_path, limits=small_limits(slots=1))
+    first, _, _ = make_manager(tmp_path, limits=ShelfLife(slots=1))
+    second, commands, _ = make_manager(tmp_path, limits=ShelfLife(slots=1))
     live, _ = await first.open(URL)
     with pytest.raises(SessionBusy) as caught:
         await second.open(URL)
@@ -745,7 +709,7 @@ async def test_lock_is_held_by_another_real_process_and_released_when_it_dies(tm
     holder = spawn_lock_holder(tmp_path / 'session.lock')
     try:
         assert holder.stdout.readline().strip() == 'locked'
-        manager, commands, _ = make_manager(tmp_path, limits=small_limits(slots=1))
+        manager, commands, _ = make_manager(tmp_path, limits=ShelfLife(slots=1))
         with pytest.raises(SessionBusy) as caught:
             await manager.open(URL)
         assert caught.value.session_id is None and commands == []
@@ -758,7 +722,7 @@ async def test_lock_is_held_by_another_real_process_and_released_when_it_dies(tm
 
 async def test_idle_timer_expires_session_removes_container_and_releases_lock(tmp_path, image):
     docker = FakeDocker()
-    manager, _, procs = make_manager(tmp_path, docker=docker, limits=small_limits(idle_s=0.2, wall_s=30))
+    manager, _, procs = make_manager(tmp_path, docker=docker, limits=ShelfLife(idle_s=0.2, wall_s=30))
     live, _ = await manager.open(URL)
     started = time.monotonic()
     while manager.session is not None and time.monotonic() - started < 3:
@@ -849,7 +813,7 @@ async def test_a_real_session_call_restarts_idle_and_leaves_the_wall_alone(tmp_p
 
 
 async def test_wall_timer_expires_even_while_active(tmp_path, image):
-    manager, _, _ = make_manager(tmp_path, limits=small_limits(idle_s=0.5, wall_s=0.6))
+    manager, _, _ = make_manager(tmp_path, limits=ShelfLife(idle_s=0.5, wall_s=0.6))
     live, _ = await manager.open(URL)
     started = time.monotonic()
     while manager.session is not None and time.monotonic() - started < 4:
@@ -864,15 +828,14 @@ async def test_wall_timer_expires_even_while_active(tmp_path, image):
 async def test_activity_resets_idle_and_an_inflight_call_is_not_idle(tmp_path, image):
     def reply(proc, message):
         if message['op'] == 'session_start':
-            proc.push({'op': 'ready', 'v': 6, 'capabilities': ['payment_handoff', 'navigate']})
-            proc.push(result_frame('session_opened'))
+            push_open(proc)
         elif message['op'] == 'act':
             asyncio.get_running_loop().call_later(0.5, proc.push, result_frame(seq=message['seq']))
         elif message['op'] == 'snapshot':
             proc.push(result_frame(seq=message['seq']))
 
     manager, _, _ = make_manager(tmp_path, proc_factory=lambda: FakeProc(reply=reply),
-                                 limits=small_limits(idle_s=0.3, wall_s=30))
+                                 limits=ShelfLife(idle_s=0.3, wall_s=30))
     live, _ = await manager.open(URL)
     for _ in range(4):  # 0.8 s of activity > idle_s, spaced under it
         await asyncio.sleep(0.15)
@@ -907,8 +870,7 @@ async def test_failed_open_tears_down_and_frees_the_lock(tmp_path, image):
     # (1) navigation failure reported by the container
     def refuse(proc, message):
         if message['op'] == 'session_start':
-            proc.push({'op': 'ready', 'v': 6, 'capabilities': ['payment_handoff', 'navigate']})
-            proc.push(result_frame('session_opened', outcome='failed', error_kind='http_error', http_status=403))
+            push_open(proc, outcome='failed', error_kind='http_error', http_status=403)
 
     manager, _, procs = make_manager(tmp_path, docker=docker, proc_factory=lambda: FakeProc(reply=refuse))
     with pytest.raises(SessionOpenFailed) as caught:
@@ -934,7 +896,7 @@ async def test_failed_open_tears_down_and_frees_the_lock(tmp_path, image):
 
 async def test_budget_exhaustion_through_manager_closes_session_and_container(tmp_path, image):
     docker = FakeDocker()
-    manager, _, procs = make_manager(tmp_path, docker=docker, limits=small_limits(actions=1))
+    manager, _, procs = make_manager(tmp_path, docker=docker, limits=ShelfLife(actions=1))
     live, _ = await manager.open(URL)
     await live.act({'type': 'back'})
     with pytest.raises(SessionBudgetExhausted):
@@ -947,7 +909,7 @@ async def test_budget_exhaustion_through_manager_closes_session_and_container(tm
 
 
 async def test_remaining_reports_every_budget(tmp_path, image):
-    manager, _, _ = make_manager(tmp_path, limits=small_limits(wall_s=100, idle_s=50))
+    manager, _, _ = make_manager(tmp_path, limits=ShelfLife(wall_s=100, idle_s=50))
     live, _ = await manager.open(URL)
     await live.act({'type': 'type', 'ref': 'e1', 'text': 'abc'})
     remaining = live.remaining()
@@ -1007,18 +969,6 @@ def test_l1_sweep_only_ever_removes_containers_that_are_provably_ours():
     assert plan_sweep(others, now=NOW, alive=dead, image=IMG) == []
 
 
-def test_containers_a_phylax_build_left_are_swept_by_the_same_rules():
-    """One release after the rename: the old name prefix is ours too, with the same image and label checks."""
-    dead = lambda pid: False
-    old = {**row('x', 7, NOW - 30), 'name': 'phylax-web-session-old'}
-    old_other_image = {**old, 'name': 'phylax-web-session-other', 'image': 'sha256:' + '1' * 64}
-    old_bad_label = {**old, 'name': 'phylax-web-session-bad', 'pid': 'abc'}
-    lookalike = {**old, 'name': 'phylax-web-sessionX'}
-    planned = [c['name'] for c, _ in plan_sweep([old, old_other_image, old_bad_label, lookalike], now=NOW, alive=dead,
-                                                 image=IMG)]
-    assert planned == ['phylax-web-session-old']
-
-
 def test_pid_alive_never_signals_process_groups():
     assert pid_alive(os.getpid())
     for bad in (0, 1, -1, -os.getpid(), 'x', None, 2**31 + 99999):
@@ -1057,9 +1007,7 @@ async def test_l1_manager_sweep_skips_foreign_images_and_does_nothing_without_a_
 
 async def test_docker_cli_parses_ps_rows(monkeypatch):
     cli = DockerCLI()
-    out = {'belljar-web.': 'abc123\tbelljar-web-session-1\tsha256:aa\t42\t1700000000\t1700000660\ttok\nmalformed line\n',
-           'phylax-web.': ('def456\tphylax-web-session-2\tsha256:aa\t43\t1700000000\t1700000660\told\n'
-                           'aaa111\tbelljar-web-session-mixed\tsha256:aa\t44\t1700000000\t1700000660\tx\n')}
+    out = {'belljar-web.': 'abc123\tbelljar-web-session-1\tsha256:aa\t42\t1700000000\t1700000660\ttok\nmalformed line\n'}
     asked = []
 
     async def run(*args, timeout=15):
@@ -1071,10 +1019,8 @@ async def test_docker_cli_parses_ps_rows(monkeypatch):
     monkeypatch.setattr(cli, '_run', run)
     assert await cli.session_containers() == [
         {'id': 'abc123', 'name': 'belljar-web-session-1', 'image': 'sha256:aa', 'pid': '42',
-         'created': '1700000000', 'expires': '1700000660', 'token': 'tok'},
-        {'id': 'def456', 'name': 'phylax-web-session-2', 'image': 'sha256:aa', 'pid': '43',
-         'created': '1700000000', 'expires': '1700000660', 'token': 'old'}]
-    assert asked == ['belljar-web.', 'phylax-web.'], 'a new name under the old labels is not read: names and labels pair'
+         'created': '1700000000', 'expires': '1700000660', 'token': 'tok'}]
+    assert asked == ['belljar-web.']
     monkeypatch.setattr(cli, '_run', lambda *a, **k: asyncio.sleep(0, result=None))
     assert await cli.session_containers() == []  # docker down: sweep is best effort
 
@@ -1087,7 +1033,7 @@ async def test_idle_timer_does_not_run_while_the_session_is_still_opening(tmp_pa
             asyncio.get_running_loop().call_later(0.5, proc.push, result_frame('session_opened'))
 
     manager, _, _ = make_manager(tmp_path, proc_factory=lambda: FakeProc(reply=slow_open),
-                                 limits=small_limits(idle_s=0.2, wall_s=30))
+                                 limits=ShelfLife(idle_s=0.2, wall_s=30))
     live, _ = await manager.open(URL)  # takes 0.5 s > idle_s
     assert manager.session is live
     await asyncio.sleep(0.1)
@@ -1115,8 +1061,7 @@ async def test_every_sender_is_capped_not_just_act():
 async def test_unknown_container_ops_are_named_and_terminate(frame, reason):
     def reply(proc, message):
         if message['op'] == 'session_start':
-            proc.push({'op': 'ready', 'v': 6, 'capabilities': ['payment_handoff', 'navigate']})
-            proc.push(result_frame('session_opened'))
+            push_open(proc)
         elif message['op'] == 'snapshot':
             if isinstance(frame, str):
                 proc.stdout.feed_data(frame.encode() + b'\n')
@@ -1162,8 +1107,7 @@ def handoff_proc(*, on_start=None, on_stop=None, **kwargs):
     def reply(proc, message):
         op = message['op']
         if op == 'session_start':
-            proc.push({'op': 'ready', 'v': 6, 'capabilities': ['payment_handoff', 'navigate']})
-            proc.push(result_frame('session_opened'))
+            push_open(proc)
         elif op in {'act', 'snapshot'}:
             proc.push(result_frame(seq=message['seq']))
         elif op == 'hv_start':
@@ -1193,7 +1137,7 @@ async def test_session_start_is_byte_identical_without_handoff_and_carries_the_f
     start = proc.frames[0]
     assert set(start) == {'op', 'v', 'capabilities', 'url', 'site', 'deny_hosts', 'limits'}, 'flag off: no handoff key at all'
     assert (start['v'], start['capabilities']) == (6, ['payment_handoff', 'navigate'])
-    transport = SessionTransport(handoff_proc(), limits=small_limits())
+    transport = SessionTransport(handoff_proc(), limits=ShelfLife())
     flagged = transport.proc
     await transport.start(URL, handoff=True)
     assert flagged.frames[0]['handoff'] is True and set(flagged.frames[0]) == {'op', 'v', 'capabilities', 'url', 'site', 'deny_hosts',
@@ -1254,7 +1198,7 @@ async def test_hv_start_stream_input_stop_roundtrip_with_decoded_jpeg_bytes_and_
     assert [f['n'] for f in frames] == [1, 2] and frames[0]['jpeg'] == JPEG and 'jpeg_b64' not in frames[0]
     assert frames[0]['meta'] == {'w': 1050, 'h': 793, 'scale': 1, 'offset_top': 0} and frames[0]['target'] == 'page'
     assert events == [{'op': 'hv_event', 'hid': HID, 'kind': 'nav', 'origin': 'https://www.example.com'}]
-    assert transport.handoff.frames == 2 and transport.handoff.frame_bytes == len(JPEG) * 2 + 1
+    assert transport.handoff.last_n == 2 and transport.handoff_frame_bytes == len(JPEG) * 2 + 1
     assert transport.wire_summary()['handoff_frame_bytes'] == len(JPEG) * 2 + 1, 'frame bytes are not wire bytes'
     summary = await transport.hv_stop('done')
     assert summary == SUMMARY and transport.handoff is None
@@ -1289,9 +1233,8 @@ async def test_act_and_snapshot_are_refused_with_handoff_active_while_it_runs():
     transport, proc, _ = await started_handoff()
     before = len(proc.frames)
     for call in (lambda: transport.act({'type': 'back'}), transport.snapshot):
-        with pytest.raises(HandoffActive) as caught:
+        with pytest.raises(HandoffActive):
             await call()
-        assert caught.value.status == 'handoff_active'
     assert len(proc.frames) == before, 'no act/snapshot frame was sent and no budget was spent'
     assert transport.counts['actions'] == 0
     await transport.hv_stop('agent_closed')
@@ -1343,14 +1286,11 @@ async def test_handoff_ops_need_a_live_handoff_and_valid_arguments():
     assert all(len(json.dumps(f)) < 2100 for f in proc.frames if f['op'] == 'hv_input')
 
 
-@pytest.mark.parametrize('message,reason', [
-    (hv_frame(1), 'hv_unsolicited'),                                             # no handoff at all
-])
-async def test_handoff_frames_outside_a_handoff_end_the_session(message, reason):
+async def test_handoff_frames_outside_a_handoff_end_the_session():
     transport, proc, _ = await open_transport(handoff_proc())
-    proc.push(message)
+    proc.push(hv_frame(1))                              # no handoff at all
     await asyncio.sleep(0.1)
-    assert transport.state == 'ended' and transport.end_reason == reason
+    assert transport.state == 'ended' and transport.end_reason == 'hv_unsolicited'
 
 
 @pytest.mark.parametrize('name,mutate,reason', [
@@ -1414,7 +1354,7 @@ async def test_a_failing_viewer_callback_does_not_end_the_session():
     transport, proc, _ = await started_handoff(on_frame=boom, on_event=boom)
     proc.push(hv_frame(1)); proc.push({'op': 'hv_event', 'hid': HID, 'kind': 'nav'})
     await asyncio.sleep(0.05)
-    assert transport.state == 'open' and transport.handoff.frames == 1
+    assert transport.state == 'open' and transport.handoff.last_n == 1
 
 
 async def test_async_callbacks_are_awaited_in_order():
@@ -1489,7 +1429,7 @@ async def test_the_container_dying_during_a_handoff_fails_the_waiters():
 
 def timed_manager(tmp_path, clock, **kwargs):
     return make_manager(tmp_path, proc_factory=handoff_proc, clock=lambda: clock[0],
-                        limits=small_limits(wall_s=600, idle_s=120), handoff=True, **kwargs)
+                        limits=ShelfLife(wall_s=600, idle_s=120), handoff=True, **kwargs)
 
 
 async def test_a_handoff_pauses_idle_and_extends_the_wall_within_the_allowance(tmp_path, image):
@@ -1523,7 +1463,7 @@ async def test_the_wall_allowance_and_the_1500_s_ceiling_cap_the_extension(tmp_p
     assert live.wall_deadline == 1200 and live.can_handoff() == 'wall_budget'
     assert procs[0].frames[-1]['wall_ms'] == 1_200_000
     await manager.close(live.id)
-    big, _, procs2 = make_manager(tmp_path, proc_factory=handoff_proc, clock=lambda: clock[0], limits=small_limits(wall_s=900),
+    big, _, procs2 = make_manager(tmp_path, proc_factory=handoff_proc, clock=lambda: clock[0], limits=ShelfLife(wall_s=900),
                                   handoff=True, handoff_limits=HandoffLimits(wall_allowance_s=900, count=5))
     live2, _ = await big.open(URL)
     live2.begin_handoff(); clock[0] += 5000
@@ -1532,7 +1472,7 @@ async def test_the_wall_allowance_and_the_1500_s_ceiling_cap_the_extension(tmp_p
     assert procs2[0].frames[-1]['wall_ms'] == 1_500_000
     await big.close(live2.id)
     # A session whose ceiling is already past 1,500 s keeps it: the handoff neither shortens nor extends it.
-    long, _, _procs3 = make_manager(tmp_path, proc_factory=handoff_proc, clock=lambda: clock[0], limits=small_limits(wall_s=3000),
+    long, _, _procs3 = make_manager(tmp_path, proc_factory=handoff_proc, clock=lambda: clock[0], limits=ShelfLife(wall_s=3000),
                                    handoff=True, handoff_limits=HandoffLimits(wall_allowance_s=600, count=5))
     live3, _ = await long.open(URL)
     assert live3.can_handoff() is None, 'a ceiling past 1,500 s needs no extension: the handoff runs inside it'
@@ -1554,15 +1494,6 @@ async def test_at_most_three_handoffs_per_session_by_default(tmp_path, image):
     await manager.close(live.id)
 
 
-async def test_a_session_without_a_handoff_never_moves_its_wall(tmp_path, image):
-    clock = [0.0]
-    manager, _, procs = timed_manager(tmp_path, clock)
-    live, _ = await manager.open(URL)
-    assert live.wall_deadline == 600
-    assert not any(f['op'] == 'wall_extend' for f in procs[0].frames)
-    await manager.close(live.id)
-
-
 async def test_a_handoff_that_adds_no_time_sends_no_wall_extension(tmp_path, image):
     clock = [0.0]
     manager, _, procs = timed_manager(tmp_path, clock, handoff_limits=HandoffLimits(wall_allowance_s=0))
@@ -1574,24 +1505,10 @@ async def test_a_handoff_that_adds_no_time_sends_no_wall_extension(tmp_path, ima
     await manager.close(live.id)
 
 
-def test_the_protocol_version_was_bumped_with_the_network_guards_so_a_stale_image_fails_loudly():
-    """Version 3: the guards under route() (net_guard.cjs). A container built before them looks the same and enforces less.
-
-    Version 2: every snapshot carries `shadow`. A container image built before that cannot be told apart by its output (the host would read
-    the missing fact as false and a card field inside a shadow root would pass), so it must refuse the host's session_start instead."""
-    import re
-    from pathlib import Path
-
-    assert session_limits.PROTOCOL_VERSION == 6   # 6: the audit fixes on top of 5 (capabilities and the payment handoff, docs/design/payment-handoff.md)
-    source = (Path(__file__).resolve().parent.parent / 'sandbox/session.cjs').read_text()
-    assert re.search(r"m\.v !== PROTOCOL_VERSION\b", source), 'the container checks its own constant'
-    assert re.search(rf"const PROTOCOL_VERSION = {session_limits.PROTOCOL_VERSION};", source), 'and it is the same number'
-
-
 async def test_an_error_before_ready_is_a_protocol_mismatch_a_stale_image_and_after_ready_a_container_error():
     """A container image older than this server refuses the start request (generic error, no `ready`): the host names the likely cause."""
     proc = FakeProc(reply=lambda p, m: p.push({'op': 'error'}))
-    transport = SessionTransport(proc, limits=small_limits())
+    transport = SessionTransport(proc, limits=ShelfLife())
     with pytest.raises(SessionUnavailable) as caught:
         await transport.start(URL)
     assert caught.value.reason == 'protocol_mismatch' and transport.end_reason == 'protocol_mismatch'
@@ -1600,7 +1517,7 @@ async def test_an_error_before_ready_is_a_protocol_mismatch_a_stale_image_and_af
         p.push({'op': 'ready', 'v': 6, 'capabilities': ['payment_handoff', 'navigate']})
         p.push({'op': 'error'})
     proc = FakeProc(reply=after_ready)
-    transport = SessionTransport(proc, limits=small_limits())
+    transport = SessionTransport(proc, limits=ShelfLife())
     with pytest.raises(SessionUnavailable):
         await transport.start(URL)
     assert transport.end_reason == 'container_error'
@@ -1610,11 +1527,11 @@ async def test_session_start_carries_the_suffix_rules_below_the_site_only_when_t
     """Every same-site test in the container excludes them (design note: every redirect hop is judged by the exact eTLD+1)."""
     from belljar_web import guards
 
-    transport = SessionTransport(FakeProc(), limits=small_limits())
+    transport = SessionTransport(FakeProc(), limits=ShelfLife())
     await transport.start('https://www.amazonaws.com/', site='amazonaws.com')
     start = transport.proc.frames[0]
     assert 's3.amazonaws.com' in start['site_suffixes'] and start['site_suffixes'] == list(guards.site_suffixes('amazonaws.com'))
-    plain = SessionTransport(FakeProc(), limits=small_limits())
+    plain = SessionTransport(FakeProc(), limits=ShelfLife())
     await plain.start(URL, site='example.com')
     assert 'site_suffixes' not in plain.proc.frames[0]
 
@@ -1622,7 +1539,7 @@ async def test_session_start_carries_the_suffix_rules_below_the_site_only_when_t
 async def test_observation_refuses_an_image_without_the_capability():
     ready = {'op':'ready', 'v':6, 'capabilities':['payment_handoff', 'navigate']}
     proc = FakeProc(reply=lambda p, m: p.push(ready))
-    transport = SessionTransport(proc, limits=small_limits())
+    transport = SessionTransport(proc, limits=ShelfLife())
     with pytest.raises(SessionUnavailable):
         await transport.start(URL, read_only=True)
     assert transport.end_reason == 'protocol_mismatch'

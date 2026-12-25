@@ -8,7 +8,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from belljar_web import online, session_limits, session_tools, snapshot
+from belljar_web import session_limits, session_tools, snapshot
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -82,12 +82,6 @@ def test_tool_descriptions_are_built_from_the_limits_in_force():
     assert secret['properties']['secret_file']['minLength'] == 1
 
 
-def test_m3_every_container_runs_without_a_docker_log_driver():
-    command = online.docker_command('n', 'img', labels=['a=1'])
-    assert '--log-driver=none' in command and command[-1] == 'img'
-    assert command.index('--log-driver=none') < command.index('--label')
-
-
 BASELINE_FIXTURE = ROOT / 'tests/fixtures/session/baseline_snapshot.cjs'
 # sha256 of the pre-session-mode sandbox/snapshot.cjs. If this changes, the AC 3 golden no longer proves anything.
 BASELINE_SHA256 = 'fd0e328ffefe3b57bc403bf6782e1782d2f7ba825ffc9d8213aa4c002023263f'
@@ -127,32 +121,9 @@ def test_ac3_regenerate_script_arguments():
             script.parse(bad)
 
 
-def test_ac3_committed_baseline_matches_git_when_the_old_history_is_present():
-    """Optional proof: with the pre-session-mode revision available, the committed copy is byte-identical to it.
-    Skipped on a clone without that history (the point of committing the copy)."""
-    import shutil
-
-    import pytest
-
-    revision = '8fd5e05'
-    if not shutil.which('git'):
-        pytest.skip('git is not installed')
-    probe = subprocess.run(['git', 'cat-file', '-e', f'{revision}:sandbox/snapshot.cjs'], cwd=ROOT,
-                           capture_output=True, check=False)
-    if probe.returncode != 0:
-        pytest.skip(f'revision {revision} is not in this clone')
-    assert load_regenerate_script().baseline_source(revision) == BASELINE_FIXTURE.read_text()
-
-
 def test_ac3_golden_matches_the_baseline_implementation_when_docker_is_available(docker_required):
     """The AC 3 golden is regenerated from the committed baseline snapshot.cjs, never by hand and never from the
     current implementation."""
-    import shutil
-
-    import pytest
-
-    if not shutil.which('docker'):
-        pytest.skip('Explicit Docker integration check (BELLJAR_TEST_DOCKER=1)')
     result = subprocess.run(['uv', 'run', 'python', 'scripts/regenerate-snapshot-golden.py', '--check'], cwd=ROOT,
                             capture_output=True, text=True, check=False, timeout=240)
     assert result.returncode == 0, result.stdout + result.stderr

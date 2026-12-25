@@ -46,9 +46,9 @@ from .snapshot import (
     overlay_focus,
 )
 
-PAGE_KINDS = ("flight_search", "hotel_search", "ecommerce_search", "generic_form", "generic_page")
 DOMAIN_TOOL_PREFIX = {"flight_search": "flights", "hotel_search": "hotels", "ecommerce_search": "shop"}
 
+_TEXT_DESCRIPTION = "Text to type (the field is cleared first)"
 MAX_TOOLS = 6           # tools per page
 MAX_ENUM = 16           # values of one enum parameter
 MAX_STEPS = 8           # actions one call may compile to (session_tools.MAX_ACTIONS; a fill_controls field counts as one)
@@ -90,7 +90,6 @@ _TOKEN = re.compile(r"[a-z0-9]+")
 class PageClassification:
     page_kind: str
     confidence: float
-    signals: tuple[str, ...] = ()
 
 
 def _phrases(text: str) -> str:
@@ -116,20 +115,19 @@ def classify_page(snapshot: Snapshot) -> PageClassification:
     words = _phrases(f"{labels} {headings} {snapshot.title}")
     path = _path_tokens(snapshot.url)
     has_results = bool(snapshot.layout and snapshot.layout.groups)
-    best, best_score, best_signals = None, 0.0, ()
+    best, best_score = None, 0.0
     for kind in ("flight_search", "hotel_search", "ecommerce_search"):   # ties go to the first
         found = _hits(words, _WORDS[kind])
         on_path = sorted(path & set(_PATH_WORDS[kind]))
         score = len(found) + 2 * len(on_path) + (1 if has_results and found else 0)
         if score > best_score:
             best, best_score = kind, score
-            best_signals = tuple(f"path:{w}" for w in on_path) + tuple(f"label:{w}" for w in found)
     if best is not None and best_score >= 2:
-        return PageClassification(best, round(min(1.0, best_score / 6), 2), best_signals[:8])
+        return PageClassification(best, round(min(1.0, best_score / 6), 2))
     fields = [n for n in visible if n.kind == "e" and _field_kind(n) is not None]
     if len(fields) >= 2:
-        return PageClassification("generic_form", round(min(1.0, len(fields) / 4), 2), (f"fields:{len(fields)}",))
-    return PageClassification("generic_page", 1.0 if not fields else 0.5, ())
+        return PageClassification("generic_form", round(min(1.0, len(fields) / 4), 2))
+    return PageClassification("generic_page", 1.0 if not fields else 0.5)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -160,10 +158,7 @@ def _clean(text: str) -> str:
     LABEL_BYTES of UTF-8 (cut on a character boundary)."""
     line = defuse(escape(clean_line(clean_text(text, 400), 400)))
     line = _REF_LOOKALIKE.sub("(", line)
-    raw = line.encode()
-    if len(raw) <= LABEL_BYTES:
-        return line
-    return raw[:LABEL_BYTES - 3].decode(errors="ignore") + "…"
+    return _cap_bytes(line, LABEL_BYTES)
 
 
 def _cap_bytes(text: str, limit: int) -> str:
@@ -262,7 +257,7 @@ class SynthesizedTool:
             # These annotations repeat the form description. Never mutate the schema used for validation or fingerprints.
             props = {}
             for key, prop in schema["properties"].items():
-                if prop.get("description") == "Text to type (the field is cleared first)":
+                if prop.get("description") == _TEXT_DESCRIPTION:
                     prop = {k: v for k, v in prop.items() if k != "description"}
                 props[key] = prop
             schema = {**schema, "properties": props}
@@ -364,7 +359,7 @@ def _field_arguments(fields: list[Field]) -> tuple[list[Argument], dict[str, str
             arguments.append(Argument(f.key, "string", False, "The option to choose, as the page names it",
                                       min_length=1, max_length=OPTION_CHARS))
         else:
-            arguments.append(Argument(f.key, "string", False, "Text to type (the field is cleared first)",
+            arguments.append(Argument(f.key, "string", False, _TEXT_DESCRIPTION,
                                       min_length=1, max_length=TEXT_CHARS))
         titles[f.key] = f.label
     return arguments, titles
@@ -594,32 +589,9 @@ def read_result_page(tool: SynthesizedTool, snapshot: Snapshot, *, offset: int =
     return _wrap(snapshot.url, lines), rows, None
 
 
-def read_results(tool: SynthesizedTool, snapshot: Snapshot) -> tuple[str, int]:
-    """Single-read interface for callers without cursor support."""
-    text, rows, _ = read_result_page(tool, snapshot,
-                                     cut_notice="[cut: the rest did not fit; narrow the search or filter to see others]")
-    return text, rows
-
-
 def tools_for(snapshot: Snapshot | None, *, readonly: bool, has_pack: bool, page) -> list[SynthesizedTool]:
     """The session's view: what to advertise for the committed page."""
     if snapshot is None:
         return []
     return synthesize_tools(snapshot, classify_page(snapshot), auth_mode="readonly" if readonly else "standard",
                             has_pack=has_pack, page=page)
-
-
-__all__ = [
-    "ERROR_STALE",
-    "MAX_ENUM",
-    "MAX_STEPS",
-    "MAX_TOOLS",
-    "PAGE_KINDS",
-    "PageClassification",
-    "SynthesizedTool",
-    "classify_page",
-    "read_result_page",
-    "read_results",
-    "synthesize_tools",
-    "tools_for",
-]

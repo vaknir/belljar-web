@@ -4,7 +4,7 @@
 // What this file does, and only this: stream the page (or one held popup) as JPEG frames, apply the viewer's input,
 // keep the standing network rules in force with the handoff-mode exceptions the host approved, capture the values the
 // user typed into sensitive fields for redaction, and clean up. It decides NOTHING about policy: whether a handoff may
-// start, what the model is told and which host may be approved are the host's (H3-H5). `IDP_PROFILES` is DATA that
+// start, what the model is told and which host may be approved are the host's. `IDP_PROFILES` is DATA that
 // makes the container refuse any approval that is not in its own table.
 //
 // Rules this file keeps (H0 findings, addendum section 8):
@@ -12,7 +12,7 @@
 //     wins, so the last change of a page is never lost); host credits (<= 2) only gate forwarding. Ack pacing does not cap
 //     fps (H0 8.2). `everyNthFrame` stays 1: H0 recommended 6 for 10 fps, but it counts compositor frames, so a SPARSE
 //     update (a click that changes one label, a CAPTCHA tick settling) never reaches the 6th frame and is swallowed; a
-//     static page then shows nothing at all (found live in H1). The price is encoding every frame Chromium renders.
+//     static page then shows nothing at all. The price is encoding every frame Chromium renders.
 //   * Frame geometry comes from the frame's metadata, never from constants (a popup is 480x559).
 //   * A static page produces ONE frame: start, re-attach (`hv_refresh`) and every target switch restart the screencast.
 //   * Printable characters are key events with `text` (pages see keydown/keypress/input/keyup); `insertText` is for
@@ -21,10 +21,11 @@
 //     `session.secrets` (redaction) and are never emitted.
 'use strict';
 const guards = require('./session_guards.cjs');
+const {sleep} = guards;
 const { PrivateLogin } = require('./private_login.cjs');
 
 // Hard-coded identity-provider profiles. The host may only ask for hosts that are listed here AND in the session's
-// deny_hosts.sso (the container checks both). Mirrors src/belljar_web/guards.py IDP_PROFILES when H5 adds it.
+// deny_hosts.sso (the container checks both). Mirrors src/belljar_web/guards.py IDP_PROFILES.
 const IDP_PROFILES = {
   google: {
     registrable: 'google.com',
@@ -86,7 +87,6 @@ const isInt = v => Number.isInteger(v);
 const hasControl = s => /[\p{Cc}\p{Cf}]/u.test(s);
 const codePoints = s => [...s].length;
 const origin = url => { try { const u = new URL(url); return u.protocol === 'https:' ? u.origin : null; } catch { return null; } };
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 // A host the host-side wire schema accepts (a page controls what hostOf() returns; an invalid value would end the session).
 const safeHost = host => (typeof host === 'string' && /^[a-z0-9][a-z0-9._-]{0,252}$/.test(host) ? host : null);
 
@@ -172,7 +172,7 @@ function credentialInPage(pattern) {
 }
 
 // Runs INSIDE the page (stringified): is a SIGN-IN field on screen, one a person could be using right now? A password, a
-// one-time code, a username or passkey field (a push or passkey sign-in has nothing else to see; review H1), a field named
+// one-time code, a username or passkey field (a push or passkey sign-in has nothing else to see), a field named
 // like a code or password (`pattern`: a cross-site widget's `<input name="otp" autocomplete="off">`, whose typing is not
 // captured), or one that masks its text with CSS (`-webkit-text-security`: a PIN). Narrower than the banner on purpose,
 // because it makes the session count as logged in: in the viewport and not transparent, so a login form hidden in a closed
@@ -311,10 +311,10 @@ class Handoff {
     this.paymentChain = new Set();   // off-site hosts a payment host sent the viewer to, this payment handoff only
     this.credits = 0; this.n = 0; this.latest = null; this.timer = null; this.lastSentAt = -Infinity; this.forceNext = false;
     this.target = 'page'; this.cdp = null; this.pageCdp = null; this.popupCdp = null; this.held = null;
-    this.lastMeta = null; this.nth = 6; this.quality = 55; this.degraded = false;
+    this.lastMeta = null; this.quality = 55; this.degraded = false;
     this.lastSeq = 0; this.queue = Promise.resolve(); this.inputs = 0; this.textChars = 0;
-    this.gestureAt = -Infinity; this.approved = null; this.allowRejected = false;
-    this.window = []; this.popups = 0; this.seenOrigins = new Set(); this.secretsAdded = 0;
+    this.gestureAt = -Infinity; this.approved = null;
+    this.window = []; this.seenOrigins = new Set(); this.secretsAdded = 0;
     this.stats = {frames: 0, frame_bytes: 0, dropped: 0, inputs: 0, sensitive_typed: false, credential_seen: false, popups: 0,
       blocked_navigations: 0};
     this.startCommits = 0; this.startBlocked = 0;
@@ -335,7 +335,7 @@ class Handoff {
     s.hadHandoff = true;
     this.reset();
     this.opts = opts; this.hid = opts.hid; this.reason = opts.reason; this.mode = opts.mode;
-    this.quality = opts.quality; this.nth = 1;   // NOT everyNthFrame pacing: see the header (sparse updates would be swallowed)
+    this.quality = opts.quality;   // NOT everyNthFrame pacing: see the header (sparse updates would be swallowed)
     this.active = true;
     this.siteOrigin = origin(s.page.url());
     this.startCommits = s.docCommits || 0;
@@ -378,7 +378,7 @@ class Handoff {
 
   startScreencast(cdp) {
     return cdp.send('Page.startScreencast', {format: 'jpeg', quality: this.quality, maxWidth: 1280, maxHeight: 900,
-      everyNthFrame: this.nth});
+      everyNthFrame: 1});
   }
 
   async restartScreencast() {
@@ -521,9 +521,7 @@ class Handoff {
           values = await frame.evaluate(captureInPage, {mode: 'capture', pattern: OTP_NAME, worldKey: SNAPSHOT_KEY, initKey: INIT_KEY});
         } catch { continue; }
         if (!Array.isArray(values)) continue;
-        for (const item of values) {
-          const value = typeof item === 'string' ? item : item && item.value;        // (a bare string is a credential-like value)
-          const sensitive = typeof item === 'string' || !!(item && item.sensitive);
+        for (const {value, sensitive} of values) {
           if (typeof value !== 'string') continue;
           if (this.secretsAdded >= MAX_SECRETS_PER_HANDOFF && !s.secrets.has(value)) break;
           if (!s.secrets.has(value)) { s.secrets.add(value); this.secretsAdded++; }
@@ -533,7 +531,7 @@ class Handoff {
     }
   }
 
-  // -- a credential asked for on a verification page (T-H1) ---------------------------------------------------------------
+  // -- a credential asked for on a verification page ----------------------------------------------------------------------
   // During a `captcha` handoff a visible password / one-time-code / card field is a phishing sign: the viewer shows the red
   // banner (the host adds the fixed wording). Checked about once a second in every frame; reported on each appearance.
   startCredentialWatch() {
@@ -543,7 +541,7 @@ class Handoff {
     if (this.credTimer.unref) this.credTimer.unref();
   }
 
-  // One check at a time: a call while one runs gets THAT check's promise, so stop() can wait for it (review 2026-12-14: a
+  // One check at a time: a call while one runs gets THAT check's promise, so stop() can wait for it (a
   // sample still running when the handoff stopped used to land after the end-of-handoff guard decision).
   checkCredential() {
     if (!this.active) return Promise.resolve();
@@ -584,7 +582,7 @@ class Handoff {
     return this.anyFrame(credentialInPage, CREDENTIAL_NAME);
   }
 
-  // -- approved hosts (data only; the policy is H5's) ------------------------------------------------------------------
+  // -- approved hosts (data only; the policy is the host's) ---------------------------------------------------------------
   allow(m) {
     if (!this.active || m.hid !== this.hid) return;
     const approved = validateAllow(m, this.session.params.deny.sso);
@@ -609,13 +607,13 @@ class Handoff {
     // Held: an approved identity provider's popup, or in the payment window a payment host's (a wallet such as PayPal).
     const allowedPopup = this.mode === 'payment' ? guards.paymentHostOk(host, this.session) && /^https:\/\//.test(url)
       : !!this.approved && exactHttpsHost(url, this.approved.main_hosts);
-    if (!this.active || this.held || this.popups >= POPUPS_PER_HANDOFF || !allowedPopup) {
+    if (!this.active || this.held || this.stats.popups >= POPUPS_PER_HANDOFF || !allowedPopup) {
       await popup.close().catch(() => {});
       this.event('popup_refused', host ? {host} : {});     // a host the wire schema would refuse is not reported at all
       return;
     }
     this.privateLogin.invalidate();
-    this.popups++; this.stats.popups++; this.held = popup;
+    this.stats.popups++; this.held = popup;
     popup.on('dialog', d => d.dismiss().catch(() => {}));
     popup.on('download', d => d.cancel().catch(() => {}));
     popup.on('filechooser', fc => fc.setFiles([]).catch(() => {}));
@@ -706,8 +704,8 @@ class Handoff {
     this.active = false;                       // from here no frame, event or input is accepted
     // The guard comes first, before the slow steps below (detaching, clearing the IdP's state, going back to the site): the
     // page may be signed in now. An armed guard stays armed, as a fresh one; a session the handoff may have logged in gets a
-    // FULL guard whatever was armed before (addendum 2.3, review M1): a login, code or SSO handoff, or a verification page
-    // where a credential was typed or a sign-in field shown, and every payment handoff (review 2026-12-14: a card typed in
+    // FULL guard whatever was armed before (addendum 2.3): a login, code or SSO handoff, or a verification page
+    // where a credential was typed or a sign-in field shown, and every payment handoff (a card typed in
     // a cross-site frame is neither captured nor a sign-in, yet the page may hold a paid order now). During the handoff an
     // unarmed session stayed unarmed on purpose (2.4): sign-in pages poll with POSTs while the user approves on the phone.
     // The blocks counted for the summary are the starting guard's, taken before it is replaced.
@@ -810,12 +808,10 @@ async function handleFrame(session, m) {
     case 'hv_input': return h.input(m);
     case 'hv_allow': return h.allow(m);
     case 'hv_credentials_request':
-      if (!h.active || m.hid !== h.hid) return;
-      h.queue = h.queue.then(() => h.privateLogin.request()).catch(() => h.privateLogin.result('refused'));
-      return h.queue;
     case 'hv_credentials_fill':
       if (!h.active || m.hid !== h.hid) return;
-      h.queue = h.queue.then(() => h.privateLogin.fill(m)).catch(() => h.privateLogin.result('refused'));
+      h.queue = h.queue.then(() => m.op === 'hv_credentials_fill' ? h.privateLogin.fill(m) : h.privateLogin.request())
+        .catch(() => h.privateLogin.result('refused'));
       return h.queue;
     case 'hv_stop': return h.stop(m);
     case 'wall_extend': return session.wallExtend(m);

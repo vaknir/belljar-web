@@ -167,8 +167,8 @@ def no_native_handoff(monkeypatch):
 def isolated_lock_paths(tmp_path_factory, monkeypatch):
     """Where a `SessionManager()` or `Connections()` built without explicit paths puts its locks."""
     base = tmp_path_factory.mktemp('default-locks')
-    monkeypatch.setattr(locks, 'user_lock_dir', lambda: base / 'user' / 'locks', raising=False)
-    monkeypatch.setattr(session, 'LEGACY_LOCK_PATH', base / 'checkout' / 'state' / 'session.lock', raising=False)
+    monkeypatch.setattr(locks, 'user_lock_dir', lambda: base / 'user' / 'locks')
+    monkeypatch.setattr(session, 'LEGACY_LOCK_PATH', base / 'checkout' / 'state' / 'session.lock')
     del _touched[:]
     yield base
     assert not _touched, f'real lock paths were touched (and the error may have been swallowed): {_touched}'

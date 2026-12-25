@@ -37,6 +37,27 @@ LOGIN_FORM = ("<form method='post' action='/fx/login'><label>User <input name='u
 OTP_FORM = ("<form method='post' action='/fx/otp'><label>Code <input name='code' autocomplete='one-time-code' "
             "maxlength='6'></label><button type='submit'>Verify</button></form>")
 
+AUI_CSS = ("<style>.a-button{border:1px solid #888;display:inline-block;padding:0;cursor:pointer;border-radius:3px;margin:4px}"
+           ".a-button-inner{position:relative;display:block;height:30px;overflow:hidden}"
+           ".a-button-input{color:transparent;opacity:.01;position:absolute;top:0;left:0;z-index:20;width:100%;height:100%;"
+           "overflow:visible;cursor:pointer;background-color:transparent;border:0;outline:0}"
+           ".a-button-text{display:block;line-height:30px;padding:0 10px}"
+           ".a-icon{display:inline-block;width:16px;height:16px;background:#ccc;position:absolute;left:4px;top:7px}</style>")
+
+
+def _aui_button(ident, title, formaction, text, extra=''):
+    return (f"<span id='submit.{ident}' class='a-button'><span class='a-button-inner'><i class='a-icon a-icon-{ident}'></i>"
+            f"<input id='{ident}-button' name='submit.{ident}' title='{title}' class='a-button-input' type='submit' "
+            f"formaction='{formaction}' aria-labelledby='{ident}-announce'{extra}><span id='{ident}-announce' class='a-button-text' "
+            f"aria-hidden='true'> {text} </span></span></span>")
+
+
+def _flight_label(k):
+    return (f"From {600 + k} US dollars round trip total. 1 stop flight with Austrian. Leaves John F. Kennedy International Airport at 6:00 AM on Thursday, "
+            f"June 10 and arrives at Heathrow Airport at 10:{k % 60:02d} AM on Thursday, June 10. Total duration 5 hr 55 min. "
+            f"Layover (1 of 1) is a 1 hr {k % 50} min layover at Vienna International Airport in Vienna. Select flight")
+
+
 ROUTES = {
     '/fx/basic': BASIC,
     '/fx/page2': PAGE2,
@@ -89,12 +110,10 @@ ROUTES = {
                    'post_echo': True,
                    'post_body': page("<h1>Results</h1><p>Results for {{q}}</p>" + HITS_JS)['body']},
     '/fx/swap-action': page("<h1>Swap</h1><form id='f' method='get' action='/fx/page2'><input name='q' "
-                            "aria-label='Q'><button type='submit'>Go</button></form><div style='height:1800px'></div>" + HITS_JS +
-                            "<script>"
-                            "</script>"),
+                            "aria-label='Q'><button type='submit'>Go</button></form><div style='height:1800px'></div>" + HITS_JS),
     '/fx/move': page("<h1>Move</h1><form onsubmit='return false'><button type='submit' id='b' "
                      "style='position:absolute;left:10px;top:200px;width:120px;height:40px' onclick=\"c('go')\">Go</button>"
-                     "</form><div style='height:1800px'></div>" + COUNTER + "<script></script>"),
+                     "</form><div style='height:1800px'></div>" + COUNTER),
     '/fx/spa': page("<h1>SPA</h1><button onclick=\"history.pushState({},'','/fx/spa/step2');"
                     "document.getElementById('v').textContent='Step 2 content'\">Next</button><p id='v'>Step 1 content</p>"),
     '/fx/file': page("<h1>Upload</h1><input type='file' aria-label='Upload' onclick=\"c('file')\">" + COUNTER),
@@ -105,11 +124,8 @@ ROUTES = {
                         "for(var i=0;i<1532;i++){var w=document.createElement('div');var a=document.createElement('a');"
                         "a.setAttribute('role','option');a.href='javascript:void(0)';a.textContent='Airport '+i;"
                         "w.appendChild(a);lb.appendChild(w)}</script>"),
-}
 
-# ---- review fixtures ----------------------------------------------------------------------------
-
-ROUTES.update({
+    # ---- review fixtures ----------------------------------------------------------------------------
     # H2: a plain-looking same-site link whose page scripts POST a purchase on load
     '/fx/seatmap': page("<h1>Seat map</h1><p>Choose your seat on the map below.</p><script>"
                         "fetch('/fx/buy',{method:'POST',body:'seat=12A'}).catch(function(){});"
@@ -142,11 +158,8 @@ ROUTES.update({
                            "<button type='submit'>Search</button></form>"),
     '/fx/get-result': page("<h1>Result page</h1><p>Result page loaded with enough readable text to pass the check.</p>"
                            + HITS_JS),
-})
 
-# ---- review round 2 fixtures --------------------------------------------------------------------
-
-ROUTES.update({
+    # ---- review round 2 fixtures --------------------------------------------------------------------
     # B1: an authenticated scroll, then a click on a plain link whose NEXT page POSTs a purchase on load
     '/fx/n1': page("<h1>Account</h1><p>Your account overview with plenty of readable text here.</p>"
                    "<a href='/fx/n1load'>View trip</a>" + HITS_JS),
@@ -178,10 +191,7 @@ ROUTES.update({
     '/fx/blanklink': page("<h1>Links</h1><a href='/fx/page2' target='_blank'>Open in new tab</a>"
                           "<p>an ordinary link that opens a popup</p>"),
     # B4: the page echoes the typed username with soft hyphens, zero-width spaces, a control for the space, fullwidth
-    '/fx/shy': page("<h1>Sign in</h1><form method='post' action='/fx/login'><label>User "
-                    "<input name='username' autocomplete='username'></label><label>Password "
-                    "<input type='password' name='password' autocomplete='current-password'></label>"
-                    "<button type='submit'>Sign in</button></form><p id='a'>a</p><p id='b'>b</p><p id='c'>c</p>"
+    '/fx/shy': page("<h1>Sign in</h1>" + LOGIN_FORM + "<p id='a'>a</p><p id='b'>b</p><p id='c'>c</p>"
                     "<p id='d'>d</p><script>document.querySelector('[name=username]').addEventListener('input',"
                     "function(){var v=this.value;"
                     "document.getElementById('a').textContent='shy '+v.split('').join('\u00ad');"
@@ -189,26 +199,9 @@ ROUTES.update({
                     "document.getElementById('c').textContent='ctl '+v.replace(/ /g,'\u0001');"
                     "document.getElementById('d').textContent='fw '+v.split('').map(function(c){return c===' '?"
                     "'\u3000':String.fromCharCode(c.charCodeAt(0)+0xFEE0)}).join('')})</script>"),
-})
 
-# Live-test fixes (2026-12-13). Amazon's buy box with its real AUI rules: the visible "Buy Now" is aria-hidden and the real control is a
-# transparent submit (opacity .01) over the button; the topmost pointer element is the nameless outer span.
-AUI_CSS = ("<style>.a-button{border:1px solid #888;display:inline-block;padding:0;cursor:pointer;border-radius:3px;margin:4px}"
-           ".a-button-inner{position:relative;display:block;height:30px;overflow:hidden}"
-           ".a-button-input{color:transparent;opacity:.01;position:absolute;top:0;left:0;z-index:20;width:100%;height:100%;"
-           "overflow:visible;cursor:pointer;background-color:transparent;border:0;outline:0}"
-           ".a-button-text{display:block;line-height:30px;padding:0 10px}"
-           ".a-icon{display:inline-block;width:16px;height:16px;background:#ccc;position:absolute;left:4px;top:7px}</style>")
-
-
-def _aui_button(ident, title, formaction, text, extra=''):
-    return (f"<span id='submit.{ident}' class='a-button'><span class='a-button-inner'><i class='a-icon a-icon-{ident}'></i>"
-            f"<input id='{ident}-button' name='submit.{ident}' title='{title}' class='a-button-input' type='submit' "
-            f"formaction='{formaction}' aria-labelledby='{ident}-announce'{extra}><span id='{ident}-announce' class='a-button-text' "
-            f"aria-hidden='true'> {text} </span></span></span>")
-
-
-ROUTES.update({
+    # Live-test fixes (2026-12-13). Amazon's buy box with its real AUI rules: the visible "Buy Now" is aria-hidden and the real control is a
+    # transparent submit (opacity .01) over the button; the topmost pointer element is the nameless outer span.
     '/fx/buybox': page(AUI_CSS + "<h1>Atomic Habits</h1><p>$11.98</p>"
                        "<form id='addToCart' method='post' action='/fx/cart' onsubmit=\"c('submitted');return false\">"
                        + _aui_button('add-to-cart', 'Add to Shopping Cart', '/fx/cart/add', 'Add to cart', " value='Add to cart'")
@@ -248,16 +241,8 @@ ROUTES.update({
         "<div role='dialog' aria-label='Pick dates' style='background:#fff;margin:0 auto;width:90%;height:90%'>"
         "<button onclick=\"document.getElementById('picker').style.display='none'\">Close</button></div></div>",
         title='Search'),
-})
 
-# Google Flights live run (2026-12-13).
-def _flight_label(k):
-    return (f"From {600 + k} US dollars round trip total. 1 stop flight with Austrian. Leaves John F. Kennedy International Airport at 6:00 AM on Thursday, "
-            f"June 10 and arrives at Heathrow Airport at 10:{k % 60:02d} AM on Thursday, June 10. Total duration 5 hr 55 min. "
-            f"Layover (1 of 1) is a 1 hr {k % 50} min layover at Vienna International Airport in Vienna. Select flight")
-
-
-ROUTES.update({
+    # Google Flights live run (2026-12-13).
     # A combobox trigger whose focus handler opens a popover and focuses the popover's own input (Google Flights' "Where to?").
     '/fx/combo-shift': page(
         "<input id='trigger' role='combobox' aria-label='Where to?'>"
@@ -299,4 +284,4 @@ ROUTES.update({
             f"<li><a href='/fx/page2' aria-label=\"{_flight_label(k)}\">{600 + k}</a> "
             f"<button aria-expanded='false' aria-label='Flight details. Leaves John F. Kennedy International Airport at 6:00 AM'>v</button></li>"
             for k in range(38)) + "</ul>", title='Flights'),
-})
+}

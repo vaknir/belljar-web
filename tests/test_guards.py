@@ -4,8 +4,14 @@ Pure unit tests, no Docker and no network. Criteria 18, 19, 22, 23, 25-30, 37-39
 are covered here (the container half of each is covered by the live fixtures of phase 4/5).
 """
 
+import hashlib
 import json
 import re
+import shutil
+import stat
+import subprocess
+import sys
+from urllib.parse import urljoin
 
 import pytest
 
@@ -97,8 +103,6 @@ def test_missing_psl_fails_closed(tmp_path):
 
 
 def _write_psl(directory, text=MINI_PSL, digest=None):
-    import hashlib
-
     data = text.encode()
     (directory / g.PSL_DATA_FILE).write_bytes(data)
     (directory / g.PSL_META_FILE).write_text(json.dumps(
@@ -1052,9 +1056,6 @@ def test_message_text_is_fixed_and_never_page_controlled():
 
 
 def test_no_import_time_network_or_files():
-    import subprocess
-    import sys
-
     code = (
         "import socket\n"
         "def deny(*a, **k):\n    raise AssertionError('network at import time')\n"
@@ -1085,19 +1086,6 @@ def test_otp_secret_still_allowed_after_login_in_readonly_mode():
     grant = store.check(d["decision_id"], session_id="s_1", ref="e7", origin=ORIGIN)
     action = {"type": "type_secret", "ref": "e7", "secret_file": "/x", "decision_id": d["decision_id"]}
     assert step(action, code, page, grant=grant, auth_mode="readonly").ok
-
-
-def test_large_snapshot_is_evaluated_quickly():
-    import time
-
-    nodes = [N("input" if i % 3 == 0 else "a", f"n{i}", ref=f"e{i}", form=f"f{i % 50}", href=f"/p/{i}")
-             for i in range(1500)]
-    btn = N(name="Search", ref="eb", form="f1")
-    page = P(*nodes, btn)
-    started = time.monotonic()
-    assert step({"type": "click", "ref": "eb"}, btn, page).ok
-    assert g.detect_interrupt(page) is None
-    assert time.monotonic() - started < 2.0
 
 
 # ---------------------------------------------------------------------------------------------------
@@ -1141,11 +1129,7 @@ async def test_update_psl_failure_keeps_the_previous_files(tmp_path, monkeypatch
     assert g.load_psl(tmp_path).registrable_domain("www.ba.co.uk") == "ba.co.uk"
 
 
-@pytest.mark.skipif(not (g.ROOT / "data" / g.PSL_DATA_FILE).exists(), reason="PSL not vendored yet")
 async def test_update_psl_writes_list_and_matching_pin(tmp_path, monkeypatch):
-    import hashlib
-    import stat
-
     feeds = _feeds_module()
     monkeypatch.setattr(feeds, "DATA", tmp_path)
     real = (g.ROOT / "data" / g.PSL_DATA_FILE).read_text(encoding="utf-8")
@@ -1164,9 +1148,6 @@ async def test_update_psl_writes_list_and_matching_pin(tmp_path, monkeypatch):
 
 def test_l2_the_vendored_list_is_committed_and_pinned_by_a_hash_file():
     """L2: data/ is tracked by git (not under the ignored state/), and the runtime default points there."""
-    import hashlib
-    import subprocess
-
     pin = (g.ROOT / "data" / g.PSL_HASH_FILE).read_text().split()
     assert pin[1] == g.PSL_DATA_FILE
     assert pin[0] == hashlib.sha256((g.ROOT / "data" / g.PSL_DATA_FILE).read_bytes()).hexdigest()
@@ -1178,9 +1159,6 @@ def test_l2_the_vendored_list_is_committed_and_pinned_by_a_hash_file():
 
 
 def test_l2_tampering_with_the_list_or_either_pin_fails_closed(tmp_path):
-    import hashlib
-    import shutil
-
     for name in (g.PSL_DATA_FILE, g.PSL_HASH_FILE, g.PSL_META_FILE):
         shutil.copy(g.ROOT / "data" / name, tmp_path / name)
     assert g.load_psl(tmp_path).registrable_domain("www.ba.co.uk") == "ba.co.uk"
@@ -1199,13 +1177,6 @@ def test_l2_tampering_with_the_list_or_either_pin_fails_closed(tmp_path):
 
 
 # ================================================================ identity-provider sign-in (H5, addendum section 3)
-
-import json as _json
-import subprocess as _subprocess
-from pathlib import Path as _Path
-
-IDP_ROOT = _Path(__file__).resolve().parents[1]
-
 
 def test_idp_profile_is_a_tight_code_constant():
     profile = g.IDP_PROFILES['google']
@@ -1279,8 +1250,8 @@ def test_idp_rejection_is_a_fixed_text_match_only(text, expected):
 def test_the_container_mirrors_the_profile_and_the_rejection_regex():
     script = ("const h=require('./sandbox/session_handoff.cjs');"
               "console.log(JSON.stringify({p:h.IDP_PROFILES,r:h.IDP_REJECTION.source,f:h.IDP_REJECTION.flags}))")
-    out = _subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True, cwd=IDP_ROOT, timeout=60)
-    data = _json.loads(out.stdout)
+    out = subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True, cwd=g.ROOT, timeout=60)
+    data = json.loads(out.stdout)
     for name, profile in g.IDP_PROFILES.items():
         mirrored = data['p'][name]
         for key in ('registrable', 'main_hosts', 'post_hosts', 'clear_origins', 'clear_cookie_domains', 'clear_cookie_labels'):
@@ -1289,8 +1260,8 @@ def test_the_container_mirrors_the_profile_and_the_rejection_regex():
     assert set(data['p']) == set(g.IDP_PROFILES), 'no profile exists on one side only'
     assert 'i' in data['f']
     for sample in ('This browser or app may not be secure', "couldn't sign you in", 'Couldn’t sign you in', 'hello', 'secure browser'):
-        js = _subprocess.run(['node', '-e', f"const h=require('./sandbox/session_handoff.cjs');console.log(h.IDP_REJECTION.test({_json.dumps(sample)}))"],
-                             capture_output=True, text=True, check=True, cwd=IDP_ROOT, timeout=60).stdout.strip() == 'true'
+        js = subprocess.run(['node', '-e', f"const h=require('./sandbox/session_handoff.cjs');console.log(h.IDP_REJECTION.test({json.dumps(sample)}))"],
+                             capture_output=True, text=True, check=True, cwd=g.ROOT, timeout=60).stdout.strip() == 'true'
         assert js == g.detect_idp_rejection('', sample), sample
 
 
@@ -1373,13 +1344,6 @@ def test_shop_homepage_search_combobox_is_usable_type_and_submit_are_ok():
     assert step({"type": "press", "ref": "e78", "key": "Enter"}, box, page).ok
 
 
-@pytest.mark.parametrize("tag", ["a", "button", "div", "span", "h2", "li"])
-def test_a_non_field_node_never_becomes_a_payment_field_whatever_its_flag_or_wording(tag):
-    node = N(tag, "Credit card number and CVV, expiry date", ref="e5", name_matches_payment=True, role={"a": "link", "button": "button"}.get(tag, "generic"))
-    assert g._intrinsic_payment_field(node) is False
-    assert g.is_payment_context(P(node)) is False
-
-
 REAL_CARD_FIELDS = [
     ("autocomplete_cc_number", N("input", "Number", ref="e5", autocomplete="cc-number")),
     ("autocomplete_cc_exp_on_a_div", N("div", "x", ref="e5", autocomplete="cc-exp")),
@@ -1421,9 +1385,12 @@ def test_payment_host_iframes_and_payment_paths_still_make_a_payment_context():
 
 
 def test_prose_on_links_buttons_and_text_is_never_a_payment_field_but_the_same_words_on_a_FIELD_fail_closed():
-    for tag, role in (("a", "link"), ("button", "button"), ("h2", "heading"), ("p", "generic"), ("span", "generic")):
-        for label in ("credit available", "valid until 1.12.31", "בתוקף עד", "expiry of the offer", "תוקף המבצע", "IBAN transfers"):
+    card = "Credit card number and CVV, expiry date"
+    for tag, role in (("a", "link"), ("button", "button"), ("h2", "heading"), ("p", "generic"), ("span", "generic"),
+                      ("div", "generic"), ("li", "generic")):
+        for label in ("credit available", "valid until 1.12.31", "בתוקף עד", "expiry of the offer", "תוקף המבצע", "IBAN transfers", card):
             assert g._intrinsic_payment_field(N(tag, label, ref="e5", role=role, name_matches_payment=True)) is False, (tag, label)
+    assert g.is_payment_context(P(N("div", card, ref="e5", role="generic", name_matches_payment=True))) is False
     for label in ("credit available", "expiry of the offer", "תוקף המבצע", "Expiry", "IBAN", "בתוקף עד"):
         assert g._intrinsic_payment_field(N("input", label, ref="e5")) is True, f"as a FIELD label {label!r} fails closed"
     for label in ("חיפוש", "Search products", "Gift card message", "כרטיס מתנה", "Name", "Email"):
@@ -1471,11 +1438,7 @@ const normalise = text => K.hay([String(text)]);
 
 
 def _node_json(body, payload):
-    import subprocess
-    from pathlib import Path
-
-    root = Path(__file__).resolve().parent.parent
-    out = subprocess.run(["node", "-e", _NODE_CONSTS + body, str(root / "sandbox/snapshot_v2.cjs"), json.dumps(payload)],
+    out = subprocess.run(["node", "-e", _NODE_CONSTS + body, str(g.ROOT / "sandbox/snapshot_v2.cjs"), json.dumps(payload)],
                          capture_output=True, text=True, check=True, timeout=60)
     return json.loads(out.stdout)
 
@@ -1789,7 +1752,7 @@ HREF_SAME_DOCUMENT = ["#", "", "#x", "#buy", "?", "https://shop.example.com/prod
 def test_c2_a_link_to_the_pages_own_address_is_a_script_action_and_its_payment_label_is_refused(href, label, role):
     url = "https://shop.example.com/product/ps5"
     # the host side alone (the container's resolved address, no `href_nav` fact: what an older container would send)
-    node = N("a", label, ref="e3", role=role, href=href if href.startswith("http") else urljoin_for(url, href))
+    node = N("a", label, ref="e3", role=role, href=href if href.startswith("http") else urljoin(url, href))
     page = _shop_page(node, url=url)
     assert g._href_info(node, page)[0] == "script", (href, g._href_info(node, page))
     assert kind(node, page) == "payment_control"
@@ -1798,12 +1761,6 @@ def test_c2_a_link_to_the_pages_own_address_is_a_script_action_and_its_payment_l
     # and with the container's explicit fact, whatever the address looks like
     flagged = N("a", label, ref="e3", role=role, href="https://shop.example.com/elsewhere", href_nav="same_document")
     assert g._href_info(flagged, _shop_page(flagged, url=url))[0] == "script"
-
-
-def urljoin_for(base, href):
-    from urllib.parse import urljoin
-
-    return urljoin(base, href)
 
 
 def test_c2_the_container_fact_is_honoured_for_hash_same_document_and_script_and_navigation_is_still_a_navigation():

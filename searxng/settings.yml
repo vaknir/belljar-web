@@ -16,8 +16,6 @@ outgoing:
   request_timeout: 5.0
   max_request_timeout: 10.0
 engines:
-  - name: google
-    disabled: true
   - name: duckduckgo
     disabled: false
   - name: bing

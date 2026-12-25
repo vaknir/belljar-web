@@ -134,8 +134,7 @@ function armCommitGuard(session, flagged, {loginSubmit = false, postOnly = false
     // A POST-ONLY guard stays armed after its act's result is built, so a page's DELAYED submit or fetch (a setTimeout after an oninput, a change or
     // an Enter) still meets it, and it ends when the NEXT act starts (its unread blocks are carried and reported on that act's result, like a full
     // guard's). A timed-out act that is still running keeps the window until it settles.
-    if (current.postOnly && !session.lateAct) disarmCommitGuard(session);
-    else if (commitsOf(session) > current.commitsAtArm) disarmCommitGuard(session);
+    if ((current.postOnly && !session.lateAct) || commitsOf(session) > current.commitsAtArm) disarmCommitGuard(session);
   }
   if (flagged || loginSubmit) {
     const carried = session.commit ? session.commit.blocked - session.commit.reported : 0;
@@ -213,10 +212,6 @@ function noteAbortedNavigation(session, info) {
   if (info && info.isNavigation && info.isPageMain) {
     session.abortedNavigation = true; session.errorDebt = true; session.lastAbortAt = Date.now();
   }
-}
-
-function formGetNavigation(session, url) {
-  return navigationReason(session, url, 'formSubmissionGet');
 }
 
 // Login mode (see the lifetime notes above): is this non-GET request the login's own POST? One shared budget:
@@ -335,7 +330,7 @@ function backgroundPostDropped(info, session) {
   const words = [...COMMIT_TOKENS, ...BACKGROUND_COMMIT_TOKENS].filter(word => word.length >= 6);
   const hostSays = labels.some(label => COMMIT_TOKENS.has(label) || BACKGROUND_COMMIT_TOKENS.has(label) ||
     words.some(word => label.includes(word)) || COMMIT_STEMS.some(stem => label.includes(stem)));
-  return tokens !== null && !tokens.some(token => BACKGROUND_COMMIT_TOKENS.has(token)) && !hostSays;
+  return !tokens.some(token => BACKGROUND_COMMIT_TOKENS.has(token)) && !hostSays;
 }
 function postOnlyRefuses(info, session) {
   if (info.isNavigation || info.frameUnknown) return true;
@@ -410,7 +405,7 @@ function judgeRoute(info, session) {
   const loginGet = !!session.commit && session.commit.loginMode && !info.frameUnknown && !!info.isPageMain &&
     (session.params.site === null || sameSite(host, session.params.site, session.params.site_suffixes));
   if (session.commit && !session.commit.postOnly && info.isNavigation &&
-      (info.frameUnknown || (formGetNavigation(session, info.url) && !loginGet)) && !handoffNavAllowed(info, session)) {
+      (info.frameUnknown || (navigationReason(session, info.url, 'formSubmissionGet') && !loginGet)) && !handoffNavAllowed(info, session)) {
     session.commit.blocked++;
     session.abortedNavigation = true;  // Chromium may now show its error page: go back to the last good page
     noteAbortedNavigation(session, info);
@@ -571,7 +566,7 @@ const owed = session => session.errorDebt === true && Date.now() - (session.last
 
 // After an act: wait for the error page our abort owes (bounded by the grace and the per-action deadline, never
 // a fixed 1 s poll that a loaded machine misses), then go back to the last good page BEFORE the snapshot.
-async function settleAbortedNavigation(page, session, sleep, remaining) {
+async function settleAbortedNavigation(page, session, remaining) {
   const until = Math.min(owed(session) ? Math.max(Date.now() + 1000, (session.lastAbortAt || 0) + ERROR_PAGE_GRACE_MS)
     : Date.now() + 1000, Date.now() + Math.max(0, remaining));
   while (!isErrorPage(page) && !session.recoveryWork && Date.now() < until) await sleep(50);
@@ -629,4 +624,4 @@ function redirectGuard(info, session) {
 
 module.exports = {APPROVAL_TTL_MS, MAX_APPROVALS, approveRequest, takeApproval, takeStaleApproval, approveRedirect, backstopRoute, armCommitGuard, refreshCommitGuard, endLoginMode, settleAbortedNavigation, recoverOwedErrorPage, noteAbortedNavigation,
   ERROR_PAGE_GRACE_MS, isErrorPage, LOGIN_FETCH_POSTS, commitGuardOnCommit, commitAddress, postOnlyRefuses, disarmCommitGuard, takeBlockedReport, SAFE_METHODS, hostOf, categoryOf, sameSite, belowSuffix, navVerdict, backgroundPostDropped, routeGuard, mainFrameNavigated,
-  redirectGuard, recordBlockedNavigation, recoverFromErrorPage, paymentWindow, paymentHostOk, paymentChainAllows};
+  redirectGuard, recordBlockedNavigation, recoverFromErrorPage, paymentWindow, paymentHostOk, paymentChainAllows, sleep};
