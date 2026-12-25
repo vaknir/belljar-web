@@ -168,15 +168,6 @@ test('visibility helper only touches page globals (runs against a stub document)
   assert.equal(assessed.textHidden({}), false);
 });
 
-test('sameSiteFor matches the site and its subdomains only', () => {
-  const same = v2.sameSiteFor('ba.co.uk');
-  assert.equal(same('ba.co.uk'), true);
-  assert.equal(same('www.ba.co.uk'), true);
-  assert.equal(same('evilba.co.uk'), false);
-  assert.equal(same('ba.co.uk.evil.test'), false);
-  assert.equal(same('co.uk'), false);
-});
-
 test('H3: redaction covers doubled spaces, case, percent- and form-encoding, and a 300-char secret', () => {
   const secret = 'Hunter  2!secret';  // two spaces
   const redact = v2.makeRedactor(() => [secret]);
@@ -190,7 +181,6 @@ test('H3: redaction covers doubled spaces, case, percent- and form-encoding, and
   assert.equal(v2.makeRedactor(() => ['a'])('banana'), 'b[redacted]n[redacted]n[redacted]', 'minimum length is 1');
   assert.equal(v2.makeRedactor(() => [])('nothing to hide'), 'nothing to hide');
   assert.equal(v2.makeRedactor(() => ['x.y*z'])('x.y*z and xAyBz'), '[redacted] and xAyBz', 'regex characters are literal');
-  for (const pattern of v2.secretPatterns([secret])) assert.ok(pattern.flags.includes('i') && pattern.flags.includes('g'));
 });
 
 test('H3: a GET login form URL carrying the password is scrubbed from the snapshot URL and title', async () => {

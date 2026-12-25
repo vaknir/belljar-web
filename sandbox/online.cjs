@@ -138,6 +138,7 @@ async function run(url, adaptive) {
   // preflight, so that the request it announces is never made: preflights have their own count under the same cap.
   let backstopRequests = 0, backstopPreflights = 0;
   const hops = hopLedger();
+  const blocked = method => {network.blocked_requests++; if (!FETCH_METHODS.includes(method)) network.blocked_methods++;};
   const guard = await require('./net_guard.cjs').launchGuarded({chromium, proxyPort:proxy.address().port,
     options:{headless:false, channel:"chromium", chromiumSandbox:true,
       args:['--disable-quic', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp']},
@@ -146,8 +147,7 @@ async function run(url, adaptive) {
       else if (!hops.take(requestKey(request.method, request.url))) backstopRequests++;
       if (request.serviceWorker || backstopRequests > FETCH_REQUEST_CAP ||
           (request.preflight && backstopPreflights > FETCH_REQUEST_CAP) || refusedByRules(request.url, request.method)) {
-        network.blocked_requests++;
-        if (!FETCH_METHODS.includes(request.method)) network.blocked_methods++;
+        blocked(request.method);
         return {block:true};
       }
       return {block:false};
@@ -170,8 +170,7 @@ async function run(url, adaptive) {
       const request = route.request();
       network.requests++;
       if (network.requests > FETCH_REQUEST_CAP || refusedByRules(request.url(), request.method())) {
-        network.blocked_requests++;
-        if (!FETCH_METHODS.includes(request.method())) network.blocked_methods++;
+        blocked(request.method());
         await route.abort(); return;
       }
       await route.continue();

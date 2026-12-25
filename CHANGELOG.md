@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows
 
 - Fixed: a clickable label for a checkbox or radio button with more than 300 characters of text no longer ends the browsing session.
 - Fixed: with the v3 snapshot, a dialog that holds only an embedded frame no longer ends the browsing session.
+- Removed: the sweep of session containers left by a Phylax build (`phylax-web-session-*`). Remove any with `docker rm -f $(docker ps -aq --filter label=phylax-web.session=1)`.
+- Removed: the undocumented setting name `BELLJAR_RESEARCH_SKILL`. Use `MCP_BELLJAR_RESEARCH_SKILL`.
+- Removed: `build-release.py --sign`, the unused `classify_fn` session hook, and support for custom handoff engines that send `jpeg_b64` instead of `jpeg`.
+- Removed: `scripts/verify-installed-browser.py`, and other code nothing called.
 
 ## [1.6.0] - 2026-12-22
 

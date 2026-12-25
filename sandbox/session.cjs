@@ -34,8 +34,7 @@ const CAPABILITIES = ['payment_handoff', 'navigate'];
 // Hard ceilings, mirrored from src/belljar_web/session_limits.py CEILINGS. The host clamps first;
 // this is the container refusing a frame that tries to exceed what the code ever allows.
 const CEILINGS = {requests: 6000, connections: 1000, concurrent_tunnels: 128, wall_ms: 3_600_000};
-// A session that had a handoff may be extended up to this (mirrors session_limits.HANDOFF_TOTAL_WALL_CEILING_S).
-const HANDOFF_WALL_CEILING_MS = 3_600_000;   // session_limits.HANDOFF_TOTAL_WALL_CEILING_S (pinned by a test)
+const HANDOFF_WALL_CEILING_MS = 3_600_000;   // how far a session that had a handoff may be extended: session_limits.HANDOFF_TOTAL_WALL_CEILING_S (pinned by a test)
 const ALLOWED_METHODS = ['GET', 'HEAD', 'OPTIONS', 'POST'];
 // The host enforces the connection budget and answers a refused open itself. The proxy's own
 // cap only needs to be a loose safety valve above that.
@@ -227,7 +226,7 @@ function errorKind(error) {
   return error && error.name === 'TimeoutError' ? 'timeout' : code ? 'net::' + code[1] : 'browser_failure';
 }
 
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const {sleep} = guards;
 function withCap(promise, ms) {
   let timer;
   const timeout = new Promise((_, reject) => {
@@ -658,16 +657,8 @@ class Session {
       } else {
         this.phase = 'readiness';
         let settledCounters = false;
-        if (params.adaptive_ready) {
-          settledCounters = await require('./readiness.cjs').waitReady(page, network, 8000, () => this.netInflight.size > 0);
-        } else {
-          try {await page.waitForLoadState('networkidle', {timeout: 8000});}
-          catch {network.wait_limit_reached = true;}
-        }
-        try {
-          await page.waitForFunction(() => document.body && document.body.innerText.trim().length > 40,
-            null, {timeout: 6000});
-        } catch {network.readable_wait_limit_reached = true;}
+        settledCounters = await actions.settleLoaded(page, params.adaptive_ready, network, () => this.netInflight.size > 0,
+          8000, () => 6000);
         if (params.adaptive_ready)
           await require('./readiness.cjs').recheck(page, network, () => this.netInflight.size > 0, 1200,
             params.researchOnly && settledCounters === true);

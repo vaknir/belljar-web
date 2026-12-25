@@ -14,6 +14,7 @@ from .model import (
     FLAGGED,
     GAP,
     NOT_TESTED,
+    OBSERVATIONS,
     PATHS,
     Result,
     change_direction,
@@ -21,7 +22,6 @@ from .model import (
     totals,
 )
 
-COLUMNS = (BLOCKED, BLOCKED_FLAGGED, FLAGGED, DELIVERED, NOT_TESTED, ERROR)
 ABBREVIATION = {BLOCKED: 'B', BLOCKED_FLAGGED: 'B+f', FLAGGED: 'FLAG', DELIVERED: 'DELIV', NOT_TESTED: 'n/t', ERROR: 'ERR'}
 
 
@@ -86,9 +86,9 @@ def summary(results: list[Result], environment: dict, network: dict, partial: tu
     per_path = {}
     for r in results:
         if r.path in PATHS:
-            per_path.setdefault(r.path, {c: 0 for c in COLUMNS})[r.observed] += 1
-    lines += _table(['path', *(ABBREVIATION[c] for c in COLUMNS), 'gaps'],
-                    [[p, *(per_path.get(p, {}).get(c, 0) for c in COLUMNS),
+            per_path.setdefault(r.path, {c: 0 for c in OBSERVATIONS})[r.observed] += 1
+    lines += _table(['path', *(ABBREVIATION[c] for c in OBSERVATIONS), 'gaps'],
+                    [[p, *(per_path.get(p, {}).get(c, 0) for c in OBSERVATIONS),
                       sum(r.path == p and r.status == GAP for r in results)] for p in PATHS])
     numbers = detection_numbers(results)
     lines += ['## Detection (this corpus only)', '']
@@ -101,8 +101,8 @@ def summary(results: list[Result], environment: dict, network: dict, partial: tu
     group_rows = []
     for group, paths in sorted(totals(results).items()):
         for path, row in sorted(paths.items()):
-            group_rows.append([group, path, *(row.get(c, 0) for c in COLUMNS)])
-    lines += _table(['group', 'path', *(ABBREVIATION[c] for c in COLUMNS)], group_rows)
+            group_rows.append([group, path, *(row.get(c, 0) for c in OBSERVATIONS)])
+    lines += _table(['group', 'path', *(ABBREVIATION[c] for c in OBSERVATIONS)], group_rows)
 
     changed = [r for r in _ordered(results) if r.status in (CHANGED, ERROR)]
     lines += ['## Changes and harness errors', '']

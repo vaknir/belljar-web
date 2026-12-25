@@ -718,9 +718,8 @@ function createDescriber(V) {
     // Only a FIELD can be a payment field: a link, button, heading or plain text that mentions a card is judged by the control
     // rules (payment labels), never by this fact (it used to turn a whole shop homepage into a payment page).
     // `contenteditable` is a FACT of its own: a div with an explicit non-textbox role (role=group) is still an editable field.
-    const editable = has(el, 'contenteditable') && attr(el, 'contenteditable').toLowerCase() !== 'false';
-    if (editable) node.contenteditable = true;
-    const fieldLike = t === 'textarea' || t === 'select' || (t === 'input' && FIELD_TYPES.has(type)) || FIELD_ROLES.has(role) || editable;
+    if (editableEl) node.contenteditable = true;
+    const fieldLike = t === 'textarea' || t === 'select' || (t === 'input' && FIELD_TYPES.has(type)) || FIELD_ROLES.has(role) || editableEl;
     node.name_matches_payment = fieldLike && (PAYMENT_NAME.test(haystack) || CARD_PLACEHOLDER.test(attr(el, 'placeholder') || ''));
     node.name_matches_otp = OTP_NAME.test(haystack);
     const tokens = autocomplete.split(/\s+/);
@@ -1166,21 +1165,6 @@ async function collectSnapshot(page, opts = {}) {
   return snapshot;
 }
 
-function redactDeep(value, redact) {
-  if (Array.isArray(value)) {
-    for (let i = 0; i < value.length; i++) {
-      if (typeof value[i] === 'string') value[i] = redact(value[i]);
-      else if (value[i] && typeof value[i] === 'object') redactDeep(value[i], redact);
-    }
-  } else if (value && typeof value === 'object') {
-    for (const key of Object.keys(value)) {
-      if (typeof value[key] === 'string') value[key] = redact(value[key]);
-      else if (value[key] && typeof value[key] === 'object') redactDeep(value[key], redact);
-    }
-  }
-  return value;
-}
-
 const escapeRe = text => text.replace(/[.*+?^${}()|[\]\\\/-]/g, '\\$&');
 // application/x-www-form-urlencoded: everything but [A-Za-z0-9*-._] is %XX (UTF-8), a space is '+'.
 const formEncode = text => Array.from(Buffer.from(text, 'utf8'), byte => {
@@ -1276,16 +1260,6 @@ const markSecretElement = handle => handle.evaluate((el, name) => {
   world.secretEls.add(el);
 }, SECRET_KEY);
 
-// Same-site test from the host-computed `site` (eTLD+1): host === site || host endsWith .site
-const sameSiteFor = site => host => host === site || host.endsWith('.' + site);
-
-// Drop-in for hooks.snapshot in session.cjs: (page, session) -> snapshot object.
-//   getSite(session) -> site string, getSecrets(session) -> iterable of typed secrets
-function snapshotHook({getSite, getSecrets}) {
-  return (page, session) => collectSnapshot(page, {
-    sameSite: sameSiteFor(getSite(session)), secrets: () => getSecrets(session)});
-}
-
 const stripFragment = url => String(url).split('#')[0];
 
 // Locate the live element behind a ref and re-check its fingerprint. On success the caller owns
@@ -1334,6 +1308,6 @@ async function resolveRef(page, ref, opts = {}) {
 }
 
 module.exports = {collectSnapshot, resolveRef, makeRedactor, secretPatterns, secretSources, normalizeText, redactUrl, redactSnapshotText,
-  markSecretElement, redactDeep, sameSiteFor, snapshotHook, stateFor,
+  markSecretElement, stateFor,
   LIMITS: {MAX_NODES, MAX_TEXT, MAX_FRAMES, MAX_FRAME_DEPTH, MAX_FRAME_BYTES, OPTION_LIMIT},
   inPage: {createDescriber, pageCollect, pageLookup, pageProbe, compose}};

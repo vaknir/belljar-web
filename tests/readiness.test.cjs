@@ -75,14 +75,19 @@ test('only a guarded anonymous non-submit click can use the early quiet path', (
   for (const kind of ['type','press','type_secret','select']) assert.equal(canSettleEarly(s,kind),false);
 });
 
-test('stable result controls can be read provisionally during progress, never treated as complete', async () => {
-  const stats = {};
-  await waitReady({waitForLoadState:async()=>{}, evaluate:async()=>({
-    readable:true,busy:true,controls:'changing'+Date.now(),rows:'two stable articles'
-  })},stats,2400,()=>true);
-  assert.equal(stats.ready_early,true);
-  assert.equal(stats.content_may_be_incomplete,true);
-});
+// Changing controls under a busy indicator, held still by stable rows or by distinct stable labels.
+for (const [title, stable, budget] of [
+  ['stable result controls can be read provisionally during progress, never treated as complete', {rows:'two stable articles'}, 2400],
+  ['distinct stable result labels allow provisional reading with a busy background', {labels:'version A, version B, version C'}, 2200]]) {
+  test(title, async () => {
+    const stats = {};
+    await waitReady({waitForLoadState:async()=>{}, evaluate:async()=>({
+      readable:true,busy:true,controls:'changing'+Date.now(),...stable
+    })},stats,budget,()=>true);
+    assert.equal(stats.ready_early,true);
+    assert.equal(stats.content_may_be_incomplete,true);
+  });
+}
 
 test('changing content cannot win over a busy indicator', async () => {
   let i = 0;
@@ -92,15 +97,6 @@ test('changing content cannot win over a busy indicator', async () => {
   })},stats,1900);
   assert.equal(stats.wait_limit_reached,true);
   assert.equal(stats.ready_early,false);
-});
-
-test('distinct stable result labels allow provisional reading with a busy background', async () => {
-  const stats = {};
-  await waitReady({waitForLoadState:async()=>{},evaluate:async()=>({
-    readable:true,busy:true,controls:'changing'+Date.now(),labels:'version A, version B, version C'
-  })},stats,2200,()=>true);
-  assert.equal(stats.ready_early,true);
-  assert.equal(stats.content_may_be_incomplete,true);
 });
 
 test('a navigation during click readiness uses the starting commit counter', async () => {

@@ -19,12 +19,12 @@ import json
 import os
 import secrets
 import stat
-import tempfile
 import time
 from pathlib import Path
 
 from .guards import DECISION_TTL_S
 from .locks import brief_lock
+from .runtime import atomic
 from .secret_file import FRESHNESS_SLACK_S
 
 WINDOW_S = DECISION_TTL_S      # as long as the decision that asked for the secret lives
@@ -95,16 +95,6 @@ class SecretRequests:
         now = self.clock()
         return [{'o': '', 'k': '', 'd': [_EVERY_DIRECTORY], 'a': now - WINDOW_S, 'z': now + WINDOW_S}]
 
-    def _write(self, records: list[dict]) -> None:
-        fd, temp = tempfile.mkstemp(dir=self.path.parent, prefix='.secret-requests-')
-        try:
-            with os.fdopen(fd, 'w') as f:
-                json.dump(records, f)
-            os.replace(temp, self.path)
-        finally:
-            if os.path.exists(temp):
-                os.unlink(temp)
-
     def register(self, session_id: str, directory) -> None:
         """This server is waiting for a secret in `directory` for one more decision lifetime. Raises OSError."""
         with self._locked():
@@ -117,7 +107,7 @@ class SecretRequests:
                     break
             else:
                 records.append({'o': self._owner, 'k': key, 'd': directory_ids(directory), 'a': now, 'z': now + WINDOW_S})
-            self._write(records)
+            atomic(self.path, json.dumps(records).encode())
 
     def close(self, session_id: str) -> None:
         """This session's request is over now. A failure leaves the window to end by itself (the safe side)."""
@@ -130,7 +120,7 @@ class SecretRequests:
                     record['z'] = now
                     changed = True
             if changed:
-                self._write(records)
+                atomic(self.path, json.dumps(records).encode())
 
     def contested(self, directory, written_at: float) -> bool:
         """Could a file in `directory` written at `written_at` be another server's? Unknown counts as yes."""

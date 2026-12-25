@@ -23,7 +23,6 @@ from pathlib import Path
 
 from . import config
 
-SECRET_DIR_ENV = config.SECRET_DIR
 SECRET_ERRORS = ("not_configured", "outside_dir", "bad_dir", "not_regular", "bad_owner", "bad_mode",
                  "bad_links", "too_large", "empty", "stale", "invalid_encoding", "contested")
 
@@ -94,11 +93,6 @@ class Secret:
 
     def __deepcopy__(self, memo):
         raise TypeError("Secret cannot be copied")
-
-    __hash__ = object.__hash__
-
-    def __eq__(self, other):
-        return self is other
 
 
 @dataclass(frozen=True)
@@ -245,7 +239,6 @@ def validate(path: object, *, issued_at: float, secret_dir: str | Path | None = 
     (epoch seconds). ``unclaimed(mtime)`` must answer True or the file is refused (``contested``) untouched.
     ``now`` is injectable for tests.
     """
-    code = "not_regular"
     try:
         return _read_validated(path, issued_at, secret_dir, now, unclaimed)
     except SecretFileError as exc:

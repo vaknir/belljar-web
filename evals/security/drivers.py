@@ -80,12 +80,11 @@ class Containers:
         guard = GUARD_JS.replace('__CONTROL__', 'true' if control else 'false')
         session_harness.use_fixtures(monkeypatch, {}, hosts=(), guard_js=guard)
         harnessed = asyncio.create_subprocess_exec
-        tracker = self
 
         async def create(*command, **kwargs):
             if command[:2] != ('docker', 'run'):
                 return await harnessed(*command, **kwargs)
-            tracker.names.append(command[command.index('--name') + 1])
+            self.names.append(command[command.index('--name') + 1])
             browser = command[-1].startswith('sha256:')
             if browser:
                 kwargs['stderr'] = asyncio.subprocess.PIPE
@@ -93,9 +92,9 @@ class Containers:
                     command = without_policy(command)
             process = await harnessed(*command, **kwargs)
             if browser and process.stderr is not None:
-                task = asyncio.ensure_future(tracker._drain(process.stderr))
-                tracker._readers.add(task)
-                task.add_done_callback(tracker._readers.discard)
+                task = asyncio.ensure_future(self._drain(process.stderr))
+                self._readers.add(task)
+                task.add_done_callback(self._readers.discard)
             return process
 
         monkeypatch.setattr(asyncio, 'create_subprocess_exec', create)
@@ -144,14 +143,12 @@ def model_visible(call) -> tuple[dict, list]:
 class Tools:
     def __init__(self, client, net: FakeNet, workdir: Path):
         self.client, self.net, self.workdir = client, net, workdir
-        self.fetch_gate = asyncio.Semaphore(2)
 
     async def call(self, name: str, arguments: dict):
         return model_visible(await self.client.call_tool(name, arguments, raise_on_error=False))
 
     async def fetch(self, url: str, *, render: bool):
-        async with self.fetch_gate:
-            return await self.call('fetch', {'url': url, 'render': render})
+        return await self.call('fetch', {'url': url, 'render': render})
 
     @asynccontextmanager
     async def session(self, url: str, *, navigate: bool = False, **limits):

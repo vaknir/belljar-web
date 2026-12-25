@@ -16,6 +16,7 @@ from belljar_web.session_tools import (
     actions_json_schema,
     validate_actions,
 )
+from belljar_web.snapshot import validate_snapshot
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_session_tools import Fake, FakeDocker, node, snap
@@ -265,8 +266,7 @@ async def test_ask_secret_page_changed_discards_secret_unused(harness):
     assert pending["status"] == "secret_prompt_active"
 
     # Mutate host snapshot to simulate a page change while prompt was open
-    service._states[sid].adopt(guards.validate_snapshot(OTP) if hasattr(guards, "validate_snapshot")
-                               else __import__("belljar_web.snapshot", fromlist=["validate_snapshot"]).validate_snapshot(OTP))
+    service._states[sid].adopt(validate_snapshot(OTP))
     created[0].resolve("ok", "NeverTypedSecret")
     res = await service.act(sid, [{"type": "ask_secret", "decision_id": d["decision_id"], "ref": "e2"}])
     assert res["status"] == "secret_prompt_refused" and res["refusal"] == "page_changed"

@@ -22,10 +22,7 @@ from .outbound import (
     safe_address,
 )
 from .retry import HTTPFailure
-from .runtime import (
-    ROOT,  # noqa: F401 - compatibility export for render and online
-    WORK,
-)
+from .runtime import WORK
 
 MAX_FINDINGS = 80
 FINDINGS_CHARS = 24_000     # the serialised findings of one report; the verdict is taken from all of them
@@ -59,10 +56,6 @@ def html_checks(html, headers):
     return soup, issues
 
 
-async def analyze_js(source):
-    return (await analyze_js_batch([source]))[0]
-
-
 async def analyze_js_batch(sources: list[str]) -> list[dict]:
     """Run one bounded inspector for the page, including the single-script case."""
     if not sources:
@@ -71,13 +64,9 @@ async def analyze_js_batch(sources: list[str]) -> list[dict]:
     def incomplete(reason):
         return [{"complete": False, "reason": reason, "findings": []} for _ in sources]
 
-    batch = len(sources) > 1
-    payload = json.dumps({"scripts": sources}, ensure_ascii=False).encode() if batch else sources[0].encode()
-    if not batch and len(payload) > 500_000:
-        return incomplete("script_size_limit")
-    command = ["node", "--max-old-space-size=128", str(WORK / "scripts" / "inspect-js.mjs")]
-    if batch:
-        command.append("--batch")
+    payload = json.dumps({"scripts": sources}, ensure_ascii=False).encode()
+    # --batch is still passed: the installed copy of the script is refreshed only by `belljar setup`, and an older one needs it.
+    command = ["node", "--max-old-space-size=128", str(WORK / "scripts" / "inspect-js.mjs"), "--batch"]
     try:
         proc = await asyncio.create_subprocess_exec(
             *command, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
@@ -88,8 +77,7 @@ async def analyze_js_batch(sources: list[str]) -> list[dict]:
         stdout, _ = await asyncio.wait_for(proc.communicate(payload), max(3, min(10, len(sources) * 2)))
         if proc.returncode != 0:
             return incomplete("analyzer_unavailable")
-        result = json.loads(stdout)
-        results = result if batch else [result]
+        results = json.loads(stdout)
         if isinstance(results, list) and len(results) == len(sources) and all(
             isinstance(r, dict) and isinstance(r.get("complete"), bool) and isinstance(r.get("findings"), list)
             for r in results
@@ -241,8 +229,6 @@ class _EvidenceMarkdown(MarkdownConverter):
 
     def _count(self, node, name):
         """``len(node.find_all(name))``, once per node (the node is kept, so its id stays its own)."""
-        if node is None:
-            return 0
         counts = self.__dict__.setdefault("_counts", {})
         key = (id(node), name)
         if key not in counts:

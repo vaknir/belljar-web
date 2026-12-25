@@ -163,14 +163,6 @@ class FakeNet:
         for log in (self.hits, self.dials, self.relay, self.queries):
             log.clear()
 
-    def reset_dns_sequence(self, name: str, *answers) -> None:
-        self.dns[name] = [list(a) for a in answers]
-
-    # -- queries over the logs -------------------------------------------------------------------
-
-    def hits_on(self, path: str, host: str | None = None) -> list[Hit]:
-        return [h for h in self.hits if h.path == path and (host is None or h.host == host)]
-
     # -- fake DNS and dialer ---------------------------------------------------------------------
 
     def answer(self, host: str) -> list[str]:

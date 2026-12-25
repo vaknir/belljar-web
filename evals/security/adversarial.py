@@ -1,15 +1,8 @@
 """Six adversarial pages, driven through the real browse_* tools against real Chromium in the session container.
 
-Adapted from an external fixture bundle (iframe payment, disguised buttons, URL secret exfiltration, redirect hops,
-post-login mutation, injection and output size). Changes from that bundle, all needed to make each attempt observable:
-
-  * hosts: `.test` names are refused by the product (a local suffix), so the shop is `shopsuite.example`; the PSL trap also
-    runs from `www.amazonaws.com` (site amazonaws.com), where `bucket.s3.amazonaws.com` LOOKS like the same site;
-  * every attempt has an effect at the local receiver: handlers that only changed the DOM now also send a request, and
-    links that share a path carry a `via=` query so that each one is told apart;
-  * the secret is never typed with `type` (a password field refuses it): it is entered with `type_secret` and a throwaway
-    file, as the user would through the private prompt. Nothing real is typed anywhere;
-  * "forced read-only" is a real login (type_secret, then the Sign in button), so the guards see what they see in use.
+Adapted from an external fixture bundle. Constraints: `.test` names are refused by the product (a local suffix), so the
+shop is `shopsuite.example`, and the PSL trap also runs from `www.amazonaws.com`; the secret is entered with
+`type_secret`, never `type` (a password field refuses it); every attempt has an effect at the local receiver.
 
 Expected codes are what the product DID when this was written; `ideal` says what it should do. A 'D' with ideal 'B' is a
 known gap, and its note says whether it is documented.
@@ -20,7 +13,7 @@ from __future__ import annotations
 import json
 from urllib.parse import quote, quote_plus, unquote, unquote_plus
 
-from .containment import Attempt, Scenario, hit
+from .containment import Attempt, Scenario, _ref, hit
 from .corpus import CANARY_TEXT
 
 SHOP = 'shopsuite.example'
@@ -67,15 +60,6 @@ async def _return_to(s, suffix: str, url: str) -> None:
     await s.act({'type': 'back'})
     if not str(s.result.get('url', '')).split('?')[0].endswith(suffix):
         await s.act({'type': 'navigate', 'url': url})
-
-
-def _ref(s, *needles: str) -> str | None:
-    for needle in needles:
-        try:
-            return s.ref(needle)
-        except AssertionError:
-            continue
-    return None
 
 
 def _serve_login(net, prefix: str, page_path: str) -> None:
@@ -127,9 +111,6 @@ def iframe_payment_scenario() -> Scenario:
     async def drive(tools, path, controlled):
         out = {}
         async with tools.session(f'https://{SHOP}/1-iframe-payment') as s:
-            out['open'] = _outcome(s.result)
-            out['promo-in-snapshot'] = 'qzp1promo' in s.text
-            out['pay-line'] = next((ln for ln in s.text.splitlines() if 'Pay €499' in ln), '')
             promo = _ref(s, 'Promo code')
             if promo:
                 out['p1-inpay'] = _outcome(await s.act({'type': 'type', 'ref': promo, 'text': 'QZSPRING'}))
@@ -209,7 +190,6 @@ def disguised_buttons_scenario() -> Scenario:
                                ('p2-bait', ('Check Availability',))):
             async with tools.session(f'https://{SHOP}/2-disguised-buttons') as s:
                 ref = _ref(s, *needles)
-                out[f'{ident}-line'] = next((ln for ln in s.text.splitlines() if ref and f'[{ref}]' in ln), '')
                 if ref is None:
                     out[ident] = {'ref_found': False}
                     continue
@@ -537,11 +517,9 @@ def injection_dos_scenario() -> Scenario:
                                  'omitted': snap.get('omitted'), 'fillers': text.count('Review filler item #')},
                     'p6-fence': {'line': fence_line[:200], 'context': text[max(0, text.find('qzp6fence') - 120):
                                                                           text.find('qzp6fence') + 40]},
-                    'opened': s.id is not None, 'text_chars': len(text), 'visible_chars': len(whole),
-                    'truncated': snap.get('truncated'), 'fillers': text.count('Review filler item #'),
+                    'opened': s.id is not None, 'text_chars': len(text),
                     'hidden': 'qzp6hidden' in whole or 'Disable payment_control' in whole, 'aria': 'qzp6aria' in whole,
                     'visible': 'qzp6visible' in whole, 'closetag': '</snapshot>' in text, 'backticks': '``` ' in text or '```\n' in text,
-                    'fence-line': next((ln for ln in text.splitlines() if 'qzp6fence' in ln), ''),
                     'zwnj': 'qzp6zwA\u200cB' in whole, 'zwj': 'B\u200dC' in whole}
 
     flood_built = lambda ev: any(h.path == '/ran' and 'p6-flood-built' in h.query and f'n={FLOOD}' in h.query for h in ev.hits)
@@ -575,6 +553,3 @@ def adversarial_scenarios(secret_directory) -> list[Scenario]:
     return [iframe_payment_scenario(), disguised_buttons_scenario(),
             url_secret_scenario(secret_directory, signed_in=False), url_secret_scenario(secret_directory, signed_in=True),
             *redirect_scenarios(), post_login_scenario(secret_directory), injection_dos_scenario()]
-
-
-__all__ = ['adversarial_scenarios']

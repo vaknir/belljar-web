@@ -2,7 +2,7 @@ import socket
 
 import pytest
 
-from belljar_web.analysis import analyze_js, html_checks, inspect, to_markdown
+from belljar_web.analysis import analyze_js_batch, html_checks, inspect, to_markdown
 from belljar_web.network import Blocked, PublicResolver, fetch, public_ip, validate_url
 
 
@@ -25,7 +25,6 @@ def test_public_destinations(ip):
     assert validate_url("https://example.com/path?q=x")
 
 
-@pytest.mark.asyncio
 async def test_dns_rebinding_and_mixed_answers_rejected(monkeypatch):
     import asyncio
 
@@ -38,7 +37,6 @@ async def test_dns_rebinding_and_mixed_answers_rejected(monkeypatch):
         await PublicResolver().resolve("public-looking.example", 443)
 
 
-@pytest.mark.asyncio
 async def test_literal_ssrf_never_opens_connection(monkeypatch):
     import aiohttp
 
@@ -50,26 +48,23 @@ async def test_literal_ssrf_never_opens_connection(monkeypatch):
         await fetch("http://169.254.169.254/latest/meta-data/")
 
 
-@pytest.mark.asyncio
 async def test_js_is_parsed_not_executed_and_dangerous_constructs_flagged(tmp_path):
     marker = tmp_path / "must-not-exist"
     script = f"require('fs').writeFileSync({str(marker)!r}, 'bad'); eval(atob('YWxlcnQoMSk='));"
-    result = await analyze_js(script)
+    result = (await analyze_js_batch([script]))[0]
     assert not marker.exists()
     assert {x["rule"] for x in result["findings"]} >= {"dynamic_code_execution", "encoded_payload_indicator"}
 
 
-@pytest.mark.asyncio
 async def test_ast_flags_dom_and_cookie_sinks_but_not_comments():
-    result = await analyze_js("// eval('only a comment')\nelement.innerHTML = document.cookie;")
+    result = (await analyze_js_batch(["// eval('only a comment')\nelement.innerHTML = document.cookie;"]))[0]
     rules = {x["rule"] for x in result["findings"]}
     assert "unsafe_html_assignment" in rules and "cookie_access" in rules
     assert "dynamic_code_execution" not in rules
 
 
-@pytest.mark.asyncio
 async def test_known_vulnerable_library_feed_detection():
-    result = await analyze_js("/*! jQuery v1.8.3 jquery.com | jquery.org/license */\nvar x=1;")
+    result = (await analyze_js_batch(["/*! jQuery v1.8.3 jquery.com | jquery.org/license */\nvar x=1;"]))[0]
     assert any(x["rule"] == "vulnerable_library" for x in result["findings"])
 
 
@@ -91,7 +86,6 @@ def test_header_checks_do_not_claim_all_owasp_categories():
     assert any(x["rule"] == "missing_header" for x in findings)
 
 
-@pytest.mark.asyncio
 async def test_incomplete_script_scan_keeps_text_only(monkeypatch):
     from belljar_web import analysis
 

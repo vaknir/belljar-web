@@ -42,7 +42,6 @@ class Valve:
         self._on_exhausted = on_exhausted
         self.writers, self.tasks, self.seen = {}, set(), set()
         self._outboxes: dict = {}    # tunnel id -> asyncio.Queue of outbound bytes
-        self._writer_tasks: dict = {}
         self._ident_of: dict = {}  # task -> tunnel id, so a tunnel still connecting can be ended too
         self.wire_bytes = 0
         self.blocked_connections = 0
@@ -88,7 +87,6 @@ class Valve:
             self.writers[ident] = writer
             self._outboxes[ident] = queue
             writer_task = asyncio.create_task(self._pump_outbound(ident, writer, queue))
-            self._writer_tasks[ident] = writer_task
             await self._send({'op': 'opened', 'id': ident})
             while chunk := await reader.read(32768):
                 self.charge(len(chunk))
@@ -98,7 +96,6 @@ class Valve:
         finally:
             self.writers.pop(ident, None)
             queue = self._outboxes.pop(ident, None)
-            self._writer_tasks.pop(ident, None)
             if queue is not None:
                 with contextlib.suppress(asyncio.QueueFull):
                     queue.put_nowait(None)

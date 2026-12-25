@@ -7,7 +7,6 @@ from belljar_web.evidence import VacuumSeal
 from belljar_web.session_stats import SessionStats
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize('failure', ['unavailable', 'action_failed'])
 @pytest.mark.parametrize('text_only', [False, True])
 @pytest.mark.parametrize('initial', ['ok', 'needs_user_decision'])
@@ -57,7 +56,6 @@ async def test_session_stats(monkeypatch, text_only, request, failure, initial):
         assert (await client.call_tool('session_stats', {})).data['tool_calls'] == 3
 
 
-@pytest.mark.asyncio
 async def test_research_and_errors_are_process_local(monkeypatch):
     from fastmcp.exceptions import ToolError
 

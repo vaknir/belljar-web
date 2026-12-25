@@ -1,4 +1,5 @@
 import asyncio
+import json
 from functools import partial
 from html import escape
 from typing import Literal
@@ -33,7 +34,6 @@ INSTRUCTIONS = (
     "This server does passive research, not active vulnerability testing or malware certification."
 )
 # Interactive sessions exist only when the operator sets BELLJAR_SESSIONS=1 in the MCP's environment.
-# Without it the tool list and these instructions are exactly what they always were.
 SESSIONS = SETTINGS.sessions
 SESSION_INSTRUCTIONS = (
     " Interactive sessions: browse_open starts one isolated session, browse_act runs up to 8 actions, "
@@ -339,8 +339,6 @@ async def web_search(query: str, limit: int = 5) -> dict:
                         body.extend(chunk)
                         if len(body) > 1_000_000:
                             raise Blocked("Search response too large")
-                    import json
-
                     data = json.loads(body)
             if not isinstance(data, dict) or not isinstance(data.get("results", []), list):
                 raise ValueError("unexpected search response")  # noqa: TRY004 - the handler below reports it

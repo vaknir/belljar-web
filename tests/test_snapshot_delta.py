@@ -214,7 +214,8 @@ def test_facts_shape_for_guards_and_form_ids():
 
 
 def test_real_guards_classifiers_integrate():
-    guards = pytest.importorskip("belljar_web.guards")
+    from belljar_web import guards
+
     s = snap([
         e(1, "Email", role="textbox", tag="input", input_type="text", autocomplete="username", form=1,
           value="me@example.com"),
@@ -522,7 +523,7 @@ def docker_image():
     return pinned.read_text().strip() if pinned.exists() else None
 
 
-def run_scenarios():
+def run_scenarios(script="scenarios.cjs"):
     image = docker_image()
     if not image or not shutil.which("docker"):
         pytest.skip("no pinned online image")
@@ -533,7 +534,7 @@ def run_scenarios():
                "--user=pwuser", "--memory=1024m", "--cpus=2", "--pids-limit=256", "--shm-size=128m",
                "--tmpfs=/tmp:rw,nosuid,nodev,size=192m", "-v", f"{ROOT / 'sandbox'}:/s:ro",
                "-v", f"{ROOT / 'tests'}:/t:ro", "--entrypoint", "node", image,
-               "/t/fixtures/session/scenarios.cjs"]
+               f"/t/fixtures/session/{script}"]
     done = subprocess.run(command, check=False, capture_output=True, text=True, timeout=240)
     assert done.returncode == 0, done.stderr[-2000:]
     return json.loads(done.stdout)
@@ -690,7 +691,7 @@ def test_states_values_and_structure(browser):
     assert 'checkbox "Flexible dates" checked' in text and 'checkbox "Direct only" unchecked' in text
     assert 'button "Disabled one" disabled' in text and 'button "Toggle" pressed' in text
     assert 'clickable "Fare card from USD 1,234 Inner select"' in text  # cursor:pointer, no interactive ancestor
-    assert '[e11] button "Inner select"' in text.replace("  ", "") or 'button "Inner select"' in text
+    assert 'button "Inner select"' in text
     assert 'tab "Outbound" selected' in text and 'button "More options" collapsed' in text
     assert "hidden detail" not in text  # closed <details> content is not visible
     assert 'link "Script link"' in text and "javascript:" not in text

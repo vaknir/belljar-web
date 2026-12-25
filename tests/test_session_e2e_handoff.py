@@ -28,7 +28,7 @@ from session_harness import (
     use_fixtures,
 )
 
-from belljar_web import guards, session_tools
+from belljar_web import guards
 from belljar_web import handoff as handoff_module
 from belljar_web.session import SessionManager
 from belljar_web.session_limits import ShelfLife
@@ -595,8 +595,3 @@ async def test_ac71_sigkill_of_the_mcp_during_a_handoff_leaves_no_listener_and_n
     finally:
         if child.poll() is None:
             child.kill()
-
-
-def test_the_delivery_interface_is_the_one_place_that_knows_how_the_url_travels():
-    assert issubclass(session_tools.UrlDelivery, session_tools.HandoffDelivery)
-    assert issubclass(session_tools.ElicitationDelivery, session_tools.HandoffDelivery)

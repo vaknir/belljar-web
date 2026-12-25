@@ -8,15 +8,11 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / 'scripts' / 'evaluate-session-etihad.py'
 
 
 @pytest.fixture(scope='module')
 def evaluate():
-    spec = importlib.util.spec_from_file_location('evaluate_session_etihad', SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return load_script('evaluate-session-etihad')
 
 
 TODAY = date(2026, 11, 21)

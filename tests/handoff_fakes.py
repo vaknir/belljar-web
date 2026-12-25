@@ -1,7 +1,6 @@
 """Shared fakes for the handoff tests: a fake clock, a fake container engine, a fake viewer sink and a fake listener."""
 
 import asyncio
-import base64
 import json
 
 from belljar_web.handoff import FrameQueue
@@ -26,10 +25,10 @@ def jpeg(size=2_000, fill=b'x'):
     return b'\xff\xd8\xff\xe0' + fill * max(0, size - 6) + b'\xff\xd9'
 
 
-def frame(n=1, w=1050, h=793, target='page', size=2_000, b64=False, **extra):
+def frame(n=1, w=1050, h=793, target='page', size=2_000, **extra):
     data = jpeg(size)
     out = {'op': 'hv_frame', 'n': n, 'target': target, 'meta': {'w': w, 'h': h, 'scale': 1, 'offset_top': 0}}
-    out['jpeg_b64' if b64 else 'jpeg'] = base64.b64encode(data).decode() if b64 else data
+    out['jpeg'] = data
     return {**out, **extra}
 
 

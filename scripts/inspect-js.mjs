@@ -3,9 +3,8 @@ import {parse} from 'acorn';
 import retire from 'retire/lib/retire.js';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-const batchMode = process.argv[2] === '--batch';
 // A byte in a JSON string can take six characters when escaped. Bound decoded scripts separately.
-const maxInput = batchMode ? 6 * 1_500_000 + 128 : 500_000;
+const maxInput = 6 * 1_500_000 + 128;
 process.stdin.setEncoding('utf8');
 let input = '';
 for await (const chunk of process.stdin) {
@@ -79,12 +78,8 @@ function analyzeOne(source) {
   return {complete:!scanError, reason:scanError, findings};
 }
 
-if (batchMode) {
-  const payload = JSON.parse(input);
-  const scripts = Array.isArray(payload.scripts) ? payload.scripts : [];
-  if (scripts.length > 8 || scripts.some(s => typeof s !== 'string') ||
-      scripts.reduce((total, s) => total + Buffer.byteLength(s), 0) > 1_500_000) process.exit(2);
-  console.log(JSON.stringify(scripts.map(analyzeOne)));
-} else {
-  console.log(JSON.stringify(analyzeOne(input)));
-}
+const payload = JSON.parse(input);
+const scripts = Array.isArray(payload.scripts) ? payload.scripts : [];
+if (scripts.length > 8 || scripts.some(s => typeof s !== 'string') ||
+    scripts.reduce((total, s) => total + Buffer.byteLength(s), 0) > 1_500_000) process.exit(2);
+console.log(JSON.stringify(scripts.map(analyzeOne)));

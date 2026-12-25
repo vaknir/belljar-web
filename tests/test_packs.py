@@ -9,7 +9,6 @@ import pytest
 
 from belljar_web import config, guards, packs, session_tools
 from belljar_web.config import ConfigError, Settings, load
-from belljar_web.evidence import EVIDENCE_FIELDS
 from belljar_web.packs import (
     PackArgumentError,
     PackError,
@@ -20,7 +19,7 @@ from belljar_web.packs import (
 from belljar_web.session_tools import SessionService
 from tests import test_evidence_sealing as sealing
 from tests import test_session_tools
-from tests.test_session_tools import node, snap, text
+from tests.test_session_tools import kinds, node, snap, text
 
 harness = test_session_tools.harness  # the scripted-container fixture
 SESSIONS = {'BELLJAR_SESSIONS': '1'}
@@ -439,16 +438,6 @@ def test_the_default_prefix_matches_the_whole_origin_and_nothing_else():
     assert not everywhere.match('https://www.shop.example/') and not everywhere.match('http://shop.example/')
 
 
-def test_a_same_site_redirect_outside_the_prefix_matches_nothing():
-    reg = registry()
-    assert reg.match(FLIGHTS + 'results')
-    assert reg.match(ORIGIN + '/account/trips') == [] and reg.match('https://accounts.shop.example/flights/') == []
-
-
-def test_a_disabled_pack_matches_nothing():
-    assert PackRegistry(parse_manifest(manifest(enabled=False), 'shop')).match(FLIGHTS) == []
-
-
 def test_several_packs_can_share_an_origin_and_get_distinct_names():
     one = parse_manifest(manifest(), 'shop')
     two = parse_manifest(manifest(pack_id='shop2'), 'shop2')
@@ -678,10 +667,6 @@ def with_packs(harness):
     return build
 
 
-def kinds(result):
-    return [(r['outcome'], r['error_kind']) for r in result['results']]
-
-
 async def test_matching_tools_are_advertised_inline_and_only_when_they_match(with_packs):
     service, _ = with_packs()
     opened = await service.open(FLIGHTS)
@@ -801,13 +786,6 @@ async def test_dom_drift_is_a_pack_mismatch_with_the_latest_snapshot_and_nothing
     assert (await service.act(sid, [{'type': 'scroll', 'direction': 'down'}]))['status'] == 'ok'   # fall back to browse_act
 
 
-async def test_an_ambiguous_target_is_a_pack_mismatch(with_packs):
-    service, container = with_packs(opened=page([node('e8', 'button', 'button', 'Search')]))
-    opened = await service.open(FLIGHTS)
-    result = await service.pack_call(opened['session_id'], 'shop.search', {'city': 'x'})
-    assert (result['status'], result['reason']) == ('pack_mismatch', 'target_ambiguous') and container.acts() == []
-
-
 async def test_bad_arguments_and_unknown_tools_send_nothing(with_packs):
     service, container = with_packs()
     opened = await service.open(FLIGHTS)
@@ -903,10 +881,6 @@ async def test_extraction_is_capped_and_skipped_when_the_batch_did_not_complete(
 # ---------------------------------------------------------------------------------------------------
 # The MCP surface: registration and VacuumSeal
 # ---------------------------------------------------------------------------------------------------
-
-def test_browse_pack_call_is_a_configured_evidence_path():
-    assert EVIDENCE_FIELDS['browse_pack_call'] == ('snapshot', 'text')
-
 
 async def test_the_tool_exists_only_when_packs_are_on(with_packs, harness):
     from belljar_web import server

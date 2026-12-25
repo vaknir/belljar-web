@@ -26,9 +26,7 @@ RUN node node_modules/patchright/cli.js install chromium
 # so a Chromium update that looks elsewhere stops every start instead of silently browsing without it.
 COPY --chown=root:root sandbox/chromium-policy.json /etc/opt/chrome_for_testing/policies/managed/belljar.json
 RUN chmod 0444 /etc/opt/chrome_for_testing/policies/managed/belljar.json
-# Every module online.cjs can reach must be listed: snapshot.cjs requires visibility.cjs and
-# session.cjs (loaded only when the first host frame is session_start) requires the snapshot_v2, snapshot_v3,
-# session_guards and session_act modules. Append new .cjs here: a missing file fails at runtime.
+# Every module online.cjs can reach must be listed, including new .cjs files: a missing one fails at runtime.
 COPY sandbox/readiness.cjs sandbox/online.cjs sandbox/snapshot.cjs sandbox/visibility.cjs sandbox/snapshot_v2.cjs sandbox/snapshot_v3.cjs sandbox/session.cjs sandbox/session_guards.cjs sandbox/session_act.cjs sandbox/session_handoff.cjs sandbox/private_login.cjs sandbox/net_guard.cjs /opt/app/
 # Chrome for Testing writes crash metadata and caches even with a temporary profile.
 # Keep them in the container's existing per-run tmpfs on the read-only root.

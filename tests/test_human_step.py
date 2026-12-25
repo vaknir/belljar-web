@@ -27,6 +27,7 @@ from test_session_tools import (
     harness,  # noqa: F401 - fixture
     reason_action,
 )
+from test_two_agents import step_free, until
 
 from belljar_web import (
     desktop_login,
@@ -41,20 +42,6 @@ from belljar_web.desktop_login import Connections
 from belljar_web.session_tools import ElicitationDelivery
 
 CODE = re.compile(r'(?<![A-Za-z0-9-])[A-HJKMNP-Z2-9]{3}-[A-HJKMNP-Z2-9]{3}(?![A-Za-z0-9-])')
-
-
-async def until(predicate, timeout=5.0):
-    async with asyncio.timeout(timeout):
-        while not predicate():
-            await asyncio.sleep(0.01)
-
-
-def step_free(directory) -> bool:
-    lease = locks.try_lock(directory / 'human-step.lock')
-    if lease is None:
-        return False
-    lease.release()
-    return True
 
 
 class Clock:

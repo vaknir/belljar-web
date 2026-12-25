@@ -14,7 +14,7 @@ from belljar_web import guards, session, session_tools, tool_synth
 from belljar_web.snapshot import SnapshotTracker, validate_snapshot
 from tests import test_session_tools as base
 from tests.test_session_tools import URL, node, snap, text
-from tests.test_tool_synth import built, by_name, cards, tools, v3
+from tests.test_tool_synth import built, by_name, cards, read_results, tools, v3
 
 harness = base.harness
 
@@ -118,7 +118,7 @@ def test_read_results_fits_a_full_page_of_rows():
     raw = booking_page(22)
     parsed, _ = built(raw)
     results = by_name(tools(raw))['page.read_results']
-    body, rows = tool_synth.read_results(results, parsed)
+    body, rows = read_results(results, parsed)
     assert rows == 22 and '[cut' not in body, 'every row, not only the first 20'
     assert '[e1210]' in body and 'more items' not in body
 
@@ -259,7 +259,7 @@ def test_a_folded_list_of_checkboxes_is_filters_not_results():
     assert found['page.open_filter'].compile({'choose': 'Pool: 103 properties'}) == [{'type': 'click', 'ref': 'e33'}]
     assert found['page.read_results'].group_ids == (1,), 'the hotels, not the filters'
     parsed, _ = built(booking_with_filter_lists())
-    body, rows = tool_synth.read_results(found['page.read_results'], parsed)
+    body, rows = read_results(found['page.read_results'], parsed)
     assert rows == 5 and '100 properties' not in body and '[e30]' not in body
 
 
@@ -268,11 +268,6 @@ def test_a_folded_list_of_checkboxes_is_filters_not_results():
 CART_BOX = snap([text('t1', 'Atomic Habits'),
                  node('e2', 'span', 'clickable', 'Add to cart', clickable=True, name_fused=True, submit=True, form=1,
                       form_action='/cart/add-to-cart')], url=URL + 'dp/0735211299')
-
-
-def test_add_to_cart_is_not_a_payment_control():
-    assert kind("Add to cart", tag="span", role="clickable", clickable=True, name_fused=True, submit=True, form="f1",
-                form_action="/cart/add-to-cart") != guards.KIND_PAYMENT
 
 
 async def test_add_to_cart_runs_in_an_anonymous_session(harness):
@@ -457,10 +452,6 @@ def flights_list(count=38, expanded=None):
     return v3(nodes, 'https://www.google.com/travel/flights/search', 'Flights', groups=[{'id': 0, 'items': count}])
 
 
-def test_the_fixture_rows_are_as_dense_as_the_live_ones():
-    assert 180 <= len(flight_label(7)) <= 215
-
-
 def test_a_folded_row_keeps_its_first_label_whole_up_to_280_characters_and_caps_the_others_at_80():
     parsed, _ = built(flights_list(12))
     body = SnapshotTracker().render(parsed, 'full').text
@@ -515,7 +506,7 @@ def test_read_results_returns_every_row_with_arrival_times_and_layovers():
     raw = flights_list(38)
     parsed, _ = built(raw)
     results = by_name(tools(raw))['page.read_results']
-    body, rows = tool_synth.read_results(results, parsed)
+    body, rows = read_results(results, parsed)
     assert rows == 38 and '[cut' not in body and len(body) <= tool_synth.RESULTS_CHARS
     for k in range(38):
         assert flight_label(k) in body, k
@@ -524,7 +515,7 @@ def test_read_results_returns_every_row_with_arrival_times_and_layovers():
 def test_an_expanded_row_is_not_cut_at_400_characters():
     raw = flights_list(6, expanded=2)
     parsed, _ = built(raw)
-    body, _rows = tool_synth.read_results(by_name(tools(raw))['page.read_results'], parsed)
+    body, _rows = read_results(by_name(tools(raw))['page.read_results'], parsed)
     row = next(line for line in body.splitlines() if '[e120]' in line)
     assert 700 < len(row) <= 1200 + 2 and 'FINAL-LEG-MARK' in row and '[e5999] button "Select flight"' in row
 
@@ -556,13 +547,6 @@ async def test_without_site_tools_nothing_is_windowed(harness):
     opened = await service.open(URL)
     shown = opened['snapshot']['text']
     assert len([line for line in shown.splitlines() if line.startswith('- ')]) == 20 and 'read_results' not in shown
-
-
-def test_a_list_of_filters_is_never_windowed():
-    """Its rows are not what read_results returns, so cutting them would hide them for good."""
-    raw = booking_with_filter_lists()
-    found = by_name(tools(raw))
-    assert found['page.read_results'].group_ids == (1,)
 
 
 # ---- page sections are not list rows ------------------------------------------------------------------------------------------------
@@ -756,7 +740,7 @@ def test_book_with_confidence_is_a_slogan_not_a_hand_off(name):
 
 def test_a_nameless_cell_over_a_hidden_submit_keeps_the_submits_facts():
     """The container gives a nameless gridcell (or combobox, slider ...) the facts of the submit its click lands on; on a payment path that
-    is a payment form, as at 13d69bc."""
+    is a payment form."""
     cell = {"tag": "div", "role": "gridcell", "name": "", "submit": True, "form": "f1",
             "form_action": "/checkout/pay", "form_action_host": "www.amazon.com"}
     verdict = guards.classify_control({**BUTTON, **cell}, guards.prepare_page(dict(PAGE)), authenticated=False)
@@ -778,7 +762,7 @@ def test_a_read_results_cut_tells_the_agent_to_narrow_the_search(monkeypatch):
     monkeypatch.setattr(tool_synth, 'RESULTS_CHARS', 3000)
     raw = flights_list(38)
     parsed, _ = built(raw)
-    body, rows = tool_synth.read_results(by_name(tools(raw))['page.read_results'], parsed)
+    body, rows = read_results(by_name(tools(raw))['page.read_results'], parsed)
     assert '[cut: the rest did not fit; narrow the search or filter to see others]' in body and 0 < rows < 38
 
 

@@ -12,7 +12,8 @@ import uuid
 from urllib.parse import urlsplit
 
 from . import config, runtime
-from .analysis import ROOT, html_checks, off_loop, soup_to_markdown
+from .analysis import html_checks, off_loop, soup_to_markdown
+from .guards import detect_challenge
 from .network import Blocked, public_ip, resolve_public, validate_url
 from .outbound import (
     PAGE_ADDRESS_CHARS,
@@ -21,6 +22,7 @@ from .outbound import (
     markdown_line,
     safe_address,
 )
+from .runtime import ROOT
 from .session_limits import PROTOCOL_VERSION
 from .tunnel import Valve
 
@@ -215,13 +217,7 @@ async def render(url, compact=False):
         timings, network = counters(data.get('timings')), network_counters(data)
         metadata = {'source_url': shown_url, 'rendering': 'online_isolated',
                     'browser': 'patchright_chromium', 'timings': timings, 'network': network}
-        challenge = re.search(r'just a moment|attention required|verify.*human|captcha',
-                              content['title'], re.IGNORECASE)
-        challenge = challenge or re.search(
-            r"verify (?:that )?you(?:'re| are) (?:not a robot|human)|checking your browser|"
-            r'performing security verification|our systems have detected unusual traffic '
-            r'from your computer network', content['markdown'][:5000], re.IGNORECASE)
-        if challenge:
+        if detect_challenge(content['title'], content['markdown']):
             return {'status': 'blocked', 'reason': 'Site requires verification', **metadata}
         if not content['markdown'].strip():
             return {'status': 'unavailable', 'reason': 'No readable page content after bounded wait',

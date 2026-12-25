@@ -105,7 +105,7 @@ async def test_twelve_distant_phrases_fit_one_window(monkeypatch):
     terms = [f'item-{i:02}' for i in range(12)]
     body = (' ' * 900).join(terms)
     token = reader.remember(URL, {'status': 'ok', 'markdown': body})
-    reply = reader.passages(URL, token, terms)
+    reply = reader.passage_data(*reader.passage_inputs(URL, token, terms))
     assert all(term in reply['markdown'] for term in terms)
     assert len(reply['markdown']) <= 3600
 
@@ -138,6 +138,6 @@ async def test_labelled_data_cells_outrank_later_mentions(monkeypatch):
     body = ('| [May 2019](#index) |\n| Opened | 21\xa0May 2019 |\n'
             + 'x' * 1300 + '\nSince May 2019.\n' + 'y' * 1300 + '\nOther mention of May 2019.')
     token = reader.remember(URL, {'status': 'ok', 'markdown': body})
-    reply = reader.passages(URL, token, ['May 2019'])
+    reply = reader.passage_data(*reader.passage_inputs(URL, token, ['May 2019']))
     assert reply['term_offsets'][0][0] == body.index('May 2019 |')
     assert '21 May 2019' in ' '.join(reply['markdown'].split())

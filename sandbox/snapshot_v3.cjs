@@ -29,8 +29,7 @@ const MAX_TABLE_COLS = 64;
 const MIN_ITEMS = 3;
 const MAX_DRIFT = 0.1;            // more than 10% of joined nodes with another tag: the page changed, analyse nothing
 const MAX_ANCESTORS = 40;
-const STYLES = ['display', 'visibility', 'opacity', 'color', 'background-color', 'font-size', 'pointer-events', 'overflow',
-  'position'];
+const STYLES = ['display', 'visibility', 'opacity', 'overflow', 'position'];
 // v2's ownText merges these inline children into the parent's text (snapshot_v2.cjs INLINE): the text boxes judged for a
 // text node are the ones of its own text and of these, never deeper.
 const INLINE = new Set(['span', 'b', 'strong', 'em', 'small', 'sup', 'sub', 'abbr', 'time', 'i', 'u', 'mark', 'bdi', 'bdo']);
@@ -74,15 +73,8 @@ function indexDocument(dom, docIndex = 0) {
   for (let i = 0; i < n; i++) if (parent[i] >= 0 && parent[i] < n) children[parent[i]].push(i);
   // The layout object of each node, and the layout objects of its direct text children.
   const layout = doc.layout || {};
-  const layoutOf = new Map(), textLayouts = new Map();
-  (layout.nodeIndex || []).forEach((nodeIdx, l) => {
-    layoutOf.set(nodeIdx, l);
-    if (type[nodeIdx] === 3 && parent[nodeIdx] >= 0) {
-      const list = textLayouts.get(parent[nodeIdx]) || [];
-      list.push(l);
-      textLayouts.set(parent[nodeIdx], list);
-    }
-  });
+  const layoutOf = new Map();
+  (layout.nodeIndex || []).forEach((nodeIdx, l) => layoutOf.set(nodeIdx, l));
   // <body>: the element child of <html> that v2 walks from.
   let body = -1;
   for (let i = 0; i < n && body < 0; i++) if (tagOf(i) === 'body' && tagOf(parent[i]) === 'html') body = i;
@@ -113,7 +105,7 @@ function indexDocument(dom, docIndex = 0) {
   const style = (l, name) => (l === undefined ? '' : str(((layout.styles || [])[l] || [])[S[name]]));
   const paint = l => (l === undefined ? -1 : (layout.paintOrders || [])[l] ?? -1);
   const textOpacity = l => (layout.textColorOpacities || [])[l];
-  return {n, parent, type, backend, children, attrs, tagOf, valueOf, isElement, layoutOf, textLayouts, path, pathOf, body, barriers,
+  return {n, parent, type, backend, children, attrs, tagOf, valueOf, isElement, layoutOf, path, pathOf, body, barriers,
     bounds, style, paint, textOpacity, layoutCount: (layout.nodeIndex || []).length, layout,
     contentWidth: doc.contentWidth, contentHeight: doc.contentHeight};
 }
@@ -134,8 +126,6 @@ function effectiveOpacity(D, i) {
   return alpha;
 }
 
-// Is this box hidden by its own style, the opacity of its ancestors, the edges of the document or an ancestor that
-// clips its overflow? `i` is the element that owns the box.
 function inScroller(D, i) {
   for (let at = D.parent[i], hops = 0; at >= 0 && hops < MAX_ANCESTORS && at !== D.body; at = D.parent[at], hops++) {
     const [ox, oy = ox] = D.style(D.layoutOf.get(at), 'overflow').split(/\s+/);
@@ -144,11 +134,11 @@ function inScroller(D, i) {
   return false;
 }
 
+// Is this box hidden by its own style, the opacity of its ancestors, the edges of the document or an ancestor that
+// clips its overflow? `i` is the element that owns the box.
 function boxHidden(D, i, box) {
   const l = D.layoutOf.get(i);
-  if (l !== undefined) {
-    if (D.style(l, 'display') === 'none' || ['hidden', 'collapse'].includes(D.style(l, 'visibility'))) return 'style';
-  }
+  if (D.style(l, 'display') === 'none' || ['hidden', 'collapse'].includes(D.style(l, 'visibility'))) return 'style';
   if (effectiveOpacity(D, i) < 0.05) return 'opacity';
   // Off the document: only for a box no ancestor can scroll into view. Inside a scroll container (an app shell's main
   // area, a carousel) a box past the edge is content the user scrolls to, never "hidden".
@@ -223,8 +213,7 @@ function textHidden(D, i) {
 function controlHidden(D, i) {
   const box = D.bounds(D.layoutOf.get(i));
   if (!box || area(box) === 0) return null;
-  const why = boxHidden(D, i, box);
-  return why === 'opacity' || why === 'off_document' || why === 'clipped' || why === 'style' ? why : null;
+  return boxHidden(D, i, box);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -255,9 +244,10 @@ function topmostAt(D, x, y) {
   return D.isElement(owner) ? owner : D.parent[owner];
 }
 
+const underPath = (path, prefix) => path === prefix || path.startsWith(prefix === '' ? '' : prefix + '.');
 const within = (D, i, root) => {
   const p = D.path[i], prefix = D.path[root];
-  return p !== null && prefix !== null && (p === prefix || p.startsWith(prefix === '' ? '' : prefix + '.'));
+  return p !== null && prefix !== null && underPath(p, prefix);
 };
 
 // Is the topmost painted box at the centre of `i`'s box part of `i`'s subtree?
@@ -375,22 +365,26 @@ function rowKids(D, i, level = 0) {
 
 function rowCells(D, i) {
   const kids = rowKids(D, i);
-  const cells = [], headers = [];
+  const cells = [], headers = [], all = [];
   for (const k of kids) {
     const tag = D.tagOf(k);
     const role = String(D.attrs(k).role || '').toLowerCase().trim();
     if (tag === 'td' || CELL_ROLES.has(role)) cells.push(k);
     else if (tag === 'th' || HEADER_CELL_ROLES.has(role)) headers.push(k);
+    else continue;
+    all.push(k);
   }
-  const members = new Set([...cells, ...headers]);
-  return {cells, headers, all: kids.filter(k => members.has(k))};
+  return {cells, headers, all};
 }
+
+// Text under these attributes is not evidence.
+const unreadable = attrs => 'hidden' in attrs || 'inert' in attrs ||
+  String(attrs['aria-hidden']).toLowerCase() === 'true' || 'contenteditable' in attrs;
 
 function elementText(D, root) {
   for (let i = D.parent[root], depth = 0; i >= 0 && D.isElement(i); i = D.parent[i]) {
     const attrs = D.attrs(i);
-    if (++depth > MAX_ANCESTORS || 'hidden' in attrs || 'inert' in attrs ||
-        String(attrs['aria-hidden']).toLowerCase() === 'true' || 'contenteditable' in attrs) return '';
+    if (++depth > MAX_ANCESTORS || unreadable(attrs)) return '';
   }
   const out = [];
   const stack = [root];
@@ -412,8 +406,7 @@ function elementText(D, root) {
     const tag = D.tagOf(i);
     const attrs = D.attrs(i);
     if (['script','style','noscript','textarea','select','input','template'].includes(tag) ||
-        'hidden' in attrs || 'inert' in attrs || String(attrs['aria-hidden']).toLowerCase() === 'true' ||
-        'contenteditable' in attrs || effectiveOpacity(D, i) < 0.05) continue;
+        unreadable(attrs) || effectiveOpacity(D, i) < 0.05) continue;
     const kids = D.children[i];
     for (let k = kids.length - 1; k >= 0; k--) stack.push(kids[k]);
   }
@@ -579,11 +572,10 @@ function annotate(snapshot, paths, dom, ax, {redact = value => value, framePaths
   if (joined.length + mismatched > 0 && mismatched / (joined.length + mismatched) > MAX_DRIFT) throw new Degraded('drift');
   // 1. Hidden text out, hidden controls marked.
   const drop = new Set();
-  let pruned = 0;
   for (const {index, i} of joined) {
     const node = snapshot.nodes[index];
     if (node.id[0] === 't') {
-      if (node.text && textHidden(D, i)) {drop.add(index); pruned++;}
+      if (node.text && textHidden(D, i)) {drop.add(index);}
     } else if (controlHidden(D, i)) node.lh = true;
   }
   // 2. Overlay.
@@ -592,7 +584,7 @@ function annotate(snapshot, paths, dom, ax, {redact = value => value, framePaths
   if (overlay) {
     // The overlay's subtree, plus (for a listbox) the combobox that opened it: the agent keeps seeing what it types into.
     const prefixes = [overlay.i, ...overlay.also].map(i => D.path[i]).filter(p => p !== null);
-    const within = path => prefixes.some(prefix => path === prefix || path.startsWith(prefix === '' ? '' : prefix + '.'));
+    const within = path => prefixes.some(prefix => underPath(path, prefix));
     let inside = 0;
     for (const {index, path} of joined) {
       if (drop.has(index)) continue;
@@ -676,7 +668,7 @@ function annotate(snapshot, paths, dom, ax, {redact = value => value, framePaths
     }
   }
   if (drop.size) snapshot.nodes = snapshot.nodes.filter((_, index) => !drop.has(index));
-  return {engine: 'v3', overlay: overlayOut, groups: groupsOut, pruned, degraded: null};
+  return {engine: 'v3', overlay: overlayOut, groups: groupsOut, pruned: drop.size, degraded: null};
 }
 
 const withTimeout = (promise, ms) => new Promise((resolve, reject) => {
@@ -728,7 +720,7 @@ async function collectGlassView(page, session, opts = {}) {
     const redact = opts.secrets ? v2.makeRedactor(opts.secrets) : (value => value);
     snapshot.layout = annotate(snapshot, paths, dom, ax, {redact, framePaths, markerPaths});
   } catch (error) {
-    // The v2 snapshot stands as it is; nothing above has touched it unless annotate() returned.
+    // Undo whatever annotate() had marked on the nodes before it threw: the v2 snapshot stands as it was.
     for (const node of snapshot.nodes) {delete node.lh; delete node.ov; delete node.cg; delete node.cell; delete node.page_group;}
     snapshot.layout = {engine: 'v3', overlay: null, groups: [], pruned: 0,
       degraded: error instanceof Degraded ? error.kind : 'error'};
@@ -736,6 +728,5 @@ async function collectGlassView(page, session, opts = {}) {
   return snapshot;
 }
 
-module.exports = {collectGlassView, annotate, indexDocument, findOverlay, findGroups, textHidden, controlHidden, axIndex,
-  blocksPage, textBoxes, STYLES, LIMITS: {CAPTURE_MS, MAX_DOM_NODES, MAX_DOM_COUNTER_NODES, MAX_OVERLAY_CANDIDATES,
-    MAX_GROUPS, MIN_ITEMS, MAX_DRIFT}, Degraded};
+module.exports = {collectGlassView, annotate, indexDocument, STYLES, LIMITS: {CAPTURE_MS, MAX_DOM_NODES,
+  MAX_DOM_COUNTER_NODES, MAX_OVERLAY_CANDIDATES, MAX_GROUPS, MIN_ITEMS, MAX_DRIFT}};

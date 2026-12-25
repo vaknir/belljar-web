@@ -85,7 +85,7 @@ end
     shutil.copyfile(MANIFEST, out / "browser.json")
 
 
-def native(package, out, target, sign):
+def native(package, out, target):
     tree = package.parent / "root"
     prefix = tree / ("usr/local" if target == "macos" else "usr")
     (prefix / "bin").mkdir(parents=True)
@@ -105,7 +105,6 @@ def native(package, out, target, sign):
                 "/",
                 "--ownership",
                 "recommended",
-                *(["--sign", sign] if sign else []),
                 out / f"{BASE}.pkg",
             ],
             check=True,
@@ -140,7 +139,6 @@ def main():
     parser.add_argument("wheel", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("--candidate", action="store_true")
-    parser.add_argument("--sign", help="Developer ID Installer identity for pkgbuild")
     args = parser.parse_args()
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -150,7 +148,7 @@ def main():
         if args.target == "portable":
             portable(package, out)
         else:
-            native(package, out, args.target, args.sign)
+            native(package, out, args.target)
 
 
 if __name__ == "__main__":

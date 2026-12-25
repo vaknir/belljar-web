@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from tests import test_session_tools as fixtures
 from tests.test_compact import call, client_for
 from tests.test_session_tools import URL, node, snap, text
@@ -35,7 +37,6 @@ async def test_no_stale_click_replay(use_settings, harness):
 async def test_batch_stops_at_boundary(use_settings, harness):
     use_settings(BELLJAR_COMPACT='1', BELLJAR_SESSIONS='1', BELLJAR_SITE_NAVIGATE='1')
     service, container = harness(script=[{'snapshot':snap([text('t1','Fare $125')], URL+'a', doc=2)}])
-    service.navigate_flag = True
     async with client_for(service) as client:
         sid = (await call(client, 'browse_open', url=URL))['session_id']
         result = await call(client, 'browse_batch', session_id=sid,
@@ -58,7 +59,6 @@ def test_batch_evidence_boundary():
 async def test_batch_refuses_connected_and_payment_states(use_settings, harness):
     use_settings(BELLJAR_COMPACT='1', BELLJAR_SESSIONS='1', BELLJAR_SITE_NAVIGATE='1')
     service, container = harness()
-    service.navigate_flag = True
     async with client_for(service) as client:
         sid = (await call(client, 'browse_open', url=URL))['session_id']
         for flag in ('connected','payment_context','values_masked','readonly_forced'):
@@ -76,7 +76,6 @@ async def test_batch_progress_preserves_budget_and_session_guard(use_settings, h
     use_settings(BELLJAR_COMPACT='1', BELLJAR_SESSIONS='1', BELLJAR_SITE_NAVIGATE='1')
     service, container = harness(script=[{'snapshot':snap([text('t1','Fare $125')], URL+'a', doc=2)},
                                          {'snapshot':snap([text('t2','Fare $144')], URL+'b', doc=3)}])
-    service.navigate_flag = True
     opened = await service.open(URL)
     ctx = AsyncMock()
     result = await service.batch_read(opened['session_id'], [URL+'a', URL+'b'], Extract(fields=['text']), ctx)
@@ -99,7 +98,6 @@ async def test_background_advice_does_not_override_a_decision(use_settings, harn
 async def test_decision_prevents_batch_replay(use_settings, harness):
     use_settings(BELLJAR_COMPACT='1', BELLJAR_SESSIONS='1', BELLJAR_SITE_NAVIGATE='1')
     service, container = harness(script=[{'blocked_state_changes': 2}])
-    service.navigate_flag = True
     async with client_for(service) as client:
         sid = (await call(client, 'browse_open', url=URL))['session_id']
         args = {'session_id': sid, 'urls': [URL+'a', URL+'b'], 'extract': {'fields':['text']}}
@@ -128,11 +126,11 @@ async def test_empty_text_points_to_matching_controls_only(use_settings, harness
         assert not container.acts()
 
 
-async def test_anonymous_navigation_can_only_drop_already_blocked_frame_posts(use_settings, harness):
+@pytest.mark.parametrize('read_only', [False, True])
+async def test_anonymous_navigation_can_only_drop_already_blocked_frame_posts(use_settings, harness, read_only):
     use_settings(BELLJAR_COMPACT='1', BELLJAR_SESSIONS='1', BELLJAR_SITE_NAVIGATE='1')
     service, container = harness(script=[{'blocked_state_changes': 1}])
-    service.navigate_flag = True
-    sid = (await service.open(URL))['session_id']
+    sid = (await service.open(URL, read_only=read_only))['session_id']
     out = await service.act(sid, [{'type': 'navigate', 'url': URL+'next'}])
     frame = container.acts()[0]
     assert frame.get('post_guard') and frame.get('background_ok')
@@ -150,7 +148,6 @@ async def test_results_and_text_can_be_requested_together(use_settings, harness)
 async def test_observation_rejects_interaction_before_any_action(use_settings, harness):
     use_settings(BELLJAR_COMPACT='1', BELLJAR_SESSIONS='1', BELLJAR_SITE_NAVIGATE='1')
     service, container = harness()
-    service.navigate_flag = True
     async with client_for(service) as client:
         opened = await call(client, 'browse_open', url=URL, read_only=True)
         assert opened['read_only'] and 'research_only' in container.frames[0]['capabilities']
@@ -203,7 +200,6 @@ async def test_observation_batch_returns_first_unchecked_index_without_reopening
     service, container = harness(script=[{'network': {'requests': 1750, 'blocked_requests': 0},
                                           'snapshot': snap([text('t1','Version A')], URL+'a', doc=2)}],
                                  requests=2000)
-    service.navigate_flag = True
     async with client_for(service) as client:
         opened = await call(client,'browse_open',url=URL,read_only=True)
         reply = await call(client,'browse_batch',session_id=opened['session_id'],
@@ -267,17 +263,6 @@ def test_positive_capacity_reuses_session_and_filters_are_bounded():
             Extract(fields=['text'], any_of=invalid)
 
 
-async def test_read_only_navigation_keeps_post_guard(use_settings, harness):
-    use_settings(BELLJAR_COMPACT='1', BELLJAR_SESSIONS='1', BELLJAR_SITE_NAVIGATE='1')
-    service, container = harness(script=[{'blocked_state_changes': 1}])
-    service.navigate_flag = True
-    sid = (await service.open(URL, read_only=True))['session_id']
-    out = await service.act(sid, [{'type': 'navigate', 'url': URL+'next'}])
-    frame = container.acts()[0]
-    assert frame.get('post_guard') and frame.get('background_ok')
-    assert out['status'] == 'needs_user_decision'
-
-
 async def test_extract_reports_unmatched_and_omitted_indexes(use_settings, harness):
     use_settings(BELLJAR_COMPACT='1', BELLJAR_SESSIONS='1')
     service, _ = harness(opened=snap([text('t1', 'Red'), text('t2', 'Blue')]))
@@ -295,7 +280,6 @@ async def test_batch_timeout_keeps_progress_and_warning(use_settings, harness, m
 
     use_settings(BELLJAR_COMPACT='1', BELLJAR_SESSIONS='1', BELLJAR_SITE_NAVIGATE='1')
     service, _ = harness()
-    service.navigate_flag = True
     sid = (await service.open(URL, read_only=True))['session_id']
     first = {'status':'ok', 'network':{'content_may_be_incomplete':True}, 'content_warning':'Provisional'}
     monkeypatch.setattr(service, 'act', AsyncMock(side_effect=[first, TimeoutError()]))

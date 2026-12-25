@@ -60,7 +60,6 @@ COMPACT = 'BELLJAR_COMPACT'
 TEXT_ONLY = 'BELLJAR_TEXT_ONLY'
 # Guidance is optional client metadata. Older launchers reject all unknown BELLJAR_* keys.
 RESEARCH_SKILL = 'MCP_BELLJAR_RESEARCH_SKILL'
-_LEGACY_GUIDE = 'BELLJAR_RESEARCH_SKILL'
 SESSION_STATS = 'BELLJAR_SESSION_STATS'
 ADAPTIVE_READY = 'BELLJAR_ADAPTIVE_READY'
 SITE_TOOLS = 'BELLJAR_SITE_TOOLS'
@@ -187,19 +186,10 @@ def _name_problems(env: Mapping[str, str]) -> list[tuple[str, str]]:
             continue
         if not upper.startswith(PREFIX) or name.startswith(TEST_PREFIX) or name in KNOWN:
             continue
-        if name in REJECTED:
-            found.append((name, REJECTED[name]))
-            continue
         close = difflib.get_close_matches(name.upper(), sorted(KNOWN), n=1, cutoff=0.8)
         hint = f' Did you mean {close[0]}?' if close else ' Delete it.'
         found.append((_shown(name), 'unknown setting.' + hint))
     return found
-
-
-def _pack_dir_problem(directory: str) -> str | None:
-    from .packs import directory_problem
-
-    return directory_problem(directory)
 
 
 def _pack_manifest_problems(directory: str) -> list[tuple[str, str]]:
@@ -216,12 +206,6 @@ def load(env: Mapping[str, str] | None = None, *, platform: str | None = None) -
     """Parse and validate. Pure apart from reading `env` (default: this process's); raises ``ConfigError``."""
     env = os.environ if env is None else env
     platform = sys.platform if platform is None else platform
-    if _LEGACY_GUIDE in env:
-        env = dict(env)
-        legacy = env.pop(_LEGACY_GUIDE)
-        if RESEARCH_SKILL in env and legacy != env[RESEARCH_SKILL]:
-            raise ConfigError([(_LEGACY_GUIDE, 'conflicting research guide settings')])
-        env[RESEARCH_SKILL] = legacy
     problems = _name_problems(env)
     dns_endpoint = None
     if DNS in env:
@@ -259,7 +243,9 @@ def load(env: Mapping[str, str] | None = None, *, platform: str | None = None) -
     secret_dir = path(SECRET_DIR)
     pack_dir = path(PACK_DIR)
     if pack_dir is not None and not problems:
-        reason = _pack_dir_problem(pack_dir)
+        from .packs import directory_problem
+
+        reason = directory_problem(pack_dir)
         if reason:
             problems.append((PACK_DIR, reason))
 
@@ -283,15 +269,20 @@ def load(env: Mapping[str, str] | None = None, *, platform: str | None = None) -
         else:
             problems.append((SESSION_SLOTS, f'must be a whole number from 1 to {CEILINGS.slots}.'))
 
+    def given(name):
+        return bool((env.get(name) or '').strip())
+
+    def number(name, default, low, high, unit=''):
+        raw = (env.get(name) or '').strip()
+        if not raw:
+            return default
+        if raw.isascii() and raw.isdigit() and low <= int(raw) <= high:
+            return int(raw)
+        problems.append((name, f'must be a whole number{unit} from {low} to {high}.'))
+        return default
+
     # Idle seconds before a quiet session is closed. At most IDLE_MAX_S (600 s), whatever the runaway ceiling.
-    idle_s = ShelfLife().idle_s
-    idle_max = IDLE_MAX_S
-    idle_raw = (env.get(SESSION_IDLE_S) or '').strip()
-    if idle_raw:
-        if idle_raw.isascii() and idle_raw.isdigit() and 1 <= int(idle_raw) <= idle_max:
-            idle_s = int(idle_raw)
-        else:
-            problems.append((SESSION_IDLE_S, f'must be a whole number of seconds from 1 to {idle_max}.'))
+    idle_s = number(SESSION_IDLE_S, ShelfLife().idle_s, 1, IDLE_MAX_S, ' of seconds')
 
     auth_mode_raw = (env.get(SESSION_AUTH_MODE) or '').strip().lower()
     auth_mode = auth_mode_raw or DEFAULT_AUTH_MODE
@@ -312,31 +303,11 @@ def load(env: Mapping[str, str] | None = None, *, platform: str | None = None) -
     site_tools = flag(SITE_TOOLS)
     site_navigate = flag(SITE_NAVIGATE)
     # The runaway ceiling: a hard limit from open that activity never moves (the idle timeout is separate).
-    max_low, max_high = SESSION_MAX_S_RANGE
-    session_max_s = SESSION_MAX_S_DEFAULT
-    max_raw = (env.get(SESSION_MAX_S) or '').strip()
-    if max_raw:
-        if max_raw.isascii() and max_raw.isdigit() and max_low <= int(max_raw) <= max_high:
-            session_max_s = int(max_raw)
-        else:
-            problems.append((SESSION_MAX_S, f'must be a whole number of seconds from {max_low} to {max_high}.'))
+    session_max_s = number(SESSION_MAX_S, SESSION_MAX_S_DEFAULT, *SESSION_MAX_S_RANGE, ' of seconds')
     # The per-session request budget (BELLJAR_SESSION_MAX_REQUESTS): unset keeps the default, and every limit with it.
-    req_low, req_high = SESSION_MAX_REQUESTS_RANGE
-    session_max_requests = SESSION_MAX_REQUESTS_DEFAULT
-    req_raw = (env.get(SESSION_MAX_REQUESTS) or '').strip()
-    if req_raw:
-        if req_raw.isascii() and req_raw.isdigit() and req_low <= int(req_raw) <= req_high:
-            session_max_requests = int(req_raw)
-        else:
-            problems.append((SESSION_MAX_REQUESTS, f'must be a whole number of requests from {req_low} to {req_high}.'))
-    page_low, page_high = MAX_PAGE_BYTES_RANGE
-    max_page_bytes = MAX_PAGE_BYTES_DEFAULT
-    page_raw = (env.get(MAX_PAGE_BYTES) or '').strip()
-    if page_raw:
-        if page_raw.isascii() and page_raw.isdigit() and page_low <= int(page_raw) <= page_high:
-            max_page_bytes = int(page_raw)
-        else:
-            problems.append((MAX_PAGE_BYTES, f'must be a whole number of bytes from {page_low} to {page_high}.'))
+    session_max_requests = number(SESSION_MAX_REQUESTS, SESSION_MAX_REQUESTS_DEFAULT, *SESSION_MAX_REQUESTS_RANGE,
+                                  ' of requests')
+    max_page_bytes = number(MAX_PAGE_BYTES, MAX_PAGE_BYTES_DEFAULT, *MAX_PAGE_BYTES_RANGE, ' of bytes')
     if connections and platform != 'darwin':
         problems.append((CONNECTIONS, 'connected accounts need the macOS sign-in window: not available on this system.'))
     connection_dir = path(CONNECTION_DIR)
@@ -352,7 +323,7 @@ def load(env: Mapping[str, str] | None = None, *, platform: str | None = None) -
             (SECRET_DIR, secret_dir is not None and not sessions, f'requires {SESSIONS}=1.'),
             (PACK_DIR, pack_dir is not None and not sessions, f'requires {SESSIONS}=1.'),
             (SESSION_SLOTS, bool(slots_raw) and not sessions, f'requires {SESSIONS}=1.'),
-            (SESSION_IDLE_S, bool(idle_raw) and not sessions, f'requires {SESSIONS}=1.'),
+            (SESSION_IDLE_S, given(SESSION_IDLE_S) and not sessions, f'requires {SESSIONS}=1.'),
             (SESSION_AUTH_MODE, bool(auth_mode_raw) and not sessions, f'requires {SESSIONS}=1.'),
             (TAILSCALE_PHONE, phone is not None and not handoff, f'requires "{LOGIN_HANDOFF}" in {LOGIN}.'),
             (PREFER_ELICITATION, prefer_elicitation and not handoff, f'requires "{LOGIN_HANDOFF}" in {LOGIN}.'),
@@ -366,8 +337,8 @@ def load(env: Mapping[str, str] | None = None, *, platform: str | None = None) -
             # Synthesis reads the v3 layout (result lists, the active overlay); without it there is nothing to build from.
             (SITE_TOOLS, site_tools and not snapshot_v3, f'requires {SNAPSHOT_V3}=1 (and {SESSIONS}=1).'),
             (SITE_NAVIGATE, site_navigate and not sessions, f'requires {SESSIONS}=1.'),
-            (SESSION_MAX_S, bool(max_raw) and not sessions, f'requires {SESSIONS}=1.'),
-            (SESSION_MAX_REQUESTS, bool(req_raw) and not sessions, f'requires {SESSIONS}=1.'),
+            (SESSION_MAX_S, given(SESSION_MAX_S) and not sessions, f'requires {SESSIONS}=1.'),
+            (SESSION_MAX_REQUESTS, given(SESSION_MAX_REQUESTS) and not sessions, f'requires {SESSIONS}=1.'),
             (CONNECTION_DIR, connection_dir is not None and not connections, f'requires {CONNECTIONS}=1.'),
             (CONNECTION_KEY_FILE, connection_key_file is not None and not connections, f'requires {CONNECTIONS}=1.'),
         )

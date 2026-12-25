@@ -7,11 +7,12 @@ Covers the transport end to end: open https://example.com, placeholder snapshot,
 import asyncio
 import os
 import signal
-import subprocess
 import sys
 import time
 
 import pytest
+from session_harness import container_names as containers
+from session_harness import docker_sync
 
 from belljar_web import online
 from belljar_web.session import (
@@ -27,22 +28,9 @@ pytestmark = pytest.mark.skipif(os.environ.get('BELLJAR_TEST_ONLINE') != '1',
                                 reason='Explicit live browser test')
 
 
-def docker_sync(*args):
-    return subprocess.run(['docker', *args], capture_output=True, text=True, check=False)
-
-
 def text_of(snapshot):
     """All node text of a raw container snapshot (these tests run below the guards/render layer)."""
     return ' '.join(str(n.get('name') or n.get('text') or '') for n in snapshot['nodes'])
-
-
-async def containers(label='belljar-web.session=1'):
-    """Names of live session containers, via the same label the sweep uses."""
-    proc = await asyncio.create_subprocess_exec(
-        'docker', 'ps', '-a', '--filter', f'label={label}', '--format', '{{.Names}}',
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
-    out, _ = await proc.communicate()
-    return set(out.decode().split())
 
 
 async def wait_gone(name, seconds):
@@ -136,14 +124,12 @@ async def test_sweep_removes_dead_owner_container_but_not_a_live_sibling(tmp_pat
     assert image
     now = int(time.time())
     names = {}
-    prefixes = {'orphan': 'belljar-web-session-', 'sibling': 'belljar-web-session-', 'decoy': 'someone-elses-',
-                'phylax': 'phylax-web-session-'}  # a container a Phylax build left (swept for one release)
-    for kind, pid in (('orphan', 2_000_000_000), ('sibling', os.getpid()), ('decoy', 2_000_000_000),
-                      ('phylax', 2_000_000_000)):
+    prefixes = {'orphan': 'belljar-web-session-', 'sibling': 'belljar-web-session-', 'decoy': 'someone-elses-'}
+    for kind, pid in (('orphan', 2_000_000_000), ('sibling', os.getpid()), ('decoy', 2_000_000_000)):
         # L1: the decoy carries our labels and dead owner but NOT our name prefix, so it must never be removed
         name = f'{prefixes[kind]}test-{kind}-{os.getpid()}'
         names[kind] = name
-        ns = 'phylax-web.' if kind == 'phylax' else 'belljar-web.'
+        ns = 'belljar-web.'
         docker_sync('rm', '-f', name)
         run = docker_sync(
             'run', '-d', '--rm', '--name', name, '--network=none', '--entrypoint', 'sleep',
@@ -155,14 +141,14 @@ async def test_sweep_removes_dead_owner_container_but_not_a_live_sibling(tmp_pat
         manager = SessionManager(lock_path=tmp_path / 'session.lock', hooks=SessionHooks())
         rows = await DockerCLI().session_containers()
         listed = {r['name'] for r in rows}
-        assert listed >= {names[k] for k in ('orphan', 'sibling', 'phylax')}
+        assert listed >= {names[k] for k in ('orphan', 'sibling')}
         assert names['decoy'] not in listed, 'our labels without our name prefix are not even listed'
         planned = {c['name'] for c, _ in plan_sweep(rows, now=time.time(), image=image)}
         assert names['orphan'] in planned and names['sibling'] not in planned and names['decoy'] not in planned
         removed = await manager.sweep()
-        assert names['orphan'] in removed and names['phylax'] in removed and names['sibling'] not in removed
+        assert names['orphan'] in removed and names['sibling'] not in removed
         live = await containers()
-        assert names['orphan'] not in live and names['phylax'] not in await containers('phylax-web.session=1')
+        assert names['orphan'] not in live
         assert names['sibling'] in live and names['decoy'] in live
     finally:
         for name in names.values():
@@ -284,37 +270,27 @@ async def test_redirect_hops_bypass_route_and_only_the_cdp_gate_stops_them(manag
         await manager.close(live.id)
 
 
-async def test_byte_budget_against_a_real_container_ends_the_session(tmp_path, monkeypatch):
-    """AC 32 (bytes): real TLS traffic through the guarded relay exceeds a small wire-byte budget."""
-    from belljar_web.session import SessionBudgetExhausted
-
-    use_fixture(monkeypatch, '''<main><p>byte budget fixture with enough readable text to pass the check</p><script>
+@pytest.mark.parametrize('limits,html,kind', [
+    # AC 32 (bytes): real TLS traffic through the guarded relay exceeds a small wire-byte budget.
+    ({'wire_bytes': 20_000}, '''<main><p>byte budget fixture with enough readable text to pass the check</p><script>
       for (let i = 0; i < 80; i++) fetch('https://example.com/?burst=' + i + '&pad=' + 'x'.repeat(1500)).catch(() => {});
-      </script></main>''')
-    manager = SessionManager(lock_path=tmp_path / 'session.lock', hooks=SessionHooks(),
-                             limits=ShelfLife(wall_s=120, idle_s=60, wire_bytes=20_000))
-    before = await containers()
-    with pytest.raises(SessionBudgetExhausted) as caught:
-        await manager.open('https://example.com/belljar-session-fixture')
-    assert caught.value.kind == 'wire_bytes' and manager.session is None
-    for name in await containers() - before:
-        assert await wait_gone(name, 5) is not None
-
-
-async def test_connection_budget_against_a_real_container_ends_the_session(tmp_path, monkeypatch):
-    """AC 32 (connections): more distinct hosts than the connection budget allows."""
-    from belljar_web.session import SessionBudgetExhausted
-
-    use_fixture(monkeypatch, '''<main><p>connection budget fixture with enough readable text to pass</p><script>
+      </script></main>''', 'wire_bytes'),
+    # AC 32 (connections): more distinct hosts than the connection budget allows.
+    ({'connections': 3}, '''<main><p>connection budget fixture with enough readable text to pass</p><script>
       ['example.com', 'example.org', 'example.net', 'www.iana.org', 'httpbingo.org', 'jsonplaceholder.typicode.com']
         .forEach(h => fetch('https://' + h + '/', {mode: 'no-cors'}).catch(() => {}));
-      </script></main>''')
+      </script></main>''', 'connections'),
+], ids=['wire-bytes', 'connections'])
+async def test_a_budget_against_a_real_container_ends_the_session(tmp_path, monkeypatch, limits, html, kind):
+    from belljar_web.session import SessionBudgetExhausted
+
+    use_fixture(monkeypatch, html)
     manager = SessionManager(lock_path=tmp_path / 'session.lock', hooks=SessionHooks(),
-                             limits=ShelfLife(wall_s=120, idle_s=60, connections=3))
+                             limits=ShelfLife(wall_s=120, idle_s=60, **limits))
     before = await containers()
     with pytest.raises(SessionBudgetExhausted) as caught:
         await manager.open('https://example.com/belljar-session-fixture')
-    assert caught.value.kind == 'connections' and manager.session is None
+    assert caught.value.kind == kind and manager.session is None
     for name in await containers() - before:
         assert await wait_gone(name, 5) is not None
 

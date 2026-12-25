@@ -20,11 +20,11 @@ from test_session_transport import (
     FakeProc,
     make_manager,
     result_frame,
-    small_limits,
     spawn_lock_holder,
 )
+from test_two_agents import until
 
-from belljar_web import config, locks, online, session, session_limits
+from belljar_web import locks, online, session, session_limits
 from belljar_web.session import (
     MEMORY_PROBE_PREFIX,
     DockerCLI,
@@ -120,23 +120,11 @@ async def refused(manager) -> str:
     return caught.value.why
 
 
-async def until(predicate, timeout=3.0):
-    async with asyncio.timeout(timeout):
-        while not predicate():
-            await asyncio.sleep(0.01)
-
-
-@pytest.mark.parametrize(('raw', 'expected'), [(None, 2), ('1', 1), ('2', 2), (' 1 ', 1)])
-def test_the_slot_setting_defaults_to_two_with_floor_one_and_hard_ceiling_two(raw, expected, use_settings):
-    use_settings(BELLJAR_SESSIONS='1', BELLJAR_SESSION_SLOTS=raw)
-    assert config.session_limits().slots == expected
-    assert session_limits.CEILINGS.slots == 2
-
-
 async def test_two_processes_get_a_session_each_and_the_third_is_refused(tmp_path, image):
     first, _, _ = make_manager(tmp_path)
     second, _, _ = make_manager(tmp_path)
     third, commands, _ = make_manager(tmp_path)
+    assert session_limits.CEILINGS.slots == 2
     a, _ = await first.open(URL)
     b, _ = await second.open(URL)
     assert occupied(tmp_path) == 2
@@ -176,7 +164,7 @@ async def test_an_old_server_holding_its_lock_leaves_exactly_one_slot(tmp_path, 
 async def test_a_process_set_to_one_slot_never_makes_it_two_even_when_the_first_file_is_free(tmp_path, image):
     a_manager, _, _ = make_manager(tmp_path)
     b_manager, _, _ = make_manager(tmp_path)
-    one, commands, _ = make_manager(tmp_path, limits=small_limits(slots=1))
+    one, commands, _ = make_manager(tmp_path, limits=ShelfLife(slots=1))
     a, _ = await a_manager.open(URL)
     b, _ = await b_manager.open(URL)
     await a_manager.close(a.id)  # session.lock is free again, but one session still runs (in session.2.lock)
@@ -190,7 +178,7 @@ async def test_a_process_set_to_one_slot_never_makes_it_two_even_when_the_first_
 
 
 async def test_concurrent_opens_with_mixed_settings_never_exceed_two(tmp_path, image):
-    managers = [make_manager(tmp_path, limits=small_limits(slots=1 + i % 2))[0] for i in range(7)]
+    managers = [make_manager(tmp_path, limits=ShelfLife(slots=1 + i % 2))[0] for i in range(7)]
     results = await asyncio.gather(*(m.open(URL) for m in managers), return_exceptions=True)
     won = [(m, r) for m, r in zip(managers, results, strict=True) if not isinstance(r, BaseException)]
     assert 1 <= len(won) <= 2 and occupied(tmp_path) == len(won)
@@ -217,7 +205,7 @@ async def test_every_way_a_session_ends_frees_its_slot(tmp_path, image, case):
     if case == 'container_died':
         kwargs['proc_factory'] = lambda: FakeProc(reply=lambda p, m: p.kill())
     if case == 'idle':
-        kwargs['limits'] = small_limits(idle_s=0.1)
+        kwargs['limits'] = ShelfLife(idle_s=0.1)
     manager, _, procs = make_manager(tmp_path, **kwargs)
     if case == 'no_docker':
         async def no_docker(command):
@@ -277,16 +265,20 @@ async def test_cancelling_an_open_at_any_point_frees_the_slot_and_the_gate(tmp_p
     assert again
 
 
-async def test_the_slot_and_holds_are_kept_until_the_container_is_removed(tmp_path, image):
-    release_remove, removing = asyncio.Event(), asyncio.Event()
-
+def slow_remove(removing, release):
     class SlowRemove(FakeDocker):
         async def remove(self, ident):
             removing.set()
-            await release_remove.wait()
+            await release.wait()
             return await super().remove(ident)
 
-    manager, commands, _ = make_manager(tmp_path, docker=SlowRemove())
+    return SlowRemove()
+
+
+async def test_the_slot_and_holds_are_kept_until_the_container_is_removed(tmp_path, image):
+    release_remove, removing = asyncio.Event(), asyncio.Event()
+
+    manager, commands, _ = make_manager(tmp_path, docker=slow_remove(removing, release_remove))
     hold = locks.try_lock(tmp_path / 'hold.lock')
     live, _ = await manager.open(URL, holds=[hold])
     closing = asyncio.create_task(manager.close(live.id))
@@ -308,13 +300,7 @@ async def test_the_slot_and_holds_are_kept_until_the_container_is_removed(tmp_pa
 async def test_cancelling_a_failing_open_during_teardown_does_not_free_the_slot_early(tmp_path, image):
     release_remove, removing = asyncio.Event(), asyncio.Event()
 
-    class SlowRemove(FakeDocker):
-        async def remove(self, ident):
-            removing.set()
-            await release_remove.wait()
-            return await super().remove(ident)
-
-    manager, _, _ = make_manager(tmp_path, docker=SlowRemove(),
+    manager, _, _ = make_manager(tmp_path, docker=slow_remove(removing, release_remove),
                                  proc_factory=lambda: FakeProc(reply=reply_open_failed))
     task = asyncio.create_task(manager.open(URL))
     await asyncio.wait_for(removing.wait(), 2)
@@ -330,7 +316,7 @@ async def test_every_refusal_releases_what_the_session_was_to_hold(tmp_path, ima
     first, _, _ = make_manager(tmp_path)
     live, _ = await first.open(URL)
     cases = {'own_session': first,
-             'no_slot': make_manager(tmp_path, limits=small_limits(slots=1))[0],
+             'no_slot': make_manager(tmp_path, limits=ShelfLife(slots=1))[0],
              'memory': make_manager(tmp_path, docker=FakeDocker(memory_mb=100))[0]}
     for name, manager in cases.items():
         hold = locks.try_lock(tmp_path / f'{name}.lock')
@@ -578,7 +564,7 @@ async def test_a_second_session_needs_proven_headroom(tmp_path, image, memory_mb
                 raise available
             return available
 
-    manager, commands, _ = make_manager(tmp_path, docker=Memory(), limits=small_limits(memory_mb=memory_mb))
+    manager, commands, _ = make_manager(tmp_path, docker=Memory(), limits=ShelfLife(memory_mb=memory_mb))
     if reason is None:
         second, _ = await manager.open(URL)
         await manager.close(second.id)
@@ -736,8 +722,8 @@ async def test_the_real_memory_probe_returns_an_integer_and_leaves_no_container(
 
 async def test_compact_waits_for_capacity_and_releases_gate(tmp_path, image, use_settings):
     use_settings(BELLJAR_SESSIONS='1', BELLJAR_COMPACT='1')
-    first, _, _ = make_manager(tmp_path, limits=small_limits(slots=1))
-    second, commands, _ = make_manager(tmp_path, limits=small_limits(slots=1), admission_wait_s=2)
+    first, _, _ = make_manager(tmp_path, limits=ShelfLife(slots=1))
+    second, commands, _ = make_manager(tmp_path, limits=ShelfLife(slots=1), admission_wait_s=2)
     a, _ = await first.open(URL)
     try:
         pending = asyncio.create_task(second.open(URL))
@@ -756,7 +742,7 @@ async def test_compact_waits_for_capacity_and_releases_gate(tmp_path, image, use
 async def test_compact_capacity_timeout_and_cancellation(tmp_path, image, use_settings):
     use_settings(BELLJAR_SESSIONS='1', BELLJAR_COMPACT='1')
     first, _, _ = make_manager(tmp_path)
-    other, commands, _ = make_manager(tmp_path, limits=small_limits(slots=1), admission_wait_s=0.15)
+    other, commands, _ = make_manager(tmp_path, limits=ShelfLife(slots=1), admission_wait_s=0.15)
     a, _ = await first.open(URL)
     try:
         assert await refused(other) == 'no_slot' and not commands

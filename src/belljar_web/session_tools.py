@@ -46,7 +46,7 @@ from .handoff_remote import RemoteRuntime
 from .human_step import (
     AGENT_CODE_NOTE,
     CONNECT_CODE_MESSAGE,
-    HUMAN_STEP_BUSY_HINT,
+    HUMAN_STEP_BUSY_HINT,  # noqa: F401 - tests read it through this module
     HUMAN_STEP_HINTS,
     HUMAN_STEP_LIMIT,
     BusyBudget,
@@ -59,7 +59,6 @@ from .secret_requests import SecretRequests
 from .secret_scrub import SecretScrubber, scrub_snapshot
 from .session import (
     FrameTooLarge,
-    NeedsDecision,
     SessionBudgetExhausted,
     SessionBusy,
     SessionError,
@@ -68,8 +67,9 @@ from .session import (
     SessionNotFound,
     SessionOpenFailed,
     SessionUnavailable,
+    _is_int,
     default_hooks,
-    payment_connect_guard,
+    payment_connect_guard,  # noqa: F401 - tests read it through this module
 )
 from .session_limits import (
     ACTION_CAP_S,
@@ -90,7 +90,6 @@ from .session_output import (
 )
 from .snapshot import (
     Snapshot,
-    SnapshotError,
     SnapshotTracker,
     clean_text,
 )
@@ -123,10 +122,6 @@ class InvalidRequest(ValueError):
     """The batch failed schema validation. Nothing was executed; the message is fixed text."""
 
 
-def _is_int(value: object) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool)
-
-
 def _text(low: int, high: int):
     return lambda v: isinstance(v, str) and low <= len(v) <= high and "\x00" not in v
 
@@ -153,6 +148,8 @@ def _fill_fields_ok(value: object) -> bool:
 
 # (validator, json-schema fragment, default or REQUIRED)
 REQUIRED = object()
+_decision_id = (lambda v: isinstance(v, str) and _DECISION_ID.fullmatch(v) is not None,
+                {"type": "string", "pattern": "^d_[A-Za-z0-9_-]{16,32}$"})
 _ref = (lambda v: isinstance(v, str) and _REF.fullmatch(v) is not None,
         {"type": "string", "pattern": "^e[1-9][0-9]{0,8}$", "description": "Element ref from the snapshot, e.g. e41"})
 _bool = (lambda v: isinstance(v, bool), {"type": "boolean"})
@@ -185,8 +182,7 @@ ACTION_FIELDS: dict[str, dict[str, tuple]] = {
     "type_secret": {"ref": (*_ref, REQUIRED),
                     "secret_file": (_text(1, 4096), {"type": "string", "minLength": 1, "maxLength": 4096,
                                     "description": "Path returned by the host's secure secret request"}, REQUIRED),
-                    "decision_id": (lambda v: isinstance(v, str) and _DECISION_ID.fullmatch(v) is not None,
-                                    {"type": "string", "pattern": "^d_[A-Za-z0-9_-]{16,32}$"}, REQUIRED)},
+                    "decision_id": (*_decision_id, REQUIRED)},
 }
 
 
@@ -195,8 +191,7 @@ ACTION_FIELDS: dict[str, dict[str, tuple]] = {
 # A handoff is ALWAYS started from a decision the host issued for this page (a login form, a CAPTCHA, a Google sign-in link, a
 # step-up): the model cannot start one by itself, so the user never gets a link that nothing on the page asked for.
 HANDOFF_ACTION_FIELDS: dict[str, dict[str, tuple]] = {
-    "handoff": {"decision_id": (lambda v: isinstance(v, str) and _DECISION_ID.fullmatch(v) is not None,
-                                {"type": "string", "pattern": "^d_[A-Za-z0-9_-]{16,32}$",
+    "handoff": {"decision_id": (_decision_id[0], {**_decision_id[1],
                                  "description": "The decision_id of a needs_user_decision with handoff_available:true"}, REQUIRED)},
     "await_handoff": {"timeout_ms": (lambda v: _is_int(v) and 1000 <= v <= 45000,
                                      {"type": "integer", "minimum": 1000, "maximum": 45000}, 30000)},
@@ -206,8 +201,7 @@ HANDOFF_ACTION_FIELDS: dict[str, dict[str, tuple]] = {
 # Only with the native secret prompt on, macOS (addendum section 3): one more ACTION type, alone in its batch.
 SECRET_PROMPT_ACTION_FIELDS: dict[str, dict[str, tuple]] = {
     "ask_secret": {
-        "decision_id": (lambda v: isinstance(v, str) and _DECISION_ID.fullmatch(v) is not None,
-                        {"type": "string", "pattern": "^d_[A-Za-z0-9_-]{16,32}$",
+        "decision_id": (_decision_id[0], {**_decision_id[1],
                          "description": "The decision_id of a login or otp decision with secret_prompt_available:true"},
                         REQUIRED),
         "ref": (*_ref, REQUIRED),
@@ -770,7 +764,6 @@ class _HandoffRun:
     manager: Any
     engine: Any
     reason: str
-    origin: str | None
     pre: tuple                 # (document_id, url) of the page when it began
     blocked_state_changes: int = 0
     delivery: Any = None       # how the link travelled (an elicitation is completed when the handoff ends)
@@ -790,7 +783,6 @@ class _SecretPromptRun:
     decision_id: str
     ref: str
     origin: str
-    reason: str
     doc_id: int
     url: str
     prompt: Any
@@ -1601,13 +1593,17 @@ class SessionService:
             self._forget(session_id)
             return self._base("session_expired", session_id=session_id, reason="call_timeout")
         except asyncio.CancelledError:
-            try:
-                await asyncio.shield(live.transport.terminate("client_cancelled"))
-            finally:
-                self._forget(session_id)
+            await self._end_cancelled(live, session_id)
             raise
         finally:
             state.busy = False
+
+    async def _end_cancelled(self, live, session_id: str) -> None:
+        """The client gave up mid-call: end the session and forget everything. The caller re-raises."""
+        try:
+            await asyncio.shield(live.transport.terminate("client_cancelled"))
+        finally:
+            self._forget(session_id)
 
     async def act(self, session_id: str, actions: object, snapshot: object = "delta", ctx=None,
                   *, extract: Extract | None = None) -> dict:
@@ -1648,12 +1644,12 @@ class SessionService:
             if not prun.task.done():
                 if kinds == ["ask_secret"] and batch[0]["decision_id"] == prun.decision_id and batch[0]["ref"] == prun.ref:
                     return await self._run_exclusive(live, state, session_id,
-                                                     lambda: self._await_secret_prompt(live, state, prun, batch, started))
+                                                     lambda: self._await_secret_prompt(live, state, prun, started))
                 left = max(0, round(prun.ttl_s - (time.monotonic() - prun.started_at)))
                 return self._base("secret_prompt_active", session_id=session_id, remaining_s=left,
                                   request_code=state.request_code, results=self._handoff_results(batch, "skipped"))
             return await self._run_exclusive(live, state, session_id,
-                                             lambda: self._finish_secret_prompt(live, state, prun, batch, started))
+                                             lambda: self._finish_secret_prompt(live, state, prun, started))
         run = self._runs.get(session_id)
         if run is not None:
             if kinds == ["await_handoff"]:
@@ -1679,10 +1675,7 @@ class SessionService:
             except asyncio.CancelledError:
                 # The client gave up while the handoff started: the host no longer knows what the container is doing, and a
                 # listener may be up. Same answer as for a cancelled act: end the session, forget everything, re-raise (B1).
-                try:
-                    await asyncio.shield(live.transport.terminate("client_cancelled"))
-                finally:
-                    self._forget(session_id)
+                await self._end_cancelled(live, session_id)
                 raise
             finally:
                 state.busy = False
@@ -1714,10 +1707,7 @@ class SessionService:
             # no longer knows what the page looks like: end the session instead of continuing blind. A SECOND
             # cancellation during the protected terminate must still forget the secrets (the end listener
             # does it as well once the shielded terminate finishes).
-            try:
-                await asyncio.shield(live.transport.terminate("client_cancelled"))
-            finally:
-                self._forget(session_id)
+            await self._end_cancelled(live, session_id)
             raise
         finally:
             state.busy = False
@@ -2009,7 +1999,7 @@ class SessionService:
                 raise
             step.shown()  # a viewer can be reached from here on
             pre = (state.snapshot.document_id, state.snapshot.url)
-            run = _HandoffRun(manager=manager, engine=engine, reason=reason, origin=origin, pre=pre,
+            run = _HandoffRun(manager=manager, engine=engine, reason=reason, pre=pre,
                               blocked_state_changes=engine.blocked_state_changes, tunnel_mark=tunnel_mark)
             self._runs[live.id] = run
             run.step_guard = self._keep(asyncio.ensure_future(self._hold_human_step(run, step)))
@@ -2148,20 +2138,9 @@ class SessionService:
             # cross-site frame, where typing is not captured): the browser may be logged in now.
             state.secret_sent()
             state.login_mark = run.pre
-        try:
-            fresh = await live.snapshot()
-        except SessionBudgetExhausted as exc:
-            self._forget(live.id)
-            return self._base("budget_exhausted", session_id=live.id, budget=exc.kind, handoff=info, results=results)
-        except SessionExpired as exc:
-            self._forget(live.id)
-            return self._base("session_expired", session_id=live.id, reason=exc.reason, handoff=info, results=results)
-        except SessionError as exc:
-            # Not a session that ended by itself: a half-dead one must not stay behind as a zombie container holding the lock.
-            await self._terminate_quietly(live, "handoff_finalize_failed")
-            self._forget(live.id)
-            return self._base("unavailable", session_id=live.id, reason=getattr(exc, "reason", "session_ended"),
-                              handoff=info, results=results)
+        fresh, failed = await self._handoff_snapshot(live, handoff=info, results=results)
+        if failed is not None:
+            return failed
         # A human had the browser: nothing the agent knew of the page before may be diffed against or reused, what the user
         # typed on the page the handoff ended on stays out of every snapshot of it, and a sign-in makes the rest of the
         # session read-only even if it did not visibly complete (a cancelled or failed one included).
@@ -2185,21 +2164,9 @@ class SessionService:
         if not info["idp_rejected_browser"] and guards.detect_idp_rejection(
                 state.snapshot.title, plain_text(state.snapshot)):
             info["idp_rejected_browser"] = True
-        rendered = self._render(state, "full")
-        out = self._base(stop.status if stop else "ok", **self._session_fields(live, state, rendered))
-        out["snapshot"]["delta_fallback"] = "handoff"
-        out.update(results=results, stopped_reason=stop.reason if stop else None,
-                   decision=stop.decision if stop else None, handoff=info,
-                   guard_state={"login": state.login, "auth_mode": state.auth_mode,
-                                "payment_context": state.payment_context,
-                                # The container's own guard at the END of the handoff, as it is: never inferred from the
-                                # host's login state (S-M2, review M1). It arms one at the end of a login handoff.
-                                "commit_guard_armed": bool(summary.get("commit_guard_armed"))})
-        if stop and stop.status == "blocked":
-            out["reason"] = stop.reason
-        if stop:
-            out.update(stop.extra)
-        return out
+        # commit_guard_armed is the container's own guard at the END of the handoff, as it is: never inferred from the
+        # host's login state (S-M2, review M1). It arms one at the end of a login handoff.
+        return self._handoff_result(live, state, stop, summary, name_blocked=True, results=results, handoff=info)
 
     async def _finalize_payment(self, live, state: _State, run: _HandoffRun, result, info: dict, results: list) -> dict:
         """The end of a payment handoff (docs/design/payment-handoff.md, decisions D1-D3).
@@ -2230,21 +2197,9 @@ class SessionService:
             await self._terminate_quietly(live, closing)
             self._forget(live.id)
             return self._base("ok", session_id=live.id, handoff=info, payment=payment, results=results, session_closed=True)
-        try:
-            fresh = await live.snapshot()
-        except SessionBudgetExhausted as exc:
-            self._forget(live.id)
-            return self._base("budget_exhausted", session_id=live.id, budget=exc.kind, handoff=info, payment=payment,
-                              results=results)
-        except SessionExpired as exc:
-            self._forget(live.id)
-            return self._base("session_expired", session_id=live.id, reason=exc.reason, handoff=info, payment=payment,
-                              results=results)
-        except SessionError as exc:
-            await self._terminate_quietly(live, "handoff_finalize_failed")
-            self._forget(live.id)
-            return self._base("unavailable", session_id=live.id, reason=getattr(exc, "reason", "session_ended"),
-                              handoff=info, payment=payment, results=results)
+        fresh, failed = await self._handoff_snapshot(live, handoff=info, payment=payment, results=results)
+        if failed is not None:
+            return failed
         state.adopt(fresh["snapshot"])
         try:
             self._check_location(live, state)
@@ -2261,16 +2216,40 @@ class SessionService:
             self._post_snapshot_checks(live, state, granted=set(), last=True)
         except _Stop as exc:
             stop = exc
+        # commit_guard_armed is the container's word: did it arm a guard at the handback (a full one for a payment handoff)?
+        # Not "read-only": every later ACT runs under the full guard anyway, but between the handback and the next act only
+        # a guard the container armed stops the page's own POSTs.
+        return self._handoff_result(live, state, stop, result.summary or {}, results=results, handoff=info, payment=payment)
+
+    async def _handoff_snapshot(self, live, **blocks) -> tuple[dict | None, dict | None]:
+        """The first snapshot after a handoff: (frame, None), or (None, the result that ends the call)."""
+        try:
+            return await live.snapshot(), None
+        except SessionBudgetExhausted as exc:
+            self._forget(live.id)
+            return None, self._base("budget_exhausted", session_id=live.id, budget=exc.kind, **blocks)
+        except SessionExpired as exc:
+            self._forget(live.id)
+            return None, self._base("session_expired", session_id=live.id, reason=exc.reason, **blocks)
+        except SessionError as exc:
+            # Not a session that ended by itself: a half-dead one must not stay behind as a zombie container holding the lock.
+            await self._terminate_quietly(live, "handoff_finalize_failed")
+            self._forget(live.id)
+            return None, self._base("unavailable", session_id=live.id, reason=getattr(exc, "reason", "session_ended"),
+                                    **blocks)
+
+    def _handoff_result(self, live, state: _State, stop: _Stop | None, summary: dict, *, results: list,
+                        name_blocked: bool = False, **blocks) -> dict:
+        """The full-snapshot result that ends a handoff. ``name_blocked``: a blocked stop also says why in ``reason``."""
         rendered = self._render(state, "full")
         out = self._base(stop.status if stop else "ok", **self._session_fields(live, state, rendered))
         out["snapshot"]["delta_fallback"] = "handoff"
         out.update(results=results, stopped_reason=stop.reason if stop else None, decision=stop.decision if stop else None,
-                   handoff=info, payment=payment,
-                   guard_state={"login": state.login, "auth_mode": state.auth_mode, "payment_context": state.payment_context,
-                                # The container's word: did it arm a guard at the handback (a full one for a payment handoff)?
-                                # Not "read-only": every later ACT runs under the full guard anyway, but between the handback
-                                # and the next act only a guard the container armed stops the page's own POSTs.
-                                "commit_guard_armed": bool((result.summary or {}).get("commit_guard_armed"))})
+                   **blocks, guard_state={"login": state.login, "auth_mode": state.auth_mode,
+                                          "payment_context": state.payment_context,
+                                          "commit_guard_armed": bool(summary.get("commit_guard_armed"))})
+        if name_blocked and stop and stop.status == "blocked":
+            out["reason"] = stop.reason
         if stop:
             out.update(stop.extra)
         return out
@@ -2401,7 +2380,7 @@ class SessionService:
         step.shown()
         task = asyncio.create_task(prompt.wait())
         prun = _SecretPromptRun(
-            decision_id=decision_id, ref=ref, origin=origin, reason=grant.reason,
+            decision_id=decision_id, ref=ref, origin=origin,
             doc_id=state.snapshot.document_id, url=state.snapshot.url,
             prompt=prompt, task=task, started_at=time.monotonic(), ttl_s=ttl,
         )
@@ -2414,18 +2393,18 @@ class SessionService:
             self._forget(live.id)
             return self._base("session_expired", session_id=live.id, reason=self._ended_reason(live.id))
         self._prompt_runs[live.id] = prun
-        return await self._await_secret_prompt(live, state, prun, batch, started)
+        return await self._await_secret_prompt(live, state, prun, started)
 
-    async def _await_secret_prompt(self, live, state: _State, prun: _SecretPromptRun, batch: list[dict], started: float) -> dict:
+    async def _await_secret_prompt(self, live, state: _State, prun: _SecretPromptRun, started: float) -> dict:
         wait_for = min(self._prompt_wait_s, prun.ttl_s)
         done, _ = await asyncio.wait({prun.task}, timeout=wait_for)
         if not done:
             left = max(0, round(prun.ttl_s - (time.monotonic() - prun.started_at)))
             return self._base("secret_prompt_active", session_id=live.id, remaining_s=left,
                               request_code=state.request_code)
-        return await self._finish_secret_prompt(live, state, prun, batch, started)
+        return await self._finish_secret_prompt(live, state, prun, started)
 
-    async def _finish_secret_prompt(self, live, state: _State, prun: _SecretPromptRun, batch: list[dict], started: float) -> dict:
+    async def _finish_secret_prompt(self, live, state: _State, prun: _SecretPromptRun, started: float) -> dict:
         self._prompt_runs.pop(live.id, None)
         try:
             await live.end_handoff()
@@ -2488,9 +2467,7 @@ class SessionService:
                                              origin=origin)
             step = guards.evaluate_action(action, facts, state.page, grant=grant,
                                       auth_mode=state.forced_auth_mode)
-            if state.readonly_forced:  # the user signed in themselves: the agent types no secret after that
-                return secrets, retained, _Stop("action_failed", "action_failed", error_kind="secret_not_allowed"), index
-            if not step.ok:
+            if state.readonly_forced or not step.ok:  # the user signed in themselves: the agent types no secret after that
                 return secrets, retained, _Stop("action_failed", "action_failed", error_kind="secret_not_allowed"), index
             read, error = None, None
             if action["decision_id"] in self._unrecorded:
@@ -2766,8 +2743,6 @@ class SessionService:
                                     consent_click=step.consent_click,
                                     background_ok=post_guard and not step.commit_guard and (
                                         public_navigation or guards.background_post_eligible(frame_action, facts)))
-        except NeedsDecision as exc:  # a classify_fn hook, not used by default
-            raise _Stop("needs_user_decision", exc.decision.get("reason", "unverified_control"), exc.decision) from None
         except SessionBusy:
             raise _Stop("session_busy", None) from None
         frame_action.pop("secret_b64", None)
@@ -3214,23 +3189,3 @@ def register_session_tools(mcp, service: SessionService | None = None) -> None:
     @session_tool(annotations=annotations, description=CLOSE_DESCRIPTION)
     async def browse_close(session_id: str) -> dict:
         return await bounded(svc().close(session_id))
-
-
-__all__ = [
-    "CONTENT_POLICY",
-    "HUMAN_STEP_BUSY_HINT",
-    "HUMAN_STEP_HINTS",
-    "SNAPSHOT_SCHEMA",
-    "InvalidRequest",
-    "SessionService",
-    "SnapshotError",
-    "actions_json_schema",
-    "get_service",
-    "make_hooks",
-    "payment_connect_guard",
-    "register_session_tools",
-    "reset_service",
-    "secrets_enabled",
-    "session_lifespan",
-    "validate_actions",
-]
