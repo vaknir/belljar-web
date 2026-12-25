@@ -257,6 +257,15 @@ jobs:
           package-manager-cache: false
       - run: npm ci --ignore-scripts
       - run: uv sync --frozen
+      # The render sandbox test needs the RetireJS feed: without one the security gate refuses to render.
+      - name: Fetch the RetireJS feed (state/retire-feed.json)
+        run: |
+          for attempt in 1 2 3; do
+            uv run --frozen python scripts/update-feeds.py retire && exit 0
+            sleep $((attempt * 5))
+          done
+          echo "::error::could not fetch the RetireJS feed"
+          exit 1
       # state/ is git-ignored, so a fresh checkout has no pinned images. The repo's own scripts create them, in
       # the same order as the README: setup-render.sh pulls the Playwright base and records it in
       # state/render-base.txt, then builds the legacy render image; setup-online.sh reuses that pinned base,
