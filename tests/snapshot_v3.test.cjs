@@ -368,6 +368,19 @@ test('what a frame inside the overlay holds is marked with it: inlined same-site
   assert.deepEqual(snapshot.nodes.map(n => [n.id, !!n.ov]), [['e1', false], ['t2', true], ['e3', true], ['t4', true]]);
 });
 
+test('an overlay that holds only a frame is still reported, so no node is marked without one', () => {
+  const tree = dom([el('main', {box: [0, 0, 1200, 900], paint: 1}, el('button', {box: [10, 10, 100, 30], paint: 2})),
+    el('div', {box: [0, 0, 1200, 900], style: {position: 'fixed'}, paint: 40}),
+    el('div', {attrs: {role: 'dialog', 'aria-modal': 'true'}, box: [300, 200, 600, 400], paint: 50},
+      el('iframe', {box: [310, 240, 300, 100], paint: 51}))]);
+  const {snapshot, paths} = v2snap([['e1', 'button', '0.0']]);
+  snapshot.frames.push({index: 1, origin: 'https://shop.example', same_site: true, document_id: 2});
+  snapshot.nodes.push({id: 'e3', tag: 'input', role: 'textbox', name: 'Email', depth: 0, frame: 1});
+  const layout = v3.annotate(snapshot, paths, tree, {nodes: []}, {framePaths: new Map([[1, '2.0']])});
+  assert.equal(layout.overlay.role, 'dialog');
+  assert.deepEqual(snapshot.nodes.map(n => [n.id, !!n.ov]), [['e1', false], ['e3', true]]);
+});
+
 test('pagination carries only the grouped table referenced by a unique aria-controls id', () => {
   for (const duplicate of [false, true]) {
     const rows = [0,1,2].map(i => el('tr', {box:[0, 30*i, 100, 24]},

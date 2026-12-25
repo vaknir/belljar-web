@@ -744,8 +744,10 @@ function createDescriber(V) {
       try { control = labelControlOf.call(el); } catch { control = null; }
       if (control && control !== el) {
         const inner = describe(control, {depth: 0});
-        node.label_control = {tag: inner.tag, role: inner.role, name: inner.name || '', label: inner.label || '', input_type: inner.input_type || '',
-          autocomplete: inner.autocomplete || '', form: inner.form, form_action: inner.form_action || '', submit: !!inner.submit,
+        // The host rejects the whole snapshot when one of these strings is over 300 characters, and a long consent label is ordinary.
+        const short = value => String(value || '').slice(0, 300);
+        node.label_control = {tag: inner.tag, role: inner.role, name: short(inner.name), label: short(inner.label), input_type: short(inner.input_type),
+          autocomplete: short(inner.autocomplete), form: inner.form, form_action: short(inner.form_action), submit: !!inner.submit,
           name_matches_payment: !!inner.name_matches_payment, name_matches_otp: !!inner.name_matches_otp, name_fused: !!inner.name_fused,
           // The control's OWN words (its value / text / title), which a label can hide: a button named "Continue" by its label is still
           // a "Place order" button if that is what it says itself, visible or not.

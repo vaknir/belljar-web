@@ -604,10 +604,10 @@ function annotate(snapshot, paths, dom, ax, {redact = value => value, framePaths
     snapshot.nodes.forEach((node, index) => {
       if (drop.has(index)) return;
       const path = node.frame_host ? markerPaths.get(node.id) : node.frame !== 0 ? framePaths.get(node.frame) : undefined;
-      if (typeof path === 'string' && within(path)) node.ov = true;
+      if (typeof path === 'string' && within(path)) {node.ov = true; inside++;}
     });
+    // A node marked `ov` without an overlay makes the host reject the snapshot, so a frame's content counts too.
     if (inside) overlayOut = {role: overlay.kind, name: String(redact(String(overlay.name))).slice(0, 200)};
-    else for (const {index} of joined) delete snapshot.nodes[index].ov;
   }
   // 3. Cards & semantic tables.
   const domOfIndex = new Map(joined.map(({index, i}) => [index, i]));

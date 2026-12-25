@@ -5,6 +5,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- Fixed: a clickable label for a checkbox or radio button with more than 300 characters of text no longer ends the browsing session.
+- Fixed: with the v3 snapshot, a dialog that holds only an embedded frame no longer ends the browsing session.
+
 ## [1.6.0] - 2026-12-22
 
 - Links are complete or marked as left out. A page view shows `href_omitted` for a long address instead of cutting it. Use `browse_extract` with `refs`, `records` or `fields=["links"]` for the full address. Links to the same site now keep their `#` part.

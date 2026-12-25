@@ -439,6 +439,16 @@ test('W2: describe() hands the host the control of a <label> (or says it could n
   assert.equal(free.label_unresolved, undefined);
 });
 
+test('a long consent label keeps every control string within what the host accepts', () => {
+  const dom = fakeDom();
+  const box = new dom.FElement('button', {'aria-label': 'I agree to the terms. '.repeat(30)});
+  const label = new dom.FLabel('label', {for: 'consent'}, 'I agree');
+  label._control = box;
+  const control = dom.D.describe(label, {depth: 0}).label_control;
+  assert.equal(control.name.length, 300);
+  for (const value of Object.values(control)) if (typeof value === 'string') assert.ok(value.length <= 300, value);
+});
+
 
 test('round 4: describe() reports what an element SAYS besides its name (visible text, title, shadow-root text) and the words of a read-only / non-editable field', () => {
   const dom = fakeDom();
