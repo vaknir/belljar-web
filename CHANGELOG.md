@@ -12,7 +12,12 @@ All notable changes to this project are documented here. The format follows
 - Removed: `build-release.py --sign`, the unused `classify_fn` session hook, and support for custom handoff engines that send `jpeg_b64` instead of `jpeg`.
 - Removed: `scripts/verify-installed-browser.py`, and other code nothing called.
 
-## [1.6.0] - 2026-12-22
+## [1.6.1] - 2026-12-25
+
+- Updated the pinned `libc6` and `libc-bin` security fix in both browser images to `2.39-0ubuntu8.14`, so they build again.
+- First published release with the 1.6.0 changes below.
+
+## [1.6.0] - 2026-12-22 (not published)
 
 - Links are complete or marked as left out. A page view shows `href_omitted` for a long address instead of cutting it. Use `browse_extract` with `refs`, `records` or `fields=["links"]` for the full address. Links to the same site now keep their `#` part.
 - Read tables built from ARIA grid blocks, including grids with layout wrappers. A header is only used when it stands above its column.
