@@ -32,7 +32,7 @@ from fastmcp import Context
 from fastmcp.server.lifespan import lifespan
 from pydantic import Field, WithJsonSchema
 
-from . import config, guards, locks, secret_file, secret_prompt, tool_synth
+from . import config, guards, locks, online, secret_file, secret_prompt, tool_synth
 from . import packs as site_packs
 from .connections import ConnectionError, connection_site
 from .desktop_login import DISCONNECTING_HINT, REVOCATION_POLL_S, Connections
@@ -2882,15 +2882,23 @@ def reset_service(service: SessionService | None = None) -> None:
 async def session_lifespan(server):
     """FastMCP 4.2 ``@lifespan`` (fastmcp/server/lifespan.py): sweep orphaned session containers when
     the MCP starts and close the live session and sweep again when it exits. A sibling MCP's live
-    session is never touched (SessionManager.sweep checks the owner pid and age)."""
+    session is never touched (SessionManager.sweep checks the owner pid and age).
+
+    The first sweep runs beside the server, not before it: a Docker daemon that does not answer would hold up
+    `initialize` until the client gives up. Opening a session sweeps again before it starts a container."""
     service = get_service()
-    await service.manager.sweep()
-    if service.connections is not None:
-        await service.connections.start()
+    online.pinned_image()  # a malformed pin still stops the start, as when the sweep ran first
+    sweeping = asyncio.create_task(service.manager.sweep())
     try:
+        if service.connections is not None:
+            await service.connections.start()
         yield {}
     finally:
-        await service.aclose()
+        sweeping.cancel()
+        try:
+            await asyncio.wait({sweeping})
+        finally:
+            await service.aclose()
 
 
 def open_description(limits=None, *, connections: bool = False) -> str:
