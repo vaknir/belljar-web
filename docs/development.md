@@ -78,6 +78,21 @@ because some tests count containers. A skipped test or an empty partition fails 
 New Docker tests should request the `docker_required` fixture directly or through a shared fixture.
 Use `pytestmark = pytest.mark.usefixtures('docker_required')` for an entire module.
 
+**What to run when.** Match the run to the change, above all when several coding agents or checkouts share one machine:
+
+| Moment | Run | Cost on an 11-core laptop |
+|---|---|---|
+| While editing | the test files that cover the change, e.g. `uv run pytest -q tests/test_guards.py`; for a failure, `uv run pytest -q --lf` | seconds |
+| `sandbox/*.cjs` changed | `node --test tests/<file>.test.cjs` for that module | seconds |
+| Once, before pushing | the whole offline suite, lint and all node tests | about 2.5 minutes, 100 s of CPU and 1 GB of memory |
+| Once, before pushing, if `sandbox/`, `package*.json` or a Dockerfile changed | the Docker tests, or leave them to CI, which runs them on four separate machines | 10 minutes or more, and up to 2 GB per browser container |
+
+Do not repeat a full run to look at its output again: write it to a file (`uv run pytest -q > /tmp/belljar-tests.log 2>&1`)
+and read that. Run one Docker suite, security evaluation (`python -m evals.security`) or image build at a time per machine.
+They share one Docker VM, whose memory is the first thing to run out, and a second suite slows both down and can fail
+tests that count containers. An agent given one part of a change should run only the tests for that part; whoever
+combines the parts does the full run.
+
 **Rebuilding the image.** After any change under `sandbox/`, or to `package.json`, run `sh scripts/setup-online.sh`. A new
 `.cjs` file must also be added to the `COPY` line of `sandbox/Dockerfile.online` (CI checks it).
 
