@@ -40,7 +40,7 @@
 #                    `--config osv-scanner.toml` to the scan command.
 #   dependency-review  add the GHSA to `allow-ghsas` with a comment.
 #   trivy            create .trivyignore.yaml with `vulnerabilities: - id: CVE-..., expired_at: 2027-01-31T00:00:00Z,
-#                    statement: why`, then pass it as `trivyignores:` to both trivy steps of the job.
+#                    statement: why`, then pass it as `trivyignores:` to every trivy step of the job.
 #   gitleaks         add ONE precise [[allowlists]] entry (file + exact value + rule) to .github/gitleaks.toml.
 name: Security
 
@@ -290,16 +290,14 @@ jobs:
           category: gitleaks
 
   trivy-image:
-    name: Trivy image (${{ matrix.image }})
+    name: Trivy image (online and render)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
       contents: read
       security-events: write
-    strategy:
-      fail-fast: false
-      matrix:
-        image: [online, render]   # belljar-sandbox:online (session mode) and belljar-sandbox:render (legacy renderer)
+    # Both images in one job: belljar-sandbox:online (session mode) and belljar-sandbox:render (legacy renderer). They
+    # share their base and most layers, so a job for each would pull, build and unpack the same 2 GB twice.
     # The base image is a Playwright image pinned by digest. A vulnerability in the base's OS packages, or in the
     # npm/Node bundled with it, is fixed by BUMPING THE BASE, not by a code change: move the tag in
     # scripts/setup-render.sh, the digest in both Dockerfiles, and playwright/patchright in package.json together.
@@ -317,11 +315,24 @@ jobs:
       # flags Azure SAS tokens inside Microsoft's own npm cache in the base image, and secrets in this repository are
       # covered by gitleaks. `version` is set explicitly (newer than the action's default) and is NOT updated by
       # Dependabot: bump it by hand with the action.
-      - name: Gate on fixable HIGH and CRITICAL findings
+      - name: Gate on fixable HIGH and CRITICAL findings (online)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           version: v0.76.2
-          image-ref: belljar-sandbox:${{ matrix.image }}
+          image-ref: belljar-sandbox:online
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          format: table
+          exit-code: "1"
+      # Also when the gate above failed, so that one run reports both images. That failure still fails the job.
+      - name: Gate on fixable HIGH and CRITICAL findings (render)
+        if: ${{ !cancelled() }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          skip-setup-trivy: true
+          cache: false
+          image-ref: belljar-sandbox:render
           scanners: vuln
           severity: HIGH,CRITICAL
           ignore-unfixed: true
@@ -329,26 +340,46 @@ jobs:
           exit-code: "1"
       # The report lists EVERYTHING at HIGH or CRITICAL for the Security tab and never fails. It runs when the gate
       # failed too. Every setting that differs from the gate's is written out, so none can carry over from that step.
-      - name: Scan, report as SARIF
+      - name: Scan, report as SARIF (online)
         if: ${{ !cancelled() }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           skip-setup-trivy: true
           cache: false
-          image-ref: belljar-sandbox:${{ matrix.image }}
+          image-ref: belljar-sandbox:online
           scanners: vuln
           severity: HIGH,CRITICAL
           ignore-unfixed: false
           limit-severities-for-sarif: true
           format: sarif
-          output: trivy-image-${{ matrix.image }}.sarif
+          output: trivy-image-online.sarif
           exit-code: "0"
-      - name: Upload SARIF to the Security tab
-        if: ${{ !cancelled() && hashFiles(format('trivy-image-{0}.sarif', matrix.image)) != '' && github.event.repository.private != true && github.repository_visibility != 'private' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+      - name: Scan, report as SARIF (render)
+        if: ${{ !cancelled() }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          skip-setup-trivy: true
+          cache: false
+          image-ref: belljar-sandbox:render
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: false
+          limit-severities-for-sarif: true
+          format: sarif
+          output: trivy-image-render.sarif
+          exit-code: "0"
+      - name: Upload SARIF to the Security tab (online)
+        if: ${{ !cancelled() && hashFiles('trivy-image-online.sarif') != '' && github.event.repository.private != true && github.repository_visibility != 'private' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
         with:
-          sarif_file: trivy-image-${{ matrix.image }}.sarif
-          category: trivy-image-${{ matrix.image }}
+          sarif_file: trivy-image-online.sarif
+          category: trivy-image-online
+      - name: Upload SARIF to the Security tab (render)
+        if: ${{ !cancelled() && hashFiles('trivy-image-render.sarif') != '' && github.event.repository.private != true && github.repository_visibility != 'private' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        with:
+          sarif_file: trivy-image-render.sarif
+          category: trivy-image-render
 
   trivy-config:
     name: Trivy config (Dockerfiles)
