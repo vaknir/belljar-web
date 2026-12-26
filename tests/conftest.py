@@ -6,6 +6,7 @@ real paths anyway (a code path that stopped going through the two seams). The ho
 subprocess tests pass explicit paths.
 """
 
+import itertools
 import os
 import pwd
 import sys
@@ -163,10 +164,25 @@ def no_native_handoff(monkeypatch):
     monkeypatch.setattr(session_tools, 'native_handoff_enabled', lambda: False)
 
 
+@pytest.fixture(scope='session')
+def default_locks(tmp_path_factory):
+    """A new directory path for each test. `mktemp` numbers a directory by listing all its siblings, so calling it for
+    every test costs more the more tests there are; here it runs once and a counter does the numbering."""
+    root = tmp_path_factory.mktemp('default-locks')
+    numbers = itertools.count()
+
+    def fresh():
+        path = root / str(next(numbers))
+        path.mkdir(mode=0o700)
+        return path
+
+    return fresh
+
+
 @pytest.fixture(autouse=True)
-def isolated_lock_paths(tmp_path_factory, monkeypatch):
+def isolated_lock_paths(default_locks, monkeypatch):
     """Where a `SessionManager()` or `Connections()` built without explicit paths puts its locks."""
-    base = tmp_path_factory.mktemp('default-locks')
+    base = default_locks()
     monkeypatch.setattr(locks, 'user_lock_dir', lambda: base / 'user' / 'locks', raising=False)
     monkeypatch.setattr(session, 'LEGACY_LOCK_PATH', base / 'checkout' / 'state' / 'session.lock', raising=False)
     del _touched[:]
