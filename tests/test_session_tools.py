@@ -971,6 +971,7 @@ async def test_lifespan_sweeps_on_start_and_shuts_down_on_exit(monkeypatch):
     session_tools.reset_service(service)
     try:
         async with session_tools.session_lifespan(server.mcp):
+            await asyncio.sleep(0)  # the sweep runs beside the server: a stuck Docker must not hold up its start
             assert calls == ['sweep']
         assert calls == ['sweep', 'shutdown']
     finally:
