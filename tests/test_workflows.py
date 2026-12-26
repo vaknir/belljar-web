@@ -248,6 +248,7 @@ def test_routine_update_limits():
     for item in updates:
         assert item['schedule']['interval'] == 'monthly'
         assert item['open-pull-requests-limit'] == 1
+        assert item['rebase-strategy'] == 'disabled'  # each automatic rebase would run every workflow again
         assert any(
             group.get('applies-to', 'version-updates') == 'version-updates' and group.get('patterns') == ['*']
             for group in item['groups'].values()
