@@ -94,7 +94,8 @@ def uploads(job):
 def test_no_gate_runs_after_an_upload_and_every_upload_is_skipped_only_on_a_private_repository(name):
     job = SECURITY[name]
     for index in uploads(job):
-        assert index == len(job['steps']) - 1, 'the upload is the last step: no scan or gate can depend on it'
+        assert set(range(index, len(job['steps']))) <= set(uploads(job)), \
+            'only uploads follow an upload: no scan or gate can depend on it'
         condition = job['steps'][index]['if']
         assert NOT_PRIVATE in condition and '!cancelled()' in condition and 'hashFiles(' in condition, condition
         assert 'github.event.pull_request.head.repo.full_name == github.repository' in condition, 'forks'
@@ -123,9 +124,27 @@ def test_the_visibility_condition_is_written_one_way_everywhere():
                 assert NOT_PRIVATE in line, (path.name, line)
 
 
+def test_both_images_are_gated_then_reported_and_the_second_gate_does_not_depend_on_the_first():
+    scans = [s for s in SECURITY['trivy-image']['steps'] if 'trivy-action@' in s.get('uses', '')]
+    assert [(s['with']['image-ref'], s['with']['exit-code']) for s in scans] == [
+        ('belljar-sandbox:online', '1'), ('belljar-sandbox:render', '1'),
+        ('belljar-sandbox:online', '0'), ('belljar-sandbox:render', '0')]
+    first, second, *reports = scans
+    assert second['if'] == '${{ !cancelled() }}' and second['with']['skip-setup-trivy'] is True
+    same = {'scanners', 'severity', 'ignore-unfixed', 'format', 'exit-code'}
+    assert {k: first['with'][k] for k in same} == {k: second['with'][k] for k in same}
+    assert not {'output', 'limit-severities-for-sarif'} & set(second['with'])
+    sent = [s['with'] for s in SECURITY['trivy-image']['steps'] if 'upload-sarif@' in s.get('uses', '')]
+    for image, report, upload in zip(('online', 'render'), reports, sent, strict=True):
+        assert report['with']['output'] == upload['sarif_file'] == f'trivy-image-{image}.sarif'
+        assert upload['category'] == f'trivy-image-{image}'
+        assert report['with']['ignore-unfixed'] is False
+
+
 @pytest.mark.parametrize('name', ['trivy-image', 'trivy-config'])
 def test_the_trivy_gate_runs_first_installs_trivy_itself_and_cannot_be_softened_by_the_report(name):
-    gate, report = [s for s in SECURITY[name]['steps'] if 'trivy-action@' in s.get('uses', '')]
+    scans = [s for s in SECURITY[name]['steps'] if 'trivy-action@' in s.get('uses', '')]
+    gate, report = scans[0], scans[len(scans) // 2]
     assert gate['with']['exit-code'] == '1' and gate['with']['format'] == 'table' and 'if' not in gate
     assert gate['with']['version'] == 'v0.76.2' and 'skip-setup-trivy' not in gate['with']
     assert not {'output', 'limit-severities-for-sarif'} & set(gate['with'])
