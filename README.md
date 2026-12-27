@@ -12,8 +12,9 @@ Belljar blocks requests to private network addresses.
 
 | Ask your agent to… | How Belljar does it |
 |---|---|
-| Read an article | `fetch` returns Markdown, including content loaded by JavaScript. Use `render=false` for static HTML. |
-| Find a passage or follow a reference | In compact mode, use `fetch` with `find` or `links`. Reuse the snapshot for follow-up questions. |
+| Read an article or find a passage | Start with `research(url)` or `research(url, query="phrase")`. Reuse the snapshot for follow-up questions. |
+| Check a page that needs JavaScript | Use `fetch(url, render=true)` in Optimized or Advanced. Reader only reads static HTML and omits the render option. |
+| Compare listings and cite prices | Open a read-only session and [check each price against its own card or row](docs/tools.md#example-task). |
 | Find relevant pages | `web_search` uses an optional local SearXNG instance. |
 | Compare results after applying filters | `browse_open` starts a session, `browse_act` clicks or fills in fields, and `browse_close` ends it. |
 

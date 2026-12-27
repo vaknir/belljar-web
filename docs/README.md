@@ -5,6 +5,7 @@ Start with the [quick start](../README.md#quick-start) or [watch the demo](https
 | What do you want to do? | Guide |
 |---|---|
 | Set up a client, update or uninstall | [Installation](install.md) |
+| Compare listings and cite each price | [Example task](tools.md#example-task) |
 | Read a page or try your first session | [Tools and examples](tools.md) |
 | Understand what Belljar can block and where it can fail | [Security and known limits](security-model.md) |
 | Check the token comparison | [Benchmarks](benchmarks.md) |
