@@ -107,10 +107,11 @@ async function waitReady(page, network, budgetMs, inflight = () => false) {
   delete network.controls_ms;
   network.ready_early = false;
   let timer;
-  const timeout = new Promise(resolve => { timer = setTimeout(() => resolve(null), budgetMs); });
+  const timeout = new Promise(resolve => { timer = setTimeout(() => resolve('expired'), budgetMs); });
   try {
     while (Date.now() < end) {
       const state = await Promise.race([page.evaluate(sample).catch(() => null), timeout]);
+      if (state === 'expired') break;  // no reading: network idle alone must not count as finished
       const now = Date.now();
       if (state?.readable) network.readable_ms ??= now - start;
       const key = state?.readable && !state.busy ? state.controls : '';

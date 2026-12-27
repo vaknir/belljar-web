@@ -94,6 +94,13 @@ test('changing content cannot win over a busy indicator', async () => {
   assert.equal(stats.ready_early,false);
 });
 
+test('a probe that outlives the budget reports the limit even when the network is idle', async () => {
+  const stats = {};
+  await waitReady({waitForLoadState:async()=>{},evaluate:()=>new Promise(()=>{})},stats,50);
+  assert.equal(stats.wait_limit_reached,true);
+  assert.equal(stats.ready_early,false);
+});
+
 test('distinct stable result labels allow provisional reading with a busy background', async () => {
   const stats = {};
   await waitReady({waitForLoadState:async()=>{},evaluate:async()=>({
