@@ -151,8 +151,6 @@ async def test_a_handoff_that_never_starts_frees_the_human_step(harness, tmp_pat
     async with handoff_service(harness, opened=CAPTCHA_PAGE) as (service, _, opened):
         sid = opened['session_id']
 
-        from belljar_web import session_tools
-
         class Broken(session_tools.HandoffManager):
             async def start(self):
                 raise session_tools.HandoffError('listener_failed')
@@ -748,7 +746,7 @@ def test_concurrent_processes_do_not_corrupt_the_vault_or_the_key(tmp_path):
             writer.kill()
     sites = {entry['site'] for entry in vault_at(tmp_path).list()}
     assert {f'site{i}.example' for i in range(6)} <= sites
-    assert not list((tmp_path / 'vault').glob('.connection-*')), 'no temporary files are left'
+    assert not list((tmp_path / 'vault').glob('tmp*')), 'no temporary files are left'
 
 
 def test_a_use_hold_ends_with_its_process(tmp_path):

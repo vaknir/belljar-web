@@ -33,7 +33,7 @@ import re
 import stat
 import tomllib
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from html import escape
 from urllib.parse import urlsplit
 
@@ -245,8 +245,7 @@ def _parse_argument(name: str, raw: object, required: bool, where: str) -> Argum
     if minimum is not None and maximum is not None and minimum > maximum:
         raise PackError(f"{where}: argument {name}: minimum is above maximum")
     argument = Argument(name=name, type=kind, required=required, description=description,
-                        min_length=min_length if kind == "string" else 0,
-                        max_length=max_length if kind == "string" else MAX_ARGUMENT_CHARS,
+                        min_length=min_length, max_length=max_length,
                         minimum=minimum, maximum=maximum)
     enum = raw.get("enum", [])
     if not isinstance(enum, list) or len(enum) > 32 or (("enum" in raw) and not enum):
@@ -257,10 +256,10 @@ def _parse_argument(name: str, raw: object, required: bool, where: str) -> Argum
         raise PackError(f"{where}: argument {name}: an enum member does not fit its type") from exc
     if len(set(members)) != len(members):
         raise PackError(f"{where}: argument {name}: duplicate enum member")
-    argument = Argument(**{**argument.__dict__, "enum": members})
+    argument = replace(argument, enum=members)
     if "default" in raw:
         try:
-            argument = Argument(**{**argument.__dict__, "default": argument.check(raw["default"])})
+            argument = replace(argument, default=argument.check(raw["default"]))
         except PackArgumentError as exc:
             raise PackError(f"{where}: argument {name}: the default does not satisfy its own schema") from exc
     return argument
@@ -554,8 +553,6 @@ class PackRegistry:
 
     def __init__(self, tools: tuple[PackToolSpec, ...] = ()):
         self._tools = {tool.name: tool for tool in tools}
-        if len(self._tools) != len(tools):
-            raise PackError("two tools have the same name")
 
     def __len__(self) -> int:
         return len(self._tools)
@@ -571,12 +568,9 @@ class PackRegistry:
 def directory_problem(directory: str) -> str | None:
     """Why ``directory`` cannot hold site packs, or None. Packs steer the agent's browser, so only the operator may be
     able to change them: the directory is theirs and nobody else can write to it. The path is never in the message."""
-    try:
-        info = os.stat(directory)
-    except OSError:
+    if not os.path.isdir(directory):
         return "must be an existing directory."
-    if not stat.S_ISDIR(info.st_mode):
-        return "must be an existing directory."
+    info = os.stat(directory)
     if not os.access(directory, os.R_OK | os.X_OK):
         return "must be readable by this user."
     if not _operators(info) or info.st_mode & 0o022:

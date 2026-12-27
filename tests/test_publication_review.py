@@ -91,20 +91,11 @@ def test_h2_long_lists_and_tables_are_linear(head, unit, tail):
     '<table><tbody><tr><td>1</td></tr></tbody><tbody><tr><td>2</td></tr></tbody></table>',
     '<table><caption>c</caption><tbody><tr><td colspan="3">1</td></tr></tbody></table>',
     '<table><tr><td>a<table><tr><td>inner</td></tr></table></td></tr></table>',
-])
-def test_h2_tables_read_as_markdownify_writes_them(html):
-    from markdownify import MarkdownConverter
-
-    options = {'heading_style': 'ATX', 'escape_misc': True}
-    assert analysis._EvidenceMarkdown(**options).convert(html) == MarkdownConverter(**options).convert(html)
-
-
-@pytest.mark.parametrize('html', [
     '<ol><li>a</li><li>b<br>more</li><li></li><li>c</li></ol>', '<ol start="7"><li>a</li><li>b</li></ol>',
     '<ol><li>a<ol><li>x</li><li>y</li></ol></li><li>b</li></ol>', '<ol start="x"><li>a</li> text <li>b</li></ol>',
     '<ul><li>a</li><li>b</li></ul>',
 ])
-def test_h2_numbered_lists_read_as_markdownify_writes_them(html):
+def test_h2_tables_and_lists_read_as_markdownify_writes_them(html):
     from markdownify import MarkdownConverter
 
     options = {'heading_style': 'ATX', 'escape_misc': True}

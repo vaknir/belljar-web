@@ -33,11 +33,14 @@ NAV_ROUTES = {
 
 
 @asynccontextmanager
-async def opened(tmp_path, monkeypatch, url, *, hosts=('example.com', 'www.example.com'), routes=NAV_ROUTES):
+async def opened(tmp_path, monkeypatch, url, *, hosts=('example.com', 'www.example.com'), routes=NAV_ROUTES,
+                 compact=False, **open_kwargs):
     use_fixtures(monkeypatch, routes, hosts=hosts)
     svc = make_service(tmp_path)
     svc.navigate_flag = True
-    result = await svc.open(url)
+    if compact:
+        svc.compact = True
+    result = await svc.open(url, **open_kwargs)
     assert result['status'] == 'ok', result
     try:
         yield svc, result
@@ -126,21 +129,15 @@ async def test_a_same_site_redirect_chain_is_followed(tmp_path, monkeypatch):
 
 
 async def test_observation_drops_automatic_post_but_keeps_reading(tmp_path, monkeypatch):
-    use_fixtures(monkeypatch, NAV_ROUTES, hosts=('example.com', 'www.example.com'))
-    svc = make_service(tmp_path)
-    svc.navigate_flag = True
-    opened_page = await svc.open('https://example.com/fx/home', read_only=True)
-    sid = opened_page['session_id']
-    try:
-        assert opened_page['read_only']
+    async with opened(tmp_path, monkeypatch, 'https://example.com/fx/home', read_only=True) as (svc, first):
+        sid = first['session_id']
+        assert first['read_only']
         result = await svc.act(sid, [{'type': 'navigate', 'url': 'https://example.com/fx/n1load'}], snapshot='full')
         await asyncio.sleep(1.5)
         checked = await svc.act(sid, [{'type': 'wait_for_text', 'text': 'hits:', 'timeout_ms': 3000}], snapshot='full')
         assert result['status'] == checked['status'] == 'ok'
         assert checked['network']['research_posts_blocked'] >= 1
         assert 'POST /fx/buy' not in hits_line(result) + hits_line(checked)
-    finally:
-        await svc.close(sid)
 
 
 @pytest.mark.parametrize('observe', [True, False])
@@ -151,13 +148,10 @@ async def test_expand_label_only_in_interactive_session(tmp_path, monkeypatch, o
 
     routes = {'/fx/details': page(
         '<button type="button" onclick="this.textContent=\'Description \'.repeat(22)+\'Limited edition\'">Details</button>')}
-    use_fixtures(monkeypatch, routes)
-    svc = make_service(tmp_path)
-    svc.navigate_flag = svc.compact = True
-    opened_page = await svc.open('https://example.com/fx/details', read_only=observe, extract=Extract(fields=['buttons']))
-    sid = opened_page['session_id']
-    try:
-        ref = re.search(r'\[(e\d+)\]', opened_page['snapshot']['text']).group(1)
+    async with opened(tmp_path, monkeypatch, 'https://example.com/fx/details', hosts=('example.com',), routes=routes,
+                      compact=True, read_only=observe, extract=Extract(fields=['buttons'])) as (svc, first):
+        sid = first['session_id']
+        ref = re.search(r'\[(e\d+)\]', first['snapshot']['text']).group(1)
         result = await svc.act(sid, [{'type': 'click', 'ref': ref}], extract=Extract(fields=['text']))
         if observe:
             assert result['reason'] == 'research_read_only'
@@ -168,8 +162,6 @@ async def test_expand_label_only_in_interactive_session(tmp_path, monkeypatch, o
         details = await svc.extract(sid, Extract(fields=['buttons'], refs=refs, any_of=['limited', 'available']))
         assert 'Limited edition' in details['snapshot']['text']
         assert details['step'] == result['step']
-    finally:
-        await svc.close(sid)
 
 
 @pytest.mark.parametrize("initial", [False, True])
@@ -178,13 +170,10 @@ async def test_observation_refuses_background_frame_without_stopping(tmp_path, m
               '/fx/reading': page('<h1>Results</h1><iframe name="stats"></iframe>'
                                   '<form target="stats" action="https://example.org/fx/pixel" method="post"></form>'
                                   '<script>document.forms[0].submit()</script>' + HITS_JS)}
-    use_fixtures(monkeypatch, routes, hosts=('example.com', 'example.org'))
-    svc = make_service(tmp_path)
-    svc.navigate_flag = True
     url = 'https://example.com/fx/reading'
-    result = await svc.open(url if initial else 'https://example.com/fx/home', read_only=True)
-    sid = result['session_id']
-    try:
+    async with opened(tmp_path, monkeypatch, url if initial else 'https://example.com/fx/home',
+                      hosts=('example.com', 'example.org'), routes=routes, read_only=True) as (svc, result):
+        sid = result['session_id']
         if not initial:
             result = await svc.act(sid, [{'type': 'navigate', 'url': url}], snapshot='full')
         assert result['status'] == 'ok', result
@@ -192,5 +181,3 @@ async def test_observation_refuses_background_frame_without_stopping(tmp_path, m
         after = await svc.act(sid, [{'type': 'navigate', 'url': 'https://example.com/fx/home'}], snapshot='full')
         assert after['status'] == 'ok'
         assert 'hits:' in hits_line(after) and 'POST /fx/pixel' not in hits_line(after)
-    finally:
-        await svc.close(sid)

@@ -21,7 +21,6 @@ import math
 import os
 import secrets
 import stat
-import tempfile
 import time
 from pathlib import Path
 
@@ -29,6 +28,7 @@ from cryptography.fernet import Fernet, InvalidToken
 
 from . import guards
 from .locks import NotPrivate, brief_lock, private_dir, try_lock
+from .runtime import atomic
 
 MAX_BYTES = 64_000
 RETENTION_S = 7 * 86400
@@ -102,18 +102,9 @@ def _read(path, limit=128_000):
 
 def _write_private(path, data):
     """Atomic and 0600: a concurrent reader sees the old file or the new one, never a part of either."""
-    fd, temp = tempfile.mkstemp(dir=path.parent, prefix='.connection-')
-    try:
-        with os.fdopen(fd, 'wb') as f:
-            f.write(data)
-            f.flush()
-            os.fsync(f.fileno())
-        if path.is_symlink():
-            raise ConnectionError()
-        os.replace(temp, path)
-    finally:
-        if os.path.exists(temp):
-            os.unlink(temp)
+    if path.is_symlink():
+        raise ConnectionError()
+    atomic(path, data)
 
 
 class ConnectionStore:

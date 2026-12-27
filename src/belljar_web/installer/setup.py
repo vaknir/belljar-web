@@ -154,8 +154,6 @@ def search():
 def run(local_image=None, *, skip_feed=False, with_search=False, reader=False, dns=None):
     from ..guards import PslUnavailable, load_psl
 
-    if reader and (local_image or with_search):
-        raise ValueError("Reader setup cannot use a Docker image or local search")
     required = ("node", "npm") if reader else ("docker", "node", "npm")
     for executable in required:
         if not shutil.which(executable):

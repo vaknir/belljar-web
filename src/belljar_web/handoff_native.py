@@ -179,8 +179,6 @@ class NativeHandoffDelivery:
                 return
             self._cancelling = True
             await _call(self._on_cancel())
-        except asyncio.CancelledError:
-            raise
         except Exception:  # noqa: BLE001 - native UI failures become a fixed cancellation, never error detail
             if not self._finished:
                 self._cancelling = True
@@ -194,14 +192,13 @@ class NativeHandoffDelivery:
         self._finished = True
 
     def kill(self) -> None:
-        kill = getattr(self._prompt, "kill", None)
-        if kill is not None:
-            kill()
+        if self._prompt is not None:
+            self._prompt.kill()
 
     async def ensure_closed(self) -> None:
         """Returns only once no dialog of this delivery can be on screen."""
         if self._prompt is not None:
-            await getattr(self._prompt, "ensure_closed", self._prompt.close)()
+            await self._prompt.ensure_closed()
 
     async def finish(self) -> None:
         """Withdraw a prompt that outlived the handoff."""

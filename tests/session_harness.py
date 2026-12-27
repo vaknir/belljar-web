@@ -17,7 +17,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import stat
 
 import pytest
 
@@ -141,11 +140,6 @@ def docker_sync(*args):
     import subprocess
 
     return subprocess.run(['docker', *args], capture_output=True, text=True, check=False)
-
-
-def is_private(path) -> bool:
-    return stat.S_IMODE(os.stat(path).st_mode) & 0o077 == 0
-
 
 
 def swap_before_resolve(js: str) -> str:

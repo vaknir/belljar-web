@@ -145,10 +145,8 @@ async def test_the_link_rules_apply_after_a_sign_in(harness):
     """Check 4: judged as a nameless link on the current page, so a risky account path is refused once signed in."""
     service, container, opened = await opened_with_navigate(harness)
     sid = opened['session_id']
-    state = service._states[sid]
-    state.login = guards.LOGIN_COMPLETE
-    state.adopt(state.snapshot, transition=False)
-    assert state.readonly
+    signed_in(service, sid)
+    assert service._states[sid].readonly
     risky = await service.act(sid, navigate('https://shop.example/account/delete'))
     assert risky['status'] == 'needs_user_decision', risky
     assert container.acts() == []

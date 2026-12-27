@@ -10,7 +10,6 @@ import asyncio
 import contextlib
 import copy
 
-import pytest
 from session_harness import ViewerClient
 
 from belljar_web import guards, session_limits
@@ -57,16 +56,29 @@ def manifest():
 
 
 @contextlib.asynccontextmanager
-async def signed_in(harness, *, reason='login', opened=LOGIN_PAGE, after=ACCOUNT, packs=True):
+async def signed_in(harness, *, reason='login', opened=LOGIN_PAGE, after=ACCOUNT):
     """A handoff of `reason` that the user finishes in the viewer, ending on `after`."""
     async with handoff_service(harness, opened=opened) as (service, container, first):
-        if packs:
-            service.packs = PackRegistry(parse_manifest(manifest(), 'shop'))
+        service.packs = PackRegistry(parse_manifest(manifest(), 'shop'))
         sid = first['session_id']
         container.after_handoff = after
         started = await begin(service, sid, reason_action(service, sid, reason))
         end = await finish_with_viewer(service, sid, started)
         yield service, container, sid, end
+
+
+async def finish_in_viewer(service, sid, started):
+    """The user finishes in the viewer; returns once the handoff is over, before any tool call has read it."""
+    viewer = await ViewerClient(started['handoff']['url']).open()
+    try:
+        assert await viewer.wait_active()
+        await viewer.done()
+    finally:
+        await viewer.close()
+    for _ in range(100):
+        if service._runs[sid].manager.finished:
+            break
+        await asyncio.sleep(0.05)
 
 
 def act_types(container):
@@ -111,17 +123,7 @@ async def test_the_first_pack_call_after_the_end_reads_the_handoff_and_does_not_
         sid = opened['session_id']
         container.after_handoff = ACCOUNT
         started = await begin(service, sid, reason_action(service, sid, 'login'))
-        viewer = await ViewerClient(started['handoff']['url']).open()
-        try:
-            assert await viewer.wait_active()
-            await viewer.done()
-        finally:
-            await viewer.close()
-        run = service._runs[sid]
-        for _ in range(100):
-            if run.manager.finished:
-                break
-            await asyncio.sleep(0.05)
+        await finish_in_viewer(service, sid, started)
         end = await service.pack_call(sid, 'shop.read_trips', {})
         assert end['handoff']['outcome'] == 'done' and end['pack_skipped'] == 'handoff_ended'
         assert end['pack_tool'] == 'shop.read_trips' and end['results'] == []
@@ -334,16 +336,7 @@ async def test_pack_calls_around_a_handoff_are_sealed_and_keep_their_trusted_met
             during = sealing.assert_clean('browse_pack_call', await sealing.call(
                 'browse_pack_call', {'session_id': sid, 'pack_tool': 'shop.read_trips', 'arguments': {}}))
             assert during['status'] == 'handoff_active' and 'snapshot' not in during
-            viewer = await ViewerClient(started['handoff']['url']).open()
-            try:
-                assert await viewer.wait_active()
-                await viewer.done()
-            finally:
-                await viewer.close()
-            for _ in range(100):
-                if service._runs[sid].manager.finished:
-                    break
-                await asyncio.sleep(0.05)
+            await finish_in_viewer(service, sid, started)
             end = sealing.assert_clean('browse_pack_call', await sealing.call(
                 'browse_pack_call', {'session_id': sid, 'pack_tool': 'shop.read_trips', 'arguments': {}}))
             read = sealing.assert_clean('browse_pack_call', await sealing.call(
@@ -358,8 +351,7 @@ async def test_pack_calls_around_a_handoff_are_sealed_and_keep_their_trusted_met
     assert read['status'] == 'ok' and 'My trips' in read['extracted']['items'][0]['name']
 
 
-@pytest.mark.parametrize('reason', sorted({'login', 'otp', 'sso'}))
-def test_the_sign_in_reasons_are_exactly_login_otp_and_sso(reason):
+def test_the_sign_in_reasons_are_exactly_login_otp_and_sso():
     from belljar_web.session_tools import AUTH_HANDOFF_REASONS
 
-    assert reason in AUTH_HANDOFF_REASONS and 'captcha' not in AUTH_HANDOFF_REASONS
+    assert AUTH_HANDOFF_REASONS == {'login', 'otp', 'sso'}

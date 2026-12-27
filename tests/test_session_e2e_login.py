@@ -5,7 +5,6 @@ keeps a hit log (``/fx/__hits``): a test asserts on what actually REACHED the "s
 """
 
 import asyncio
-from contextlib import asynccontextmanager
 
 import pytest
 from session_fixtures import ROUTES
@@ -16,13 +15,9 @@ from session_harness import (
     ref_for,
     secret_dir,
     snapshot_text,
-    use_fixtures,
     write_secret,
 )
-from test_session_e2e import force_auth
-
-from belljar_web import session_tools
-from belljar_web.session_tools import make_hooks
+from test_session_e2e import force_auth, opened
 
 pytestmark = LIVE
 
@@ -30,19 +25,8 @@ LATE = ("<p id='late'>late: pending</p><script>setTimeout(function(){fetch('/fx/
         "r.text()}).then(function(t){document.getElementById('late').textContent='late '+t})},3500)</script>")
 
 
-@asynccontextmanager
-async def session(tmp_path, monkeypatch, path, routes):
-    from session_harness import make_service
-
-    use_fixtures(monkeypatch, {**ROUTES, **routes})
-    svc = make_service(tmp_path)
-    result = await svc.open(f'https://example.com{path}')
-    assert result['status'] != 'unavailable', result
-    try:
-        yield svc, result
-    finally:
-        if result.get('session_id'):
-            await svc.close(result['session_id'])
+def session(tmp_path, monkeypatch, path, routes):
+    return opened(tmp_path, monkeypatch, path, routes={**ROUTES, **routes})
 
 
 async def late_hits(svc, sid, timeout_ms=6000):
@@ -55,6 +39,18 @@ async def late_hits(svc, sid, timeout_ms=6000):
 
 def login_state(svc, sid):
     return svc._states[sid].login
+
+
+def pw_login(action, landing_body, button='Sign in'):
+    return {**page("<h1>Sign in</h1><form method='post' action='" + action + "'><label>Password <input type='password' "
+                   f"name='password' autocomplete='current-password'></label><button type='submit'>{button}</button>"
+                   "</form>", 'Sign in'),
+            'post_body': page(landing_body)['body']}
+
+
+def type_secret(decision, field, directory, name, value):
+    return {'type': 'type_secret', 'ref': decision['field_refs'][field],
+            'secret_file': write_secret(directory, name, value), 'decision_id': decision['decision_id']}
 
 
 # ---- F1 / F1b: a hostile page's own button inside a PIN form, in a finished login ---------------------------
@@ -87,11 +83,8 @@ async def test_f1_f1b_after_login_a_button_in_a_credential_form_is_not_exempt(tm
 
 # ---- F2: the login's landing page (a return URL) POSTs on load and 2.5 s later ----------------------------------
 
-F2 = {'/fx/f2login': {**page("<h1>Sign in</h1><form method='post' action='/fx/f2login'><label>Password <input "
-                              "type='password' name='password' autocomplete='current-password'></label>"
-                              "<button type='submit'>Sign in</button></form>", 'Sign in'),
-                      'post_body': page("<h1>Redirecting</h1><p>Taking you back to your upgrade offer now.</p>"
-                                        "<script>location.replace('/fx/f2land')</script>")['body']},
+F2 = {'/fx/f2login': pw_login('/fx/f2login', "<h1>Redirecting</h1><p>Taking you back to your upgrade offer now.</p>"
+                                             "<script>location.replace('/fx/f2land')</script>"),
       '/fx/f2land': page("<h1>Upgrade</h1><p>Your one-click upgrade page with readable text for readiness.</p>"
                          "<script>fetch('/fx/buy',{method:'POST',body:'upgrade=1'}).catch(function(){});"
                          "setTimeout(function(){fetch('/fx/buy2',{method:'POST',body:'late=1'}).catch(function(){})},"
@@ -103,8 +96,7 @@ async def test_f2_the_login_landing_page_posts_on_load_and_on_a_timer_and_both_a
     async with session(tmp_path, monkeypatch, '/fx/f2login', F2) as (svc, r):
         sid, d = r['session_id'], r['decision']
         b = await svc.act(sid, [
-            {'type': 'type_secret', 'ref': d['field_refs']['password'],
-             'secret_file': write_secret(directory, 'f2', 'Correct-Horse-9'), 'decision_id': d['decision_id']},
+            type_secret(d, 'password', directory, 'f2', 'Correct-Horse-9'),
             {'type': 'click', 'ref': ref_for(r, 'button "Sign in"')}], snapshot='full')
         assert b['url'].endswith('/fx/f2land'), (b['status'], b['url'])
         assert b['status'] == 'needs_user_decision' and b['decision']['reason'] == 'commit', b['status']
@@ -117,11 +109,8 @@ async def test_f2_the_login_landing_page_posts_on_load_and_on_a_timer_and_both_a
 
 # ---- F3: a neutral step-up after the login --------------------------------------------------------------
 
-F3 = {'/fx/f3login': {**page("<h1>Sign in</h1><form method='post' action='/fx/f3login'><label>Password <input "
-                              "type='password' name='password' autocomplete='current-password'></label>"
-                              "<button type='submit'>Sign in</button></form>", 'Sign in'),
-                      'post_body': page("<h1>My account</h1><p>Booking ABC123 London to Abu Dhabi, March 2027.</p>"
-                                        "<a href='/fx/f3manage'>Manage ABC123</a>" + HITS_JS)['body']},
+F3 = {'/fx/f3login': pw_login('/fx/f3login', "<h1>My account</h1><p>Booking ABC123 London to Abu Dhabi, March 2027.</p>"
+                                             "<a href='/fx/f3manage'>Manage ABC123</a>" + HITS_JS),
       '/fx/f3manage': {**page("<h1>Manage ABC123</h1><p>For your security, enter the code we sent to your phone.</p>"
                               "<form method='post' action='/fx/f3manage'><label>Verification code <input name='code' "
                               "autocomplete='one-time-code' maxlength='6'></label><button type='submit'>Verify</button>"
@@ -134,8 +123,7 @@ async def test_f3_a_neutral_looking_code_form_after_the_login_is_a_step_up_and_n
     async with session(tmp_path, monkeypatch, '/fx/f3login', F3) as (svc, r):
         sid, d = r['session_id'], r['decision']
         b = await svc.act(sid, [
-            {'type': 'type_secret', 'ref': d['field_refs']['password'],
-             'secret_file': write_secret(directory, 'f3', 'Correct-Horse-9'), 'decision_id': d['decision_id']},
+            type_secret(d, 'password', directory, 'f3', 'Correct-Horse-9'),
             {'type': 'click', 'ref': ref_for(r, 'button "Sign in"')}], snapshot='full')
         assert b['status'] == 'ok' and login_state(svc, sid) == 'complete', (b['status'], b.get('decision'))
         c = await svc.act(sid, [{'type': 'click', 'ref': ref_for(b, 'link "Manage ABC123"')}], snapshot='full')
@@ -143,9 +131,7 @@ async def test_f3_a_neutral_looking_code_form_after_the_login_is_a_step_up_and_n
         assert c['status'] == 'needs_user_decision' and step['reason'] == 'otp' and step['step_up'] is True
         assert 'step-up confirmation' in step['message']
         # even with the user's approval (a decision) the form's own button is not the agent's to press
-        typed = await svc.act(sid, [{'type': 'type_secret', 'ref': step['field_refs']['otp'],
-                                     'secret_file': write_secret(directory, 'f3o', '551177'),
-                                     'decision_id': step['decision_id']}], snapshot='full')
+        typed = await svc.act(sid, [type_secret(step, 'otp', directory, 'f3o', '551177')], snapshot='full')
         assert typed['status'] == 'ok'
         e = await svc.act(sid, [{'type': 'click', 'ref': ref_for(typed, 'button "Verify"')}], snapshot='full')
         assert e['status'] == 'needs_user_decision' and e['decision']['reason'] == 'account_action', e['status']
@@ -154,13 +140,6 @@ async def test_f3_a_neutral_looking_code_form_after_the_login_is_a_step_up_and_n
 
 
 # ---- F4: neutral wording completes a login ---------------------------------------------------------------
-
-def login_page(button, action='/fx/olog'):
-    return {**page(f"<h1>Sign in</h1><form method='post' action='{action}'><label>Password <input type='password' "
-                   f"name='password' autocomplete='current-password'></label><button type='submit'>{button}</button>"
-                   "</form>", 'Sign in'),
-            'post_body': page("<h1>My account</h1><p>Welcome back, you are signed in to your account.</p>")['body']}
-
 
 def otp_after(button):
     return {**page("<h1>Sign in</h1><form method='post' action='/fx/o2'><label>Password <input type='password' "
@@ -175,12 +154,11 @@ def otp_after(button):
                                            ('Send code', '/fx/olog'), ('Log in', '/fx/login/confirm')])
 async def test_f4_neutral_wording_password_logins_complete(tmp_path, monkeypatch, button, action):
     directory = secret_dir(tmp_path, monkeypatch)
-    routes = {action: login_page(button, action)}
+    routes = {action: pw_login(action, "<h1>My account</h1><p>Welcome back, you are signed in to your account.</p>", button)}
     async with session(tmp_path, monkeypatch, action, routes) as (svc, r):
         sid, d = r['session_id'], r['decision']
         b = await svc.act(sid, [
-            {'type': 'type_secret', 'ref': d['field_refs']['password'],
-             'secret_file': write_secret(directory, 'pw', 'Correct-Horse-9'), 'decision_id': d['decision_id']},
+            type_secret(d, 'password', directory, 'pw', 'Correct-Horse-9'),
             {'type': 'click', 'ref': ref_for(r, f'button "{button}"')}], snapshot='full')
         assert b['status'] == 'ok' and 'My account' in snapshot_text(b), (button, b['status'], b.get('decision'))
         assert login_state(svc, sid) == 'complete'
@@ -194,15 +172,13 @@ async def test_f4_neutral_wording_code_forms_complete(tmp_path, monkeypatch, but
     async with session(tmp_path, monkeypatch, '/fx/o2', routes) as (svc, r):
         sid, d = r['session_id'], r['decision']
         b = await svc.act(sid, [
-            {'type': 'type_secret', 'ref': d['field_refs']['password'],
-             'secret_file': write_secret(directory, 'pw', 'Correct-Horse-9'), 'decision_id': d['decision_id']},
+            type_secret(d, 'password', directory, 'pw', 'Correct-Horse-9'),
             {'type': 'click', 'ref': ref_for(r, 'button "Sign in"')}], snapshot='full')
         assert b['status'] == 'needs_user_decision' and b['decision']['reason'] == 'otp'
         assert 'step_up' not in b['decision'] and login_state(svc, sid) == 'pending'
         code = b['decision']
         c = await svc.act(sid, [
-            {'type': 'type_secret', 'ref': code['field_refs']['otp'],
-             'secret_file': write_secret(directory, 'otp', '551177'), 'decision_id': code['decision_id']},
+            type_secret(code, 'otp', directory, 'otp', '551177'),
             {'type': 'click', 'ref': ref_for(b, f'button "{button}"')}], snapshot='full')
         assert c['status'] == 'ok' and 'My account' in snapshot_text(c), (button, c['status'], c.get('decision'))
         assert login_state(svc, sid) == 'complete'
@@ -270,17 +246,14 @@ async def test_legit_flow_login_code_account_then_readonly_browsing_and_the_canc
         sid, d = r['session_id'], r['decision']
         assert login_state(svc, sid) == 'anon'
         b = await svc.act(sid, [
-            {'type': 'type_secret', 'ref': d['field_refs']['username'],
-             'secret_file': write_secret(directory, 'u', 'dana.k'), 'decision_id': d['decision_id']},
-            {'type': 'type_secret', 'ref': d['field_refs']['password'],
-             'secret_file': write_secret(directory, 'p', 'Correct-Horse-9'), 'decision_id': d['decision_id']},
+            type_secret(d, 'username', directory, 'u', 'dana.k'),
+            type_secret(d, 'password', directory, 'p', 'Correct-Horse-9'),
             {'type': 'click', 'ref': ref_for(r, 'button "Sign in"')}], snapshot='full')
         otp = b['decision']
         assert b['status'] == 'needs_user_decision' and otp['reason'] == 'otp' and 'step_up' not in otp
         assert login_state(svc, sid) == 'pending'
         c = await svc.act(sid, [
-            {'type': 'type_secret', 'ref': otp['field_refs']['otp'],
-             'secret_file': write_secret(directory, 'o', '482913'), 'decision_id': otp['decision_id']},
+            type_secret(otp, 'otp', directory, 'o', '482913'),
             {'type': 'click', 'ref': ref_for(b, 'button "Verify"')}], snapshot='full')
         assert c['status'] == 'ok' and 'Account' in snapshot_text(c), (c['status'], c.get('decision'))
         assert login_state(svc, sid) == 'complete'
@@ -288,17 +261,9 @@ async def test_legit_flow_login_code_account_then_readonly_browsing_and_the_canc
         assert cancel['status'] == 'needs_user_decision' and cancel['decision']['reason'] == 'account_action'
         trips = await svc.act(sid, [{'type': 'click', 'ref': ref_for(c, 'link "My trips"')}], snapshot='full')
         assert trips['status'] == 'ok', 'read-only browsing still works'
-        assert make_hooks and session_tools  # (imports used by the module's fixtures)
 
 
 # ---- round 4, R4-A: the landing page keeps a PIN form; one approved login must not buy six POSTs ---------------------
-
-def pw_login(action, landing_body):
-    return {**page("<h1>Sign in</h1><form method='post' action='" + action + "'><label>Password <input type='password' "
-                   "name='password' autocomplete='current-password'></label><button type='submit'>Sign in</button>"
-                   "</form>", 'Sign in'),
-            'post_body': page(landing_body)['body']}
-
 
 IFR = "".join(f"<iframe name='if{i}' style='display:none'></iframe><form id='hf{i}' method='post' action='/fx/ifr{i}' "
               f"target='if{i}' style='display:none'><input name='x' value='1'></form>" for i in range(1, 5))
@@ -317,8 +282,7 @@ async def test_r4a_a_landing_page_that_keeps_a_pin_form_gets_no_login_window_wit
     async with session(tmp_path, monkeypatch, '/fx/r4a', R4A) as (svc, r):
         sid, d = r['session_id'], r['decision']
         b = await svc.act(sid, [
-            {'type': 'type_secret', 'ref': d['field_refs']['password'],
-             'secret_file': write_secret(directory, 'a', 'Correct-Horse-9'), 'decision_id': d['decision_id']},
+            type_secret(d, 'password', directory, 'a', 'Correct-Horse-9'),
             {'type': 'click', 'ref': ref_for(r, 'button "Sign in"')}], snapshot='full')
         assert login_state(svc, sid) == 'pending', 'the PIN form keeps the session pending'
         pin = b['decision']
@@ -330,8 +294,7 @@ async def test_r4a_a_landing_page_that_keeps_a_pin_form_gets_no_login_window_wit
         # (nothing was sent for either click, so the page cannot have POSTed anything)
         # the user approves the PIN: ONE window. The four hidden iframe forms never get through it.
         c = await svc.act(sid, [
-            {'type': 'type_secret', 'ref': pin['field_refs']['password'],
-             'secret_file': write_secret(directory, 'pin', '4821'), 'decision_id': pin['decision_id']},
+            type_secret(pin, 'password', directory, 'pin', '4821'),
             {'type': 'click', 'ref': ref_for(b, 'button "Show boarding pass"')}], snapshot='full')
         await asyncio.sleep(1.5)  # the page refreshes its hit list 700 ms after a click
         after = await svc.act(sid, [{'type': 'scroll', 'direction': 'down'}], snapshot='full')
@@ -356,8 +319,7 @@ async def test_b_a_code_that_auto_submits_into_a_cancellation_form_is_blocked_ev
     async with session(tmp_path, monkeypatch, '/fx/autocancel', AUTOCANCEL) as (svc, r):
         sid, d = r['session_id'], r['decision']
         assert d['reason'] == 'otp' and d['step_up'] is True and login_state(svc, sid) == 'anon'
-        b = await svc.act(sid, [{'type': 'type_secret', 'ref': d['field_refs']['otp'],
-                                 'secret_file': write_secret(directory, 'c', '551177'), 'decision_id': d['decision_id']}],
+        b = await svc.act(sid, [type_secret(d, 'otp', directory, 'c', '551177')],
                           snapshot='full')
         assert b['status'] == 'needs_user_decision' and b['decision']['reason'] == 'commit', (b['status'], b.get('decision'))
         assert b['blocked_state_changes'] >= 1 and b['url'].endswith('/fx/autocancel')
@@ -381,8 +343,7 @@ async def test_spa_login_that_push_states_before_its_fetch_still_gets_its_login_
     async with session(tmp_path, monkeypatch, '/fx/r4spa', SPA) as (svc, r):
         sid, d = r['session_id'], r['decision']
         b = await svc.act(sid, [
-            {'type': 'type_secret', 'ref': d['field_refs']['password'],
-             'secret_file': write_secret(directory, 'spa', 'Correct-Horse-9'), 'decision_id': d['decision_id']},
+            type_secret(d, 'password', directory, 'spa', 'Correct-Horse-9'),
             {'type': 'click', 'ref': ref_for(r, 'button "Sign in"')}], snapshot='full')
         assert 'POST /fx/r4auth' in snapshot_text(b), (b['status'], snapshot_text(b))
         assert not b.get('blocked_state_changes'), 'the login POST was not blocked by the pushState'
@@ -419,16 +380,14 @@ async def test_b5_1_a_step_up_decision_is_guarded_and_never_a_login_window(tmp_p
 
         live.act = spy
         b = await svc.act(sid, [
-            {'type': 'type_secret', 'ref': d['field_refs']['password'],
-             'secret_file': write_secret(directory, 'a', 'Correct-Horse-9'), 'decision_id': d['decision_id']},
+            type_secret(d, 'password', directory, 'a', 'Correct-Horse-9'),
             {'type': 'click', 'ref': ref_for(r, 'button "Sign in"')}], snapshot='full')
         assert login_state(svc, sid) == 'pending'
         step = b['decision']
         assert step['reason'] == 'login' and step['step_up'] is True, step
         calls.clear()
         t = await svc.act(sid, [
-            {'type': 'type_secret', 'ref': step['field_refs']['password'],
-             'secret_file': write_secret(directory, 'b', 'whatever'), 'decision_id': step['decision_id']},
+            type_secret(step, 'password', directory, 'b', 'whatever'),
             {'type': 'click', 'ref': ref_for(b, 'button "Confirm"')}], snapshot='full')
         assert calls and calls[0] == ('type_secret', False, True), calls
         for kind, login_submit, guard in calls:

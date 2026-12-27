@@ -47,7 +47,7 @@ async def test_topic_and_supporting_fact_do_not_lose_their_offsets(monkeypatch):
     doc = ('Monthly fee: 20\n' + 'a'*5000 + '\n## Household plans\n' +
            'b'*310 + '\nMonthly fee: 30\n' + 'c'*1900)
     token = reader.remember(fixtures.URL, {'status': 'ok', 'markdown': doc})
-    result = reader.passages(fixtures.URL, token, ['Household plans', 'Monthly fee'])
+    result = reader.passage_data(*reader.passage_inputs(fixtures.URL, token, ['Household plans', 'Monthly fee']))
     assert 'Monthly fee: 30' in result['markdown'] and 'Monthly fee: 20' not in result['markdown']
     assert result['term_offsets'][1][0] == doc.index('Monthly fee: 30')
 
@@ -56,7 +56,7 @@ async def test_related_context_cannot_claim_a_literal_match(monkeypatch):
     monkeypatch.setattr(reader, '_pages', OrderedDict())
     doc = 'x'*4000 + '\ntransform(*values*)\n:   Convert the arguments to an array.\n'
     token = reader.remember(fixtures.URL, {'status': 'ok', 'markdown': doc})
-    result = reader.passages(fixtures.URL, token, ['transform(values)'])
+    result = reader.passage_data(*reader.passage_inputs(fixtures.URL, token, ['transform(values)']))
     assert not result['found'] and result['term_offsets'] == [[]]
     assert 'Convert the arguments' in result['markdown'] and result['match_note']
 

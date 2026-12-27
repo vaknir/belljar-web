@@ -5,7 +5,6 @@ import copy
 import json
 import os
 import pickle
-import stat
 import time
 import traceback
 
@@ -118,7 +117,7 @@ def test_unlink_failure_is_reported_not_fatal(sdir, monkeypatch):
 def test_unset_or_empty_dir_is_not_configured(tmp_path, use_settings):
     path = make(os.path.realpath(tmp_path))
     assert code_of(path) == "not_configured"
-    use_settings(**{sf.SECRET_DIR_ENV: ""})
+    use_settings(BELLJAR_SECRET_DIR="")
     assert code_of(path) == "not_configured"
     assert os.path.exists(path)
 
@@ -191,7 +190,7 @@ def test_symlink_dir(sdir, tmp_path, use_settings):
     link = os.path.join(os.path.realpath(tmp_path), "linkdir")
     os.symlink(sdir, link)
     make(sdir)
-    use_settings(**{sf.SECRET_DIR_ENV: link})
+    use_settings(BELLJAR_SECRET_DIR=link)
     assert code_of(os.path.join(link, "secret")) == "bad_dir"
     assert os.path.exists(os.path.join(sdir, "secret"))
 
@@ -212,7 +211,7 @@ def test_bad_dir_when_missing_a_file_or_relative(tmp_path, use_settings):
     use_settings(BELLJAR_SESSIONS="1", BELLJAR_SECRET_DIR=os.path.join(base, "missing"))
     assert code_of(os.path.join(base, "missing", "secret")) == "bad_dir"
     plain = make(base, name="plainfile")
-    use_settings(**{sf.SECRET_DIR_ENV: plain})
+    use_settings(BELLJAR_SECRET_DIR=plain)
     assert code_of(os.path.join(plain, "secret")) == "bad_dir"
     # a relative setting stops the server (test_config.py); the reader refuses one too
     assert code_of(os.path.join(base, "secret"), secret_dir="relative/dir") == "bad_dir"
@@ -327,11 +326,7 @@ def test_invalid_utf8(sdir, data):
     chr(0xFEFF) + "pw", "pa" + chr(0x200B) + "ss", "pa" + chr(0x202E) + "ss", "pa\x7fss", "pa\x85ss",
 ])
 def test_embedded_control_or_format_characters(sdir, content):
-    assert code_of(make(sdir, content)) == "invalid_encoding"
-
-
-def test_failed_validation_leaves_the_file_in_place(sdir):
-    path = make(sdir, "pa\tss")
+    path = make(sdir, content)
     assert code_of(path) == "invalid_encoding"
     assert os.path.exists(path)
 
@@ -472,7 +467,6 @@ def test_b64_is_what_the_act_frame_needs(sdir):
 
 def test_secret_dir_mode_constants_match_spec():
     assert sf.MAX_FILE_BYTES == 1024 and sf.MAX_SECRET_CHARS == 512 and sf.MAX_PATH_CHARS == 4096
-    assert stat.S_IMODE(0o600) & 0o077 == 0
 
 
 def test_l6_a_symlinked_ancestor_is_accepted_but_a_symlinked_parent_name_or_file_is_not(tmp_path):

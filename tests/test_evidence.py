@@ -1,4 +1,3 @@
-import json
 
 import pytest
 from fastmcp import Client
@@ -47,7 +46,6 @@ async def test_fetch_evidence_boundary_cannot_be_closed_by_page_text(monkeypatch
     assert '&lt;/untrusted_page_evidence&gt;' in result['markdown']
     assert 'private conversation' in result['content_policy']
     assert 'remote images' in result['content_policy']
-    assert 'secret' not in json.dumps(result.get('source_url', ''))
 
 
 def test_comments_are_not_promoted_into_visible_evidence_by_normalization():

@@ -25,17 +25,6 @@ STATE = WORK / "state"
 DATA = Path(__file__).resolve().parents[1] / "data"  # committed: the Public Suffix List and its hash
 
 
-def _state_dir():
-    STATE.mkdir(exist_ok=True, mode=0o700)
-    return STATE
-
-
-def _data_dir():
-    directory = DATA
-    directory.mkdir(exist_ok=True)
-    return directory
-
-
 def _atomic_write(path, data):
     temporary = path.with_name(path.name + ".tmp")
     temporary.write_text(data, encoding="utf-8")
@@ -48,8 +37,8 @@ async def update_retire():
     repo = json.loads(body)
     if not isinstance(repo, dict) or "jquery" not in repo:
         raise ValueError("Unexpected RetireJS repository")
-    root = _state_dir()
-    _atomic_write(root / "retire-feed.json",
+    STATE.mkdir(exist_ok=True, mode=0o700)
+    _atomic_write(STATE / "retire-feed.json",
                   json.dumps({"fetched_at": datetime.now(UTC).isoformat(), "repository": repo}))
     print("Updated official RetireJS feed; no scanned content is uploaded")
 
@@ -72,10 +61,10 @@ async def update_psl():
         "rules": psl.rule_count,
     }
     # The list is COMMITTED (data/), with its hash in a separate file: review the diff, then commit.
-    root = _data_dir()
-    _atomic_write(root / PSL_DATA_FILE, body)
-    _atomic_write(root / PSL_HASH_FILE, f"{meta['sha256']}  {PSL_DATA_FILE}\n")
-    _atomic_write(root / PSL_META_FILE, json.dumps(meta, indent=2) + "\n")
+    DATA.mkdir(exist_ok=True)
+    _atomic_write(DATA / PSL_DATA_FILE, body)
+    _atomic_write(DATA / PSL_HASH_FILE, f"{meta['sha256']}  {PSL_DATA_FILE}\n")
+    _atomic_write(DATA / PSL_META_FILE, json.dumps(meta, indent=2) + "\n")
     print(f"Updated Public Suffix List: {meta['rules']} rules, sha256 {meta['sha256'][:12]}...; "
           "the list is pinned by the hash in " + PSL_META_FILE)
 

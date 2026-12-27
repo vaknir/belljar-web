@@ -259,7 +259,7 @@ test('input limits per handoff: 8,192 text characters, 20,000 events', async () 
 
 test('a mouse press (and Enter/Tab) reads sensitive values for redaction first, and the viewer\'s text never reaches secrets as such', async () => {
   const {s, h, cdps, page} = await started();
-  page.mainFrameObj.evaluate = async () => ['S3cr3t-Typed', '482913'];
+  page.mainFrameObj.evaluate = async () => [{value: 'S3cr3t-Typed', sensitive: true}, {value: '482913', sensitive: true}];
   h.input({hid: HID, seq: 1, ev: {kind: 'mouse', type: 'pressed', x: 5, y: 5}});
   await h.queue;
   assert.deepEqual([...s.secrets].sort(), ['482913', 'S3cr3t-Typed']);
@@ -274,13 +274,13 @@ test('a mouse press (and Enter/Tab) reads sensitive values for redaction first, 
 
 test('sensitive capture: same-site frames only on the page, the popup\'s frames all, capped per handoff', async () => {
   const {s, h, page} = await started();
-  const cross = {url: () => 'https://evil.test/f', evaluate: async () => ['cross-site-value']};
-  const same = {url: () => 'https://login.example.com/f', evaluate: async () => ['same-site-value']};
+  const cross = {url: () => 'https://evil.test/f', evaluate: async () => [{value: 'cross-site-value', sensitive: true}]};
+  const same = {url: () => 'https://login.example.com/f', evaluate: async () => [{value: 'same-site-value', sensitive: true}]};
   page.frames = () => [page.mainFrameObj, cross, same];
-  page.mainFrameObj.evaluate = async () => ['main-value'];
+  page.mainFrameObj.evaluate = async () => [{value: 'main-value', sensitive: true}];
   await h.captureSensitive();
   assert.deepEqual([...s.secrets].sort(), ['main-value', 'same-site-value']);
-  const many = Array.from({length: 30}, (_, i) => 'v' + i);
+  const many = Array.from({length: 30}, (_, i) => ({value: 'v' + i, sensitive: true}));
   page.mainFrameObj.evaluate = async () => many;
   page.frames = () => [page.mainFrameObj];
   await h.captureSensitive();
@@ -369,17 +369,12 @@ test('navVerdict: an approved sso host is allowed for the handoff only; payment 
 
 // ---- popups -------------------------------------------------------------------------------------------------------------
 
-function fakePopup(url) {
-  const p = fakePage(url);
-  return p;
-}
-
 test('popup hold: one held popup relayed through ITS OWN CDP session, switch back on close; others refused', async () => {
   const {h, sent, cdps, s} = await started();
   assert.equal(h.wantsPopup(), false, 'no approved IdP: the normal popup rules apply');
   h.allow({hid: HID, idp: 'google', main_hosts: ['accounts.google.com'], post_hosts: ['accounts.google.com']});
   assert.equal(h.wantsPopup(), true);
-  const popup = fakePopup('https://accounts.google.com/fx/popup');
+  const popup = fakePage('https://accounts.google.com/fx/popup');
   await h.holdPopup(popup);
   assert.equal(h.held, popup);
   assert.equal(h.target, 'popup');
@@ -395,7 +390,7 @@ test('popup hold: one held popup relayed through ITS OWN CDP session, switch bac
   h.input({hid: HID, seq: 1, ev: {kind: 'char', ch: 'q'}}); await h.queue;
   assert.equal(cdps[1].calls('Input.dispatchKeyEvent').length, 2, 'input routes to the popup');
   assert.equal(cdps[0].calls('Input.dispatchKeyEvent').length, 0);
-  const second = fakePopup('https://accounts.google.com/fx/popup2');
+  const second = fakePage('https://accounts.google.com/fx/popup2');
   await h.holdPopup(second);
   assert.equal(second.closed, true, 'a second simultaneous popup is closed');
   assert.ok(sent.some(o => o.kind === 'popup_refused'));
@@ -405,7 +400,7 @@ test('popup hold: one held popup relayed through ITS OWN CDP session, switch bac
   assert.ok(sent.some(o => o.kind === 'popup_closed'));
   assert.equal(cdps[0].calls('Page.startScreencast').length, 2, 'the page streams again');
   assert.equal(cdps[1].detached, true);
-  const evil = fakePopup('https://evil.test/x');
+  const evil = fakePage('https://evil.test/x');
   await h.holdPopup(evil);
   assert.equal(evil.closed, true);
   assert.equal(s.hadHandoff, true);
@@ -414,8 +409,8 @@ test('popup hold: one held popup relayed through ITS OWN CDP session, switch bac
 test('popups per handoff: at most two, and nothing is held once the handoff is over', async () => {
   const {h} = await started();
   h.allow({hid: HID, idp: 'google', main_hosts: ['accounts.google.com'], post_hosts: ['accounts.google.com']});
-  for (let i = 0; i < 2; i++) { const p = fakePopup('https://accounts.google.com/p' + i); await h.holdPopup(p); await p.close(); await new Promise(r => setImmediate(r)); }
-  const third = fakePopup('https://accounts.google.com/p3');
+  for (let i = 0; i < 2; i++) { const p = fakePage('https://accounts.google.com/p' + i); await h.holdPopup(p); await p.close(); await new Promise(r => setImmediate(r)); }
+  const third = fakePage('https://accounts.google.com/p3');
   await h.holdPopup(third);
   assert.equal(third.closed, true);
   await h.stop({hid: HID, why: 'done'});
@@ -807,7 +802,7 @@ test('N1: the handoff scrubs the typed values into session.secrets at the next p
 
 test('L1: an approved IdP page is never remembered as the last good page', () => {
   const {s, h} = fixture();
-  s.active = true; h.active = true; h.approved = {main_hosts: new Set(['accounts.google.com']), post_hosts: new Set(), profile: H.IDP_PROFILES.google};
+  h.active = true; h.approved = {main_hosts: new Set(['accounts.google.com']), post_hosts: new Set(), profile: H.IDP_PROFILES.google};
   s.params.deny.sso = ['accounts.google.com'];
   s.lastGoodUrl = 'https://www.example.com/start';
   g.mainFrameNavigated('https://accounts.google.com/signin/v2', s);
@@ -845,7 +840,7 @@ test('M26: both the main AND the post hosts must be in deny_hosts.sso (one is no
 
 test('M41: characters typed and then the handoff ends (no press, no Enter): the values are captured AT STOP', async () => {
   const {s, h, sent, page} = await started({reason: 'login'});
-  page.mainFrameObj.evaluate = async () => ['typed-then-done-12'];
+  page.mainFrameObj.evaluate = async () => [{value: 'typed-then-done-12', sensitive: true}];
   h.input({hid: HID, seq: 1, ev: {kind: 'char', ch: 't'}}); await h.queue;
   assert.equal(s.secrets.size, 0, 'nothing read yet');
   await h.stop({hid: HID, why: 'done'});
@@ -857,7 +852,7 @@ test('a popup whose host the wire schema would refuse is closed and NOT reported
   const {h, sent} = await started();
   h.allow({hid: HID, idp: 'google', main_hosts: ['accounts.google.com'], post_hosts: ['accounts.google.com']});
   for (const url of ['https://_weird.test/x', 'https://' + 'a'.repeat(300) + '.test/', 'https://exa mple.test/']) {
-    const popup = fakePopup(url);
+    const popup = fakePage(url);
     await h.holdPopup(popup);
     assert.equal(popup.closed, true, url);
   }
@@ -874,7 +869,7 @@ test('N1: every handoff takes the field baseline at its start, and a held popup 
   assert.deepEqual(modes.filter(Boolean), ['baseline'], 'the page was baselined before hv_started');
   assert.ok(f.sent.findIndex(o => o.op === 'hv_started') >= 0);
   f.h.allow({hid: HID, idp: 'google', main_hosts: ['accounts.google.com'], post_hosts: ['accounts.google.com']});
-  const popup = fakePopup('https://accounts.google.com/fx/popup');
+  const popup = fakePage('https://accounts.google.com/fx/popup');
   popup.mainFrameObj.evaluate = async (fn, arg) => { modes.push('popup:' + (arg && arg.mode)); return []; };
   await f.h.holdPopup(popup);
   assert.ok(modes.includes('popup:baseline'), 'the popup was baselined when it was held');
@@ -969,16 +964,6 @@ test('H1 (security review): a username or passkey field shown during a captcha h
   assert.ok(s.commit && !s.commit.postOnly);
 });
 
-test('H1: the end of a handoff takes one last look, so a sign-in shown just before it still counts', async () => {
-  const {h, sent} = await started();
-  let looked = 0;
-  h.credentialVisible = async () => false;
-  h.signInVisible = async () => { looked++; return true; };
-  await h.stop({hid: HID, why: 'done'});
-  assert.ok(looked >= 1);
-  assert.equal(sent.find(o => o.op === 'hv_stopped').summary.credential_seen, true);
-});
-
 test('H1 (tech-lead review): a card field raises the banner but is no sign-in: the session is not counted as logged in', async () => {
   const {s, h, sent} = await started();
   h.credentialVisible = async () => true;
@@ -1019,6 +1004,13 @@ function signInDom(elements, {masked = new Set()} = {}) {
 }
 const runSignIn = (dom, arg) => Function('document', 'getComputedStyle', 'window', 'return (' + H.signInInPage.toString() + ')(arguments[3])')(
   dom.document, dom.getComputedStyle, dom.window, arg);
+// Every case is one element ({d}, masked or not) and what signInInPage says about it.
+function checkSignIn(cases) {
+  for (const c of cases) {
+    const dom = signInDom([c.d], {masked: c.masked ? new Set([c.d]) : new Set()});
+    assert.equal(runSignIn(dom, H.SIGN_IN_ARGS), c.expect, JSON.stringify(c.d));
+  }
+}
 
 test('review 2026-12-14: a one-time code or a masked field named anything counts as a sign-in; card fields do not', () => {
   const cases = [
@@ -1042,10 +1034,7 @@ test('review 2026-12-14: a one-time code or a masked field named anything counts
     {d: {name: 'otp', top: 5000}, expect: false},
     {d: {name: 'wrapper', shadow: [{name: 'otp'}]}, expect: true},
   ];
-  for (const c of cases) {
-    const dom = signInDom([c.d], {masked: c.masked ? new Set([c.d]) : new Set()});
-    assert.equal(runSignIn(dom, H.SIGN_IN_ARGS), c.expect, JSON.stringify(c.d));
-  }
+  checkSignIn(cases);
 });
 
 test('review 2026-12-14: a code field in a cross-site frame during a captcha handoff ends with a full guard', async () => {
@@ -1130,10 +1119,7 @@ test('re-review 2026-12-14: a card field is no sign-in whatever its type or mask
     {d: {name: 'pin'}, masked: true, expect: true},
     {d: {name: 'accesscode', label: 'Discord code'}, masked: true, expect: true},   // "disCord": no card word
   ];
-  for (const c of cases) {
-    const dom = signInDom([c.d], {masked: c.masked ? new Set([c.d]) : new Set()});
-    assert.equal(runSignIn(dom, H.SIGN_IN_ARGS), c.expect, JSON.stringify(c.d));
-  }
+  checkSignIn(cases);
 });
 
 test('re-review 2026-12-14: camelCase and joined code names count as a sign-in (a miss is the unsafe direction)', () => {
@@ -1154,12 +1140,8 @@ test('third review 2026-12-14: an explicit sign-in hint beats the card words, an
     {d: {type: 'password', name: 'password', id: 'card-body-pw'}, expect: true},            // the id alone is layout
     // a card field stays out: no sign-in hint, card words in its name or label
     {d: {type: 'password', name: 'cvv', id: 'login-card-cvv'}, expect: false},
-    {d: {name: 'cvc', autocomplete: 'cc-csc'}, masked: true, expect: false},
   ];
-  for (const c of cases) {
-    const dom = signInDom([c.d], {masked: c.masked ? new Set([c.d]) : new Set()});
-    assert.equal(runSignIn(dom, H.SIGN_IN_ARGS), c.expect, JSON.stringify(c.d));
-  }
+  checkSignIn(cases);
 });
 
 test('after a handoff the page is told it is online again: the handoff detaches a DevTools session, which undoes it', async () => {

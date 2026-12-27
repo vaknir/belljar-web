@@ -139,7 +139,6 @@ async function nocookies(url) {
   await page.goto(url);
   await page.waitForTimeout(800);
   out.status = await page.textContent('#status');
-  out.sockets = await page.evaluate(() => performance.getEntriesByType('resource').length);
   console.log(JSON.stringify(out));
   await browser.close();
 }

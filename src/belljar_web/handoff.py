@@ -23,8 +23,6 @@ Importing this module is cheap and aiohttp is imported only when a listener is s
 from __future__ import annotations
 
 import asyncio
-import base64
-import binascii
 import contextlib
 import hmac
 import json
@@ -55,13 +53,11 @@ from .session_limits import (
 
 log = logging.getLogger('belljar_web.handoff')
 
-OUTCOMES = frozenset({'done', 'cancelled', 'expired', 'not_opened', 'viewer_lost', 'agent_closed',
-                      'listener_abuse', 'session_ended'})
 # outcome -> terminal state
 _OUTCOME_STATE = {'done': 'done', 'cancelled': 'cancelled', 'agent_closed': 'cancelled', 'listener_abuse': 'cancelled',
                   'viewer_lost': 'cancelled', 'session_ended': 'cancelled', 'expired': 'expired',
                   'not_opened': 'expired'}
-TERMINAL_STATES = frozenset({'done', 'cancelled', 'expired'})
+OUTCOMES = frozenset(_OUTCOME_STATE)
 REASONS = frozenset({'login', 'captcha', 'sso', 'otp', 'payment'})
 REASON_LABELS = {'login': 'Sign in', 'otp': 'Verification code', 'captcha': 'Verification (CAPTCHA)',
                  'sso': 'Google sign-in', 'payment': 'Payment'}
@@ -123,7 +119,7 @@ class HandoffEngine(Protocol):
     """What the manager needs from the container side. H4 implements it over `SessionTransport.hv_*`.
 
     `recv_frame` yields container frames as dicts: `{'op': 'hv_frame', 'n', 'target', 'meta', 'jpeg' (bytes, already
-    decoded and FFD8-checked) or 'jpeg_b64'}` and `{'op': 'hv_event', 'kind', 'origin'?, 'host'?}`; it may also
+    decoded and FFD8-checked)}` and `{'op': 'hv_event', 'kind', 'origin'?, 'host'?}`; it may also
     yield `hv_started` (ignored) and `hv_stopped` (the container ended the handoff itself). `None` means the stream
     is over (container gone). `end` sends hv_stop and returns the hv_stopped summary, or None.
     """
@@ -407,11 +403,9 @@ class HandoffManager:
         self._fault: str | None = None
         self._result: HandoffResult | None = None
         self._done = asyncio.Event()
-        self._finish_task: asyncio.Task | None = None
         self._tasks: set[asyncio.Task] = set()
         self._pump_task: asyncio.Task | None = None
         self._watch_task: asyncio.Task | None = None
-        self._approved = False
         self.idp_used = False
         self._summary = None
         self._active_sent = False
@@ -644,9 +638,6 @@ class HandoffManager:
         for cookie in [c for c, b in self._offers.items() if not b and c != self._bind_cookie]:
             del self._offers[cookie]
 
-    def _live_nonces(self, cookie, now):
-        return [n for n, t in self._offers.get(cookie, {}).items() if now - t <= self.policy.offer_ttl_s]
-
     def _announce_opens(self):
         """The bound viewer learns at once that the link was opened again (a state message carries the count)."""
         sink = self._sink
@@ -664,7 +655,7 @@ class HandoffManager:
         self._prune_offers(now)
         known = [self._bind_cookie] if self._bind_cookie is not None else list(self._offers)
         mine = self._match(cookie, known)
-        if mine is None or not self._live_nonces(mine, now):
+        if mine is None or not self._offers.get(mine):
             return None
         if self._bind_cookie is None:
             fresh = secrets.token_urlsafe(24)
@@ -768,7 +759,7 @@ class HandoffManager:
             self._credential_pending = False
             offer = credential_offer({k: v for k, v in frame.items() if k not in {'op', 'hid', 'status'}})
             expected = self.current and self.current['origin']
-            approved = (offer is not None and self._approved and self.approval is not None
+            approved = (offer is not None and self.idp_used and self.approval is not None
                         and guards.origin_host(offer['origin']) in guards.IDP_PROFILES[self.approval.idp]['main_hosts'])
             if offer is None or (offer['origin'] != expected and not approved):
                 return await self._send(self._sink, {'t': 'credentials', 'status': 'refused'})
@@ -834,14 +825,14 @@ class HandoffManager:
             self._active_sent = True
         message = {'t': kind, 'state': state, 'input_enabled': state == 'active', 'remaining_s': self.remaining_s(),
                    'can_extend': self._can_extend(), 'opens': self.stats['opens'], 'gate': None if self.approval is None else
-                   ('allowed' if self._approved else 'pending')}
+                   ('allowed' if self.idp_used else 'pending')}
         if kind == 'ready':
             message['hid'] = self.hid
             message['arming_ms'] = int(self.policy.arming_delay_s * 1000)
         return message
 
     def _gate_open(self):
-        return self.approval is None or self._approved
+        return self.approval is None or self.idp_used
 
     def _can_extend(self):
         return self._expires_at < self._started_at + self._ceiling_s
@@ -876,7 +867,7 @@ class HandoffManager:
                 self._expires_at = min(self._expires_at + self.policy.extend_s, self._started_at + self._ceiling_s)
             return await self._send(sink, self._state_message())
         allow = message.get('allow')
-        if self.approval is None or self._approved or not isinstance(allow, bool):
+        if self.approval is None or self.idp_used or not isinstance(allow, bool):
             return await self._invalid(sink)
         if not allow:
             return self._request_finish('cancelled')       # "Don't allow" ends the handoff (decision for H5, see docs)
@@ -885,7 +876,7 @@ class HandoffManager:
         except Exception as error:  # noqa: BLE001 - engine and listener faults end the handoff, only the type is logged
             log.warning('handoff %s allow failed: %s', self.hid, type(error).__name__)
             return self._request_finish('session_ended', fault='engine_error')
-        self._approved = self.idp_used = True
+        self.idp_used = True
         await self._send(sink, self._state_message())
 
     async def _on_ack(self, sink, message):
@@ -1002,11 +993,6 @@ class HandoffManager:
         n, target = frame.get('n'), frame.get('target')
         meta = _valid_meta(frame.get('meta'))
         data = frame.get('jpeg')
-        if data is None:
-            try:
-                data = base64.b64decode(frame.get('jpeg_b64') or '', validate=True)
-            except (binascii.Error, ValueError, TypeError):
-                data = None
         if not (_is_int(n) and n >= 1 and target in TARGETS and meta and isinstance(data, (bytes, bytearray))
                 and bytes(data[:2]) == b'\xff\xd8'):
             finished = await self._bad_frame()
@@ -1131,7 +1117,7 @@ class HandoffManager:
         if self._outcome is not None:
             return
         self._outcome, self._fault = outcome, fault
-        self._finish_task = self._spawn(self._finish())
+        self._spawn(self._finish())
 
     async def _finish(self):
         outcome = self._outcome

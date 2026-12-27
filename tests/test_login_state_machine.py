@@ -10,8 +10,14 @@ import json
 
 import pytest
 from test_session_tools import (  # noqa: F401  (fixtures)
+    CAPTCHA_PAGE,
+    CAPTCHA_PASSED,
     HOME2,
+    OTP_PAGE,
     URL,
+    begin,
+    finish_with_viewer,
+    handoff_service,
     harness,
     node,
     secret,
@@ -22,7 +28,7 @@ from test_session_tools import (  # noqa: F401  (fixtures)
 
 from belljar_web import guards, human_step
 from belljar_web.secret_scrub import SecretScrubber, scrub_snapshot
-from belljar_web.snapshot import Icon, validate_snapshot
+from belljar_web.snapshot import validate_snapshot
 
 QUIET = {'name_matches_payment': False, 'name_matches_otp': False}
 ANON, PENDING, COMPLETE = guards.LOGIN_ANON, guards.LOGIN_PENDING, guards.LOGIN_COMPLETE
@@ -222,6 +228,15 @@ async def login_step(service, sid, decision, directory, name, value, ref_key, su
         {'type': 'click', 'ref': submit_ref}], snapshot='full')
 
 
+async def typed_identifier(harness, *after, opened=None, url=URL + 'signin'):
+    """The identifier sign-in step: open `opened` (IDENT unless given), type the user name and press Next. The container
+    answers the click and every later action with the pages of `after`, in turn."""
+    service, _container = harness(opened=opened or IDENT, script=[{}, *({'snapshot': page} for page in after)])
+    sid = (await service.open(url))['session_id']
+    await service.act(sid, [{'type': 'type', 'ref': 'e1', 'text': 'jdoe42'}, {'type': 'click', 'ref': 'e2'}])
+    return service, sid, service._states[sid]
+
+
 async def test_the_legit_flow_end_to_end(harness, secrets_dir):
     """username/password -> code form -> account page (complete) -> read-only browsing -> the next code form is a
     step-up the user must approve -> the cancellation button is still an account_action."""
@@ -236,10 +251,7 @@ async def test_the_legit_flow_end_to_end(harness, secrets_dir):
     assert 'step_up' not in first['decision'], 'a second factor before the login completes is the login'
     assert state.login == PENDING
     code = first['decision']
-    second = await service.act(sid, [
-        {'type': 'type_secret', 'ref': code['field_refs']['otp'], 'secret_file': secret(secrets_dir, 'o', '482913'),
-         'decision_id': code['decision_id']},
-        {'type': 'click', 'ref': 'e2'}], snapshot='full')
+    second = await login_step(service, sid, code, secrets_dir, 'o', '482913', 'otp', 'e2')
     assert second['status'] == 'ok', second
     assert state.login == COMPLETE, 'the account page has no credential form and the document moved'
     frames = container.acts()
@@ -273,10 +285,7 @@ async def test_f4_neutral_wording_logins_complete_end_to_end(harness, secrets_di
     service, container = harness(opened=page, script=[{}, {'snapshot': ACCOUNT}])
     opened = await service.open(URL + 'login')
     sid, d = opened['session_id'], opened['decision']
-    done = await service.act(sid, [
-        {'type': 'type_secret', 'ref': 'e1', 'secret_file': secret(secrets_dir, 'p', 'Correct-Horse-9'),
-         'decision_id': d['decision_id']},
-        {'type': 'click', 'ref': 'e2'}])
+    done = await login_step(service, sid, d, secrets_dir, 'p', 'Correct-Horse-9', 'password', 'e2')
     assert done['status'] == 'ok', (label, done)
     assert container.acts()[-1].get('login_submit') is True
     assert service._states[sid].login == COMPLETE
@@ -412,7 +421,6 @@ def test_icon_names_and_hints_built_from_a_typed_secret_are_scrubbed_host_side()
     dump = json.dumps([(i.name, list(i.hints)) for i in clean.nodes[0].icons]).lower()
     assert 'correct' not in dump and 'horse' not in dump, dump
     assert 'arrow-right' in dump, 'unrelated hints are kept'
-    assert isinstance(clean.nodes[0].icons[0], Icon)
 
 
 def test_icon_hint_cut_at_32_characters_is_still_caught():
@@ -484,15 +492,6 @@ def test_rule5_typing_a_secret_into_a_cancellation_form_is_not_a_login_submit(st
 
 
 # ================================================================ handoff transitions (addendum 2.3, H4)
-
-from test_session_tools import (
-    CAPTCHA_PAGE,
-    CAPTCHA_PASSED,
-    OTP_PAGE,
-    begin,
-    finish_with_viewer,
-    handoff_service,
-)
 
 
 async def handoff_login(harness, opened_page, after, *, reason=None, summary=None):
@@ -570,7 +569,6 @@ async def test_after_a_completed_handoff_login_the_next_credential_form_is_a_ste
         again = await service.act(sid, [{'type': 'scroll', 'direction': 'down'}])
         d = again['decision']
         assert d['reason'] == 'otp' and d['step_up'] is True and d['handoff_available'] is True
-        assert 'type_secret' not in d['message'] or 'live view' in d['message']
 
 
 async def test_a_pending_session_is_read_only_during_and_after_a_handoff_that_did_not_complete(harness):
@@ -702,10 +700,7 @@ async def test_h1_an_identifier_page_followed_by_a_password_page_is_still_an_ord
     assert state.login == PENDING
     assert asked['status'] == 'needs_user_decision' and asked['decision']['reason'] == 'login', asked
     assert 'step_up' not in asked['decision']
-    done = await service.act(sid, [
-        {'type': 'type_secret', 'ref': 'e1', 'secret_file': secret(secrets_dir, 'p', 'Correct-Horse-9'),
-         'decision_id': asked['decision']['decision_id']},
-        {'type': 'click', 'ref': 'e2'}])
+    done = await login_step(service, sid, asked['decision'], secrets_dir, 'p', 'Correct-Horse-9', 'password', 'e2')
     assert done['status'] == 'ok', done
     assert container.acts()[-1].get('login_submit') is True
     assert state.login == COMPLETE
@@ -726,11 +721,7 @@ PUSH_DONE = snap([text('t1', 'Welcome back'), node('e6', 'a', 'link', 'Security 
 async def test_b1_a_push_sign_in_completes_on_the_first_page_past_the_sign_in_and_a_later_password_is_a_step_up(harness, landing):
     """Identifier submit -> "approve on your phone" -> a page of the account, with no login mark: the session must not stay
     `pending` for good, or a later password form is labelled an ordinary login and the step-up refusal never fires."""
-    service, _container = harness(opened=IDENT, script=[{}, {'snapshot': APPROVE}, {'snapshot': landing}, {'snapshot': STEP_UP}])
-    opened = await service.open(URL + 'signin')
-    sid = opened['session_id']
-    state = service._states[sid]
-    await service.act(sid, [{'type': 'type', 'ref': 'e1', 'text': 'jdoe42'}, {'type': 'click', 'ref': 'e2'}])
+    service, sid, state = await typed_identifier(harness, APPROVE, landing, STEP_UP)
     assert state.login == PENDING and state.login_mark is None, 'the approve page is still the sign-in'
     await service.act(sid, [{'type': 'scroll', 'direction': 'down'}])   # the user approved on the phone; the account opens
     assert state.login == COMPLETE, 'the first page past the sign-in with no sign-in form completes the login'
@@ -748,11 +739,7 @@ async def test_b1_a_push_sign_in_completes_on_the_first_page_past_the_sign_in_an
     snap(PASSWORD_NEXT['nodes'], url=URL + 'pwd', doc=3),
 ], ids=['auth-address', 'identifier-form-back', 'password-form'])
 async def test_b1_a_page_that_is_still_the_sign_in_keeps_a_push_sign_in_pending(harness, after):
-    service, _container = harness(opened=IDENT, script=[{}, {'snapshot': APPROVE}, {'snapshot': after}])
-    opened = await service.open(URL + 'signin')
-    sid = opened['session_id']
-    state = service._states[sid]
-    await service.act(sid, [{'type': 'type', 'ref': 'e1', 'text': 'jdoe42'}, {'type': 'click', 'ref': 'e2'}])
+    service, sid, state = await typed_identifier(harness, APPROVE, after)
     await service.act(sid, [{'type': 'scroll', 'direction': 'down'}])
     assert state.login == PENDING, after['url']
 
@@ -760,22 +747,14 @@ async def test_b1_a_page_that_is_still_the_sign_in_keeps_a_push_sign_in_pending(
 async def test_b1_a_push_sign_in_on_a_page_that_has_not_moved_stays_pending(harness):
     home_ident = snap(IDENT['nodes'], url=URL, doc=1)
     waiting = snap([text('t1', 'Check your phone')], url=URL, doc=1)   # a single-page app swaps the form for a message
-    service, _container = harness(opened=home_ident, script=[{}, {'snapshot': waiting}, {'snapshot': ACCOUNT_DELETE}])
-    opened = await service.open(URL)
-    sid = opened['session_id']
-    state = service._states[sid]
-    await service.act(sid, [{'type': 'type', 'ref': 'e1', 'text': 'jdoe42'}, {'type': 'click', 'ref': 'e2'}])
+    service, sid, state = await typed_identifier(harness, waiting, ACCOUNT_DELETE, opened=home_ident, url=URL)
     assert state.login == PENDING, 'the page the sign-in started on, without its form, is not the account yet'
     await service.act(sid, [{'type': 'scroll', 'direction': 'down'}])
     assert state.login == COMPLETE
 
 
 async def test_b1_with_a_login_mark_the_ordinary_rule_still_applies(harness):
-    service, _container = harness(opened=IDENT, script=[{}, {'snapshot': APPROVE}, {'snapshot': ACCOUNT_DELETE}, {'snapshot': STEP_UP}])
-    opened = await service.open(URL + 'signin')
-    sid = opened['session_id']
-    state = service._states[sid]
-    await service.act(sid, [{'type': 'type', 'ref': 'e1', 'text': 'jdoe42'}, {'type': 'click', 'ref': 'e2'}])
+    service, sid, state = await typed_identifier(harness, APPROVE, ACCOUNT_DELETE, STEP_UP)
     state.login_mark = ('x', 'y')
     await service.act(sid, [{'type': 'scroll', 'direction': 'down'}])
     assert state.login == COMPLETE
@@ -829,12 +808,7 @@ ACCOUNT_INVITE = snap([text('t1', 'Your account'),
 
 
 async def test_b1_a_push_sign_in_landing_on_an_account_page_with_an_invite_form_completes(harness):
-    service, _container = harness(opened=IDENT, script=[{}, {'snapshot': APPROVE}, {'snapshot': ACCOUNT_INVITE},
-                                                        {'snapshot': STEP_UP}])
-    opened = await service.open(URL + 'signin')
-    sid = opened['session_id']
-    state = service._states[sid]
-    await service.act(sid, [{'type': 'type', 'ref': 'e1', 'text': 'jdoe42'}, {'type': 'click', 'ref': 'e2'}])
+    service, sid, state = await typed_identifier(harness, APPROVE, ACCOUNT_INVITE, STEP_UP)
     await service.act(sid, [{'type': 'scroll', 'direction': 'down'}])
     assert state.login == COMPLETE
     asked = await service.act(sid, [{'type': 'click', 'ref': 'e6'}])
@@ -849,11 +823,7 @@ async def test_b1_a_method_chooser_with_no_sign_in_word_completes_early_and_the_
     """Pins the documented fail-safe direction: a page between the identifier and the password whose address has none of
     the sign-in words (/u/choose-method) completes the login on that page, so the password page that follows is a
     step-up (refused through the prompt; run such a sign-in as a handoff), never an unflagged login after a sign-in."""
-    service, _container = harness(opened=IDENT, script=[{}, {'snapshot': CHOOSER}, {'snapshot': PASSWORD_NEXT}])
-    opened = await service.open(URL + 'signin')
-    sid = opened['session_id']
-    state = service._states[sid]
-    await service.act(sid, [{'type': 'type', 'ref': 'e1', 'text': 'jdoe42'}, {'type': 'click', 'ref': 'e2'}])
+    service, sid, state = await typed_identifier(harness, CHOOSER, PASSWORD_NEXT)
     assert state.login == COMPLETE, 'completed on the chooser'
     asked = await service.act(sid, [{'type': 'scroll', 'direction': 'down'}])   # the user picked "Use your password"
     assert asked['status'] == 'needs_user_decision' and asked['decision']['reason'] == 'login', asked

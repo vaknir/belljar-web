@@ -57,12 +57,16 @@ class Live:
         boot = json.loads(re.search(r'<script type="application/json" id="hv-boot">(.*?)</script>', body, re.DOTALL).group(1))
         return body, headers, boot
 
+    async def hello(self, nonce, headers=None):
+        """Open the socket and say hello with `nonce`. Returns (ws, first message)."""
+        ws = await self.session.ws_connect(self.base + self.path + '/ws', headers=headers or {'Origin': self.origin})
+        await ws.send_json({'t': 'hello', 'nonce': nonce})
+        return ws, await recv_json(ws)
+
     async def attach(self, *, arm=True):
         """GET the page, open the socket, hello. Returns (ws, boot, first message)."""
         _, _, boot = await self.page()
-        socket_ = await self.session.ws_connect(self.base + self.path + '/ws', headers={'Origin': self.origin})
-        await socket_.send_json({'t': 'hello', 'nonce': boot['nonce']})
-        ready = await recv_json(socket_)
+        socket_, ready = await self.hello(boot['nonce'])
         if arm:
             self.clock.advance(ARMING)
             await self.mgr.tick()
@@ -192,7 +196,7 @@ async def test_the_port_is_closed_within_a_second_of_the_end(live):
 async def test_the_port_closes_even_with_a_bound_viewer_and_open_keepalive_connections(live):
     item = await live()
     ws, _, _ = await item.attach()
-    idle_reader, idle_writer = await asyncio.open_connection('127.0.0.1', item.port)      # an idle connection
+    _, idle_writer = await asyncio.open_connection('127.0.0.1', item.port)      # an idle connection
     started = time.monotonic()
     await item.mgr.end('agent_closed')
     assert time.monotonic() - started < 2.0
@@ -201,7 +205,6 @@ async def test_the_port_closes_even_with_a_bound_viewer_and_open_keepalive_conne
     with pytest.raises(OSError):
         await asyncio.open_connection('127.0.0.1', item.port)
     idle_writer.close()
-    del idle_reader
 
 
 async def test_listener_failure_leaves_nothing_behind(monkeypatch):
@@ -405,9 +408,8 @@ async def test_ws_sec_fetch_site_must_be_same_origin_when_present(live):
                                           headers={'Origin': item.origin, 'Sec-Fetch-Site': value})
         assert caught.value.status == 403, value
     _, _, boot = await item.page()
-    ok = await item.session.ws_connect(item.base + item.path + '/ws', headers={'Origin': item.origin, 'Sec-Fetch-Site': 'same-origin'})
-    await ok.send_json({'t': 'hello', 'nonce': boot['nonce']})
-    assert (await recv_json(ok))['t'] == 'ready'
+    ok, ready = await item.hello(boot['nonce'], {'Origin': item.origin, 'Sec-Fetch-Site': 'same-origin'})
+    assert ready['t'] == 'ready'
     await ok.close()
 
 
@@ -476,9 +478,8 @@ async def test_each_get_has_its_own_nonce_and_a_bare_get_does_not_invalidate_a_l
     _, _, first = await item.page()
     _, _, second = await item.page()                       # e.g. a reload, or someone else's bare GET
     assert first['nonce'] != second['nonce']
-    ok = await item.session.ws_connect(item.base + item.path + '/ws', headers={'Origin': item.origin})
-    await ok.send_json({'t': 'hello', 'nonce': first['nonce']})
-    assert (await recv_json(ok))['t'] == 'ready'                  # the older page still works: L7
+    ok, ready = await item.hello(first['nonce'])
+    assert ready['t'] == 'ready'                                  # the older page still works: L7
     assert item.mgr.stats['strikes'] == 0
     await ok.close()
 
@@ -634,9 +635,7 @@ async def test_the_sso_gate_over_the_wire(live):
     item = await live(reason='sso', approval=ApprovalGate('google', 'accounts.google.com'))
     _, _, boot = await item.page()
     assert boot['gate']['host'] == 'accounts.google.com' and 'Allow for this handoff only' in boot['gate']['text']
-    ws = await item.session.ws_connect(item.base + item.path + '/ws', headers={'Origin': item.origin})
-    await ws.send_json({'t': 'hello', 'nonce': boot['nonce']})
-    ready = await recv_json(ws)
+    ws, ready = await item.hello(boot['nonce'])
     assert ready['gate'] == 'pending' and ready['input_enabled'] is False
     item.engine.push(frame(1))
     await recv_until(ws, 'meta')
@@ -725,8 +724,7 @@ def test_the_viewer_references_no_external_resource():
         assert key != 'style', (tag, key)                    # no style attributes (CSP style-src nonce would block them)
     assert '://' not in html and 'url(' not in html and '@import' not in html and '//cdn' not in html
     assert not re.search(r'(https?|wss?|ftp|data|javascript|file):[^\'"\s]', html)      # no URL, only the bare protocol checks
-    metas = [dict(a for a in [(k, v)]) for t, k, v in page.attrs if t == 'meta']
-    assert not any(k == 'http-equiv' for t, k, v in page.attrs if t == 'meta') and metas
+    assert not any(k == 'http-equiv' for t, k, v in page.attrs if t == 'meta') and any(t == 'meta' for t, k, v in page.attrs)
 
 
 def test_scripts_and_styles_are_the_nonce_ones_plus_one_json_block():
@@ -755,7 +753,7 @@ def test_the_trusted_bar_is_outside_the_canvas_and_carries_the_fixed_warnings():
     page = inventory()
     bar_start, canvas_at, main_at = html.index('id="bar"'), html.index('<canvas'), html.index('<main')
     assert bar_start < main_at < canvas_at and '</header>' in html[:main_at]
-    for needle in ('id="decision"', 'id="live"', 'id="decision-tag"', 'id="live-tag"', 'id="reason"',
+    for needle in ('id="decision"', 'id="live"', 'id="decision-tag"', 'id="live-tag"',
                    'id="extend"', 'id="allow"', 'id="deny"', 'id="banner"', 'id="gate"'):
         assert html.index(needle) < main_at, needle
     footer_at = html.index('<footer class="session-footer"')
@@ -782,7 +780,6 @@ def test_controls_wait_for_a_real_click_and_the_arming_delay_in_the_script_and_s
     for message in ("t: 'done' }", "t: 'cancel' }", "t: 'extend' }", "t: 'sso', allow: true }", "t: 'sso', allow: false }"):
         assert message in script, message
     assert 'trusted:' not in script, 'the server cannot verify a client-side claim, so none is sent'
-    assert "id=\"opens\"" in inventory().html if hasattr(inventory(), 'html') else True
     assert "e.button !== 0" in script and 'ctrlKey || e.altKey || e.metaKey' in script
 
 
@@ -862,9 +859,8 @@ async def test_r2_a_planted_cookie_is_rotated_at_the_socket_and_the_planter_cann
         # another local origin plants the agent's cookie in the USER's jar (cookies ignore ports)
         item.session.cookie_jar.update_cookies({'hv': planted}, response_url=aiohttp.client.URL(item.base + item.path))
         _, _, boot = await item.page()
-        user_ws = await item.session.ws_connect(item.base + item.path + '/ws', headers={'Origin': item.origin})
-        await user_ws.send_json({'t': 'hello', 'nonce': boot['nonce']})
-        assert (await recv_json(user_ws))['t'] == 'ready'
+        user_ws, ready = await item.hello(boot['nonce'])
+        assert ready['t'] == 'ready'
         bound = item.mgr._bind_cookie
         assert bound != planted, 'the cookie the user is bound to is the one the 101 response set'
         user_jar = item.session.cookie_jar.filter_cookies(aiohttp.client.URL(item.base + item.path))
@@ -901,9 +897,8 @@ async def test_r3_a_socket_cannot_be_opened_without_a_page_load_and_a_hello_less
         with pytest.raises(aiohttp.WSServerHandshakeError) as again:        # the same browser retries: it needs a new GET
             await agent.ws_connect(item.base + item.path + '/ws', headers={'Origin': item.origin})
         assert again.value.status == 409
-        user_ws = await item.session.ws_connect(item.base + item.path + '/ws', headers={'Origin': item.origin})
-        await user_ws.send_json({'t': 'hello', 'nonce': boot['nonce']})
-        assert (await recv_json(user_ws))['t'] == 'ready', 'the user got in'
+        user_ws, ready = await item.hello(boot['nonce'])
+        assert ready['t'] == 'ready', 'the user got in'
         await user_ws.close()
     finally:
         await agent.close()
@@ -917,9 +912,8 @@ async def test_r3_forty_page_loads_by_the_agent_do_not_evict_the_users_loaded_pa
         for _ in range(40):
             async with agent.get(item.base + item.path):
                 pass
-        ws = await item.session.ws_connect(item.base + item.path + '/ws', headers={'Origin': item.origin})
-        await ws.send_json({'t': 'hello', 'nonce': boot['nonce']})
-        assert (await recv_json(ws))['t'] == 'ready'
+        ws, ready = await item.hello(boot['nonce'])
+        assert ready['t'] == 'ready'
         assert item.mgr.stats['strikes'] == 0 and item.mgr.stats['opens'] == 41, 'and every load was counted'
         await ws.close()
     finally:
@@ -980,10 +974,6 @@ async def test_a_duplicate_hv_cookie_header_does_not_lock_the_user_out_any_value
 
 
 def test_the_manager_accepts_any_of_several_cookie_values_and_refuses_when_none_matches():
-    from handoff_fakes import FakeClock
-
-    from belljar_web.handoff import HandoffManager
-
     manager = HandoffManager(FakeEngine(), reason='login', decision_origin=ORIGIN, clock=FakeClock(), policy=ViewerPolicy(tick_s=0))
     _nonce, cookie = manager.open_page(None)
     assert manager.open_page(['planted', cookie]) is not None and manager.open_page([cookie, 'planted']) is not None

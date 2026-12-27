@@ -222,12 +222,7 @@ def _sealed(value, evidence: tuple | None = None, *, batch=False):
     return rebuild(value)
 
 
-def defuse(text: str) -> str:
-    """``text`` with no wrapper tag in it."""
-    return _sealed(text)
-
-
-def seal(value):
+def defuse(value):
     """``value`` with no wrapper tag in any string or across neighbouring strings, keys included."""
     return _sealed(value)
 
@@ -278,13 +273,12 @@ class VacuumSeal(Middleware):
             if clean == message:
                 raise
             raise ToolError(clean) from None
-        meta = None if result.meta is None else seal(limit_result(result.meta))
+        meta = None if result.meta is None else defuse(limit_result(result.meta))
         if result.structured_content is not None:
             # The content blocks are rebuilt from the sealed object, so the two representations cannot differ.
             tool = context.message.name
             exempt = _evidence_path(tool, result.structured_content)
             limited = limit_result(result.structured_content, exempt=exempt)
-            # Re-verify exempt only if limit_result could have altered it (genuine evidence is exempt from limit_result).
             sealed = _sealed(limited, exempt, batch=tool == 'browse_batch')
             if tool.startswith("browse_"):
                 from .config import settings
@@ -295,7 +289,7 @@ class VacuumSeal(Middleware):
             return ToolResult(structured_content=sealed, meta=meta, is_error=result.is_error)
         if not all(isinstance(block, TextContent) for block in result.content):
             raise ToolError('Unsupported tool result: only text can be checked')
-        texts = seal(limit_result([block.text for block in result.content]))
+        texts = defuse(limit_result([block.text for block in result.content]))
         return ToolResult(content=[block.model_copy(update={'text': text})
                                    for block, text in zip(result.content, texts, strict=False)],
                           meta=meta, is_error=result.is_error)

@@ -175,8 +175,8 @@ def default_locks(tmp_path_factory):
 def isolated_lock_paths(default_locks, monkeypatch):
     """Where a `SessionManager()` or `Connections()` built without explicit paths puts its locks."""
     base = next(default_locks)
-    monkeypatch.setattr(locks, 'user_lock_dir', lambda: base / 'user' / 'locks', raising=False)
-    monkeypatch.setattr(session, 'LEGACY_LOCK_PATH', base / 'checkout' / 'state' / 'session.lock', raising=False)
+    monkeypatch.setattr(locks, 'user_lock_dir', lambda: base / 'user' / 'locks')
+    monkeypatch.setattr(session, 'LEGACY_LOCK_PATH', base / 'checkout' / 'state' / 'session.lock')
     del _touched[:]
     yield base
     assert not _touched, f'real lock paths were touched (and the error may have been swallowed): {_touched}'

@@ -94,10 +94,6 @@ class HumanStep:
     def __init__(self, lease: Lease, owner: str):
         self._lease, self._owner, self._shown = lease, owner.encode('ascii'), False
 
-    @property
-    def released(self) -> bool:
-        return self._lease.released
-
     def shown(self) -> None:
         self._shown = True
 

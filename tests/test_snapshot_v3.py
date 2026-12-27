@@ -6,8 +6,6 @@ The container side's own tests are tests/snapshot_v3.test.cjs."""
 
 import copy
 import json
-import os
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -24,6 +22,7 @@ from belljar_web.snapshot import (
 from tests import test_evidence_sealing as sealing
 from tests import test_session_tools as base
 from tests.test_session_tools import node, snap, text
+from tests.test_snapshot_delta import run_scenarios
 
 harness = base.harness
 ROOT = Path(__file__).resolve().parents[1]
@@ -319,19 +318,7 @@ def test_the_container_accepts_only_v3_or_nothing_in_session_start():
 
 @pytest.fixture(scope='module')
 def chromium(docker_required):
-    image = os.environ.get('BELLJAR_TEST_IMAGE')
-    pinned = ROOT / 'state' / 'online-image.txt'
-    image = image or (pinned.read_text().strip() if pinned.exists() else None)
-    if not image or not shutil.which('docker'):
-        pytest.skip('no online image')
-    command = ['docker', 'run', '--rm', '--network=none', '--read-only', '--cap-drop=ALL',
-               '--security-opt=no-new-privileges:true', f'--security-opt=seccomp={ROOT / "sandbox/seccomp.json"}',
-               '--user=pwuser', '--memory=1024m', '--cpus=2', '--pids-limit=256', '--shm-size=128m',
-               '--tmpfs=/tmp:rw,nosuid,nodev,size=192m', '-v', f'{ROOT / "sandbox"}:/s:ro', '-v', f'{ROOT / "tests"}:/t:ro',
-               '--entrypoint', 'node', image, '/t/fixtures/session/scenarios_v3.cjs']
-    done = subprocess.run(command, check=False, capture_output=True, text=True, timeout=240)
-    assert done.returncode == 0, done.stderr[-2000:]
-    results = json.loads(done.stdout)
+    results = run_scenarios('scenarios_v3.cjs')
     for name, value in results.items():
         assert 'scenario_error' not in value, f'{name}: {value["scenario_error"]}'
     return results

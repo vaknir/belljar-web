@@ -33,8 +33,6 @@ class Response:
 
 
 def session(monkeypatch, response):
-    import aiohttp
-
     calls = []
 
     class Session:
@@ -59,7 +57,6 @@ def session(monkeypatch, response):
     return calls
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize('status', [301, 302, 303, 307, 308])
 @pytest.mark.parametrize('target', ['http://169.254.169.254/latest/meta-data/',
                                     'http://127.0.0.1/', 'http://192.168.1.1/'])
@@ -72,7 +69,6 @@ async def test_redirect_to_metadata_is_blocked_before_second_request(monkeypatch
     assert calls == ["https://example.com/"]
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("response", [
     Response(headers={"Content-Type": "application/octet-stream"}),
     Response(headers={"Content-Type": "text/html", "Content-Encoding": "gzip"}),
@@ -85,7 +81,6 @@ async def test_download_compression_and_size_limits(monkeypatch, response):
         await fetch("https://example.com/", max_bytes=30)
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("status", [401, 403, 404])
 async def test_restricted_responses_are_reported_without_retry(monkeypatch, status):
     calls = session(monkeypatch, Response(status=status))
@@ -94,7 +89,6 @@ async def test_restricted_responses_are_reported_without_retry(monkeypatch, stat
     assert len(calls) == 1
 
 
-@pytest.mark.asyncio
 async def test_challenge_page_not_mistaken_for_real_content(monkeypatch):
     session(monkeypatch, Response(chunks=(b"<title>Just a moment...</title><p>Checking your browser</p>",)))
     with pytest.raises(Blocked, match="verification challenge"):
@@ -126,7 +120,7 @@ async def test_real_http_parser_keeps_bounded_large_header_support(
             await writer.wait_closed()
 
     server = await asyncio.start_server(serve, "127.0.0.1", 0)
-    port = server.sockets[0].getsockname()[1]
+    test_port = server.sockets[0].getsockname()[1]
 
     async def resolve(self, host, port=0, family=socket.AF_INET):
         # Route only this test's public-shaped URL to its local fixture server.
@@ -134,7 +128,6 @@ async def test_real_http_parser_keeps_bounded_large_header_support(
         return [{"hostname": host, "host": "127.0.0.1", "port": test_port,
                  "family": socket.AF_INET, "proto": 0, "flags": socket.AI_NUMERICHOST}]
 
-    test_port = port
     monkeypatch.setattr(PublicResolver, "resolve", resolve)
     # Here loopback on a random port STANDS for a public site, so the connect-time guard is switched off too
     # (tests/test_static_ssrf.py proves what it refuses).

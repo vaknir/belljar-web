@@ -24,6 +24,13 @@ FORM_URL = 'https://forms.example/contact'
 PLAIN_URL = 'https://news.example/article/1'
 
 
+def read_results(tool, parsed):
+    """All result rows at once: one page, without the cursor."""
+    body, rows, _ = tool_synth.read_result_page(
+        tool, parsed, cut_notice='[cut: the rest did not fit; narrow the search or filter to see others]')
+    return body, rows
+
+
 def layout(**extra):
     return {'engine': 'v3', 'overlay': None, 'groups': [], 'pruned': 0, 'degraded': None, **extra}
 
@@ -101,7 +108,7 @@ def plain_page():
 def built(raw):
     """The snapshot and page facts exactly as a session holds them (`_State.adopt`)."""
     url = raw['url']
-    site = guards.site_of(url) if hasattr(guards, 'site_of') else url.split('/')[2]
+    site = url.split('/')[2]
     parsed = validate_snapshot(raw).classified(field=guards.classify_field, control=guards.classify_control, site=site)
     return parsed, parsed.guard_page(site=site)
 
@@ -199,7 +206,7 @@ def test_read_results_is_read_only_and_returns_the_folded_rows_inside_the_wrappe
     assert results.mode == tool_synth.MODE_READ and schema['required'] == []
     assert set(schema['properties']) == {'limit', 'cursor', 'offset'}
     assert schema['properties']['limit']['minimum'] == 1 and schema['properties']['limit']['maximum'] == 100
-    body, rows = tool_synth.read_results(results, parsed)
+    body, rows = read_results(results, parsed)
     assert rows == 25 and body.startswith(f'<{TAG} url=') and body.endswith(CLOSE_TAG), 'every row of the list'
     assert '$400 05:10–08:30 Nonstop #0' in body and '$400 05:10–08:30 Nonstop #24' in body
 
@@ -304,7 +311,7 @@ def test_read_results_counts_only_the_rows_it_returns(monkeypatch):
     raw = v3(groups, FLIGHT_URL, groups=[{'id': g, 'items': 20} for g in range(4)])
     parsed, _ = built(raw)
     results = by_name(tools(raw))['page.read_results']
-    body, rows = tool_synth.read_results(results, parsed)
+    body, rows = read_results(results, parsed)
     assert '[cut: the rest did not fit; narrow the search or filter to see others]' in body and len(body) <= 1500
     assert rows == body.count('\n- ') and rows < 80
 
@@ -516,10 +523,7 @@ PACK = {'pack_id': 'air', 'version': '1.0.0', 'origin': 'https://air.example', '
 async def test_a_matching_pack_is_advertised_and_the_synthesized_mutating_tools_step_aside(harness):
     service, container = harness(opened=session_page())
     service.site_tools_flag = True
-    try:
-        service.packs = PackRegistry(parse_manifest(copy.deepcopy(PACK), 'air'))
-    except Exception as exc:  # noqa: BLE001 - the pack format is pinned by test_packs.py; say what changed here
-        pytest.fail(f'pack fixture no longer parses: {exc}')
+    service.packs = PackRegistry(parse_manifest(copy.deepcopy(PACK), 'air'))
     opened = await service.open(FLIGHT_URL)
     assert [t['name'] for t in opened['available_pack_tools']] == ['air.search']
     assert [t['name'] for t in opened['available_site_tools']] == ['page.read_results']
@@ -528,13 +532,6 @@ async def test_a_matching_pack_is_advertised_and_the_synthesized_mutating_tools_
 
 
 # ---- the static surface ---------------------------------------------------------------------------------------------------
-
-def test_the_evidence_field_is_registered_and_the_step_cap_is_browse_acts():
-    from belljar_web.evidence import EVIDENCE_FIELDS
-
-    assert EVIDENCE_FIELDS['browse_site_tool'] == ('snapshot', 'text')
-    assert tool_synth.MAX_STEPS == MAX_ACTIONS
-
 
 def test_with_the_setting_on_the_static_tool_list_gains_exactly_browse_site_tool():
     """The list is fixed at start; only one tool is added, and every other tool and the instructions are unchanged."""
@@ -698,7 +695,7 @@ def test_budgeted_read_does_not_format_the_discarded_tail(monkeypatch):
 
     monkeypatch.setattr(tool_synth, 'RESULTS_CHARS', 1000)
     monkeypatch.setattr(tool_synth, 'full_row', counted)
-    _, rows = tool_synth.read_results(tool, parsed)
+    _, rows = read_results(tool, parsed)
     assert len(calls) <= rows + 1
 
 

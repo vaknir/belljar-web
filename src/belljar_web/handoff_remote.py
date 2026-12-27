@@ -337,11 +337,6 @@ class RemotePlan:
     address: object                  # the validated tailnet address object
     policy: RemotePolicy = field(repr=False)
 
-    @property
-    def addresses(self) -> tuple:
-        """Every address that is bound besides loopback, all on the loopback listener's port. Bound all or none."""
-        return (self.address,)
-
     def hosts(self, port: int) -> list[str]:
         """The Host values (lower-case) the listener accepts besides the loopback one."""
         return [f'{host_literal(self.address)}:{port}']
@@ -365,8 +360,6 @@ class RemoteRuntime:
 
     async def prepare(self) -> RemotePlan:
         phone = _the_phone(self.config.peers)
-        if self.cli.locate() is None:
-            raise RemoteUnavailable
         # The phone's packets come from an address of the family it connects over: bind the family of its address.
         text = await (self.cli.own_ipv6() if ':' in phone else self.cli.own_ipv4())
         address = valid_tailnet_address(text)

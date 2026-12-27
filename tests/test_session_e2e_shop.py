@@ -6,20 +6,17 @@ Live: real container, real Chromium, the production snapshot walker and guards. 
 import asyncio
 from pathlib import Path
 
-from session_fixtures import ROUTES
 from session_harness import (
     LIVE,
-    make_service,
     page,
     ref_for,
     snapshot_text,
-    use_fixtures,
 )
+from test_session_e2e import opened
 
 pytestmark = LIVE
 FIX = Path(__file__).resolve().parent / 'fixtures/session'
 SHOP = {
-    **ROUTES,
     '/fx/shop': {'body': (FIX / 'shop_home.html').read_text()},
     '/fx/shop-card': {'body': (FIX / 'shop_card_form.html').read_text()},
     # The security re-review's whole-page scenarios (each MUST be a payment page): the fields are named by their LABEL text or by machine names only.
@@ -91,21 +88,14 @@ SHOP = {
 }
 
 
-async def open_shop(tmp_path, monkeypatch, path):
-    use_fixtures(monkeypatch, SHOP)
-    service = make_service(tmp_path)
-    return service, await service.open(f'https://example.com{path}')
-
-
 async def test_a_shop_homepage_with_promo_links_about_validity_and_credit_is_not_a_payment_page(tmp_path, monkeypatch):
-    service, opened = await open_shop(tmp_path, monkeypatch, '/fx/shop')
-    try:
-        assert opened['status'] == 'ok', (opened['status'], opened.get('decision'))
-        text = snapshot_text(opened)
+    async with opened(tmp_path, monkeypatch, '/fx/shop', routes=SHOP) as (service, first):
+        assert first['status'] == 'ok', (first['status'], first.get('decision'))
+        text = snapshot_text(first)
         assert 'בתוקף עד' in text and 'valid until' in text, 'the promo links are in the snapshot'
         assert 'payment_control' not in text and 'sensitive=payment' not in text, text
-        sid = opened['session_id']
-        box, button = ref_for(opened, 'combobox "חיפוש מוצרים"'), ref_for(opened, 'button "חפש"')
+        sid = first['session_id']
+        box, button = ref_for(first, 'combobox "חיפוש מוצרים"'), ref_for(first, 'button "חפש"')
         typed = await service.act(sid, [{'type': 'type', 'ref': box, 'text': 'iphone'}, {'type': 'click', 'ref': button}])
         assert typed['status'] == 'ok', (typed['status'], typed.get('decision'), typed['results'])
         assert 'תוצאות חיפוש' in snapshot_text(typed)
@@ -115,20 +105,13 @@ async def test_a_shop_homepage_with_promo_links_about_validity_and_credit_is_not
         assert clicked['status'] == 'ok' and 'העגלה ריקה' in snapshot_text(clicked), 'the cart button is an ordinary control'
         gift = await service.act(sid, [{'type': 'click', 'ref': ref_for(clicked, 'link "כרטיס מתנה / תו דיגיטלי"')}])
         assert gift['status'] != 'needs_user_decision' or gift['decision']['reason'] != 'payment', 'a gift-card link is a link'
-    finally:
-        if opened.get('session_id'):
-            await service.close(opened['session_id'])
 
 
 async def test_real_card_fields_on_an_ordinary_path_still_make_the_page_a_payment_page(tmp_path, monkeypatch):
-    service, opened = await open_shop(tmp_path, monkeypatch, '/fx/shop-card')
-    try:
-        assert opened['status'] == 'needs_user_decision' and opened['decision']['reason'] == 'payment', opened['status']
-        text = snapshot_text(opened)
+    async with opened(tmp_path, monkeypatch, '/fx/shop-card', routes=SHOP) as (_, first):
+        assert first['status'] == 'needs_user_decision' and first['decision']['reason'] == 'payment', first['status']
+        text = snapshot_text(first)
         assert 'payment_control' in text or 'sensitive=payment' in text, text
-    finally:
-        if opened.get('session_id'):
-            await service.close(opened['session_id'])
 
 
 import pytest
@@ -136,34 +119,25 @@ import pytest
 
 @pytest.mark.parametrize('path', ['/fx/he-order', '/fx/en-split', '/fx/bank-details', '/fx/editable-card'])
 async def test_review_pages_with_card_or_bank_fields_named_only_by_label_or_machine_name_are_payment_pages(tmp_path, monkeypatch, path):
-    service, opened = await open_shop(tmp_path, monkeypatch, path)
-    try:
-        assert opened['status'] == 'needs_user_decision' and opened['decision']['reason'] == 'payment', (path, opened['status'])
-        text = snapshot_text(opened)
+    async with opened(tmp_path, monkeypatch, path, routes=SHOP) as (_, first):
+        assert first['status'] == 'needs_user_decision' and first['decision']['reason'] == 'payment', (path, first['status'])
+        text = snapshot_text(first)
         assert 'payment_control' in text or 'sensitive=payment' in text, text
-    finally:
-        if opened.get('session_id'):
-            await service.close(opened['session_id'])
 
 
 async def test_a_prefilled_iban_input_and_a_selected_expiry_month_are_never_shown_to_the_agent(tmp_path, monkeypatch):
-    service, opened = await open_shop(tmp_path, monkeypatch, '/fx/bank-details')
-    try:
-        text = snapshot_text(opened)
+    async with opened(tmp_path, monkeypatch, '/fx/bank-details', routes=SHOP) as (_, first):
+        text = snapshot_text(first)
         assert 'IL620108000000099999999' not in text and 'IL62' not in text, 'the prefilled IBAN value is not emitted'
         assert 'filled' in text, 'only that it is filled'
         assert 'value="11"' not in text and 'value=11' not in text, 'nor the selected expiry month'
-    finally:
-        if opened.get('session_id'):
-            await service.close(opened['session_id'])
 
 
 async def test_an_editable_buy_now_control_stays_a_control_for_click_enter_space_and_typing(tmp_path, monkeypatch):
-    service, opened = await open_shop(tmp_path, monkeypatch, '/fx/product-widget')
-    try:
-        sid = opened['session_id']
-        assert opened['status'] == 'ok', opened['status']
-        buy = ref_for(opened, 'Buy now')
+    async with opened(tmp_path, monkeypatch, '/fx/product-widget', routes=SHOP) as (service, first):
+        sid = first['session_id']
+        assert first['status'] == 'ok', first['status']
+        buy = ref_for(first, 'Buy now')
         attempts = [{'type': 'click', 'ref': buy}, {'type': 'press', 'ref': buy, 'key': 'Enter'}, {'type': 'press', 'ref': buy, 'key': 'Space'},
                     {'type': 'type', 'ref': buy, 'text': 'x', 'submit': True}, {'type': 'type', 'ref': buy, 'text': 'x', 'keys': True}]
         for action in attempts:
@@ -173,19 +147,15 @@ async def test_an_editable_buy_now_control_stays_a_control_for_click_enter_space
             else:
                 assert result['status'] == 'needs_user_decision' and result['decision']['reason'] == 'payment', (action, result['status'])
             assert 'BOUGHT' not in result['title'], action
-        notes = ref_for(opened, 'textbox "Notes"')
+        notes = ref_for(first, 'textbox "Notes"')
         typed = await service.act(sid, [{'type': 'type', 'ref': notes, 'text': 'for my brother'}])
         assert typed['status'] == 'ok', 'a real editable text field is still usable'
-    finally:
-        if opened.get('session_id'):
-            await service.close(opened['session_id'])
 
 
 async def test_text_typed_with_keys_cannot_press_enter_and_submit_a_place_order_form(tmp_path, monkeypatch):
-    service, opened = await open_shop(tmp_path, monkeypatch, '/fx/note-form')
-    try:
-        sid = opened['session_id']
-        box = ref_for(opened, 'textbox "Note"')
+    async with opened(tmp_path, monkeypatch, '/fx/note-form', routes=SHOP) as (service, first):
+        sid = first['session_id']
+        box = ref_for(first, 'textbox "Note"')
         for text in ('hi\n', 'hi\r'):
             refused = await service.act(sid, [{'type': 'type', 'ref': box, 'text': text, 'keys': True}])
             assert refused['status'] == 'invalid_request', text
@@ -194,33 +164,22 @@ async def test_text_typed_with_keys_cannot_press_enter_and_submit_a_place_order_
         assert 'PLACED' not in stopped['title']
         fine = await service.act(sid, [{'type': 'type', 'ref': box, 'text': 'hello', 'keys': True}])
         assert fine['status'] == 'ok' and 'PLACED' not in fine['title']
-    finally:
-        if opened.get('session_id'):
-            await service.close(opened['session_id'])
 
 
 async def test_a_luhn_valid_number_in_an_unrecognised_field_is_withheld_but_an_ordinary_value_is_shown(tmp_path, monkeypatch):
-    service, opened = await open_shop(tmp_path, monkeypatch, '/fx/ref-number')
-    try:
-        assert opened['status'] == 'ok', opened['status']
-        text = snapshot_text(opened)
+    async with opened(tmp_path, monkeypatch, '/fx/ref-number', routes=SHOP) as (_, first):
+        assert first['status'] == 'ok', first['status']
+        text = snapshot_text(first)
         assert '4242 4242' not in text, 'the card-shaped value is not emitted'
         assert 'order 12345' in text, 'an ordinary value still is'
-    finally:
-        if opened.get('session_id'):
-            await service.close(opened['session_id'])
 
 
 async def test_a_flight_search_form_with_dd_mm_yyyy_date_fields_is_not_a_payment_page(tmp_path, monkeypatch):
-    service, opened = await open_shop(tmp_path, monkeypatch, '/fx/flight-search')
-    try:
-        assert opened['status'] == 'ok', (opened['status'], opened.get('decision'))
-        sid = opened['session_id']
-        typed = await service.act(sid, [{'type': 'type', 'ref': ref_for(opened, 'textbox "Departure"'), 'text': '12/12/2026'}])
+    async with opened(tmp_path, monkeypatch, '/fx/flight-search', routes=SHOP) as (service, first):
+        assert first['status'] == 'ok', (first['status'], first.get('decision'))
+        sid = first['session_id']
+        typed = await service.act(sid, [{'type': 'type', 'ref': ref_for(first, 'textbox "Departure"'), 'text': '12/12/2026'}])
         assert typed['status'] == 'ok', typed['status']
-    finally:
-        if opened.get('session_id'):
-            await service.close(opened['session_id'])
 
 
 async def _refused(service, sid, action):
@@ -231,66 +190,46 @@ async def _refused(service, sid, action):
 
 
 async def test_c1_typing_with_keys_cannot_activate_a_button_a_summary_a_submit_input_or_a_button_role_textbox(tmp_path, monkeypatch):
-    service, opened = await open_shop(tmp_path, monkeypatch, '/fx/bypass-controls')
-    try:
-        sid = opened['session_id']
-        text = snapshot_text(opened)
+    async with opened(tmp_path, monkeypatch, '/fx/bypass-controls', routes=SHOP) as (service, first):
+        sid = first['session_id']
         for label in ('Buy alpha', 'Buy beta', 'Buy gamma', 'Buy delta', 'Place order', 'Place order two'):
-            ref = next(line.split(']')[0].split('[')[1] for line in text.splitlines() if label in line and '] ' in line and line.strip().startswith('['))
+            ref = ref_for(first, label)
             for clear in (True, False):
                 result = await _refused(service, sid, {'type': 'type', 'ref': ref, 'text': ' ', 'keys': True, 'clear': clear})
                 assert result['results'][0]['error_kind'] == 'field_forbidden' or result['status'] == 'needs_user_decision', (label, result['results'])
-        search = ref_for(opened, 'Search products')
+        search = ref_for(first, 'Search products')
         ok = await service.act(sid, [{'type': 'type', 'ref': search, 'text': 'iphone', 'keys': True, 'clear': False}])
         assert ok['status'] == 'ok', 'a real text field still takes typed text'
-    finally:
-        if opened.get('session_id'):
-            await service.close(opened['session_id'])
 
 
 async def test_c2_and_w1_links_to_the_pages_own_address_and_exempt_roles_with_a_buy_label_are_refused_for_click_and_keys(tmp_path, monkeypatch):
-    service, opened = await open_shop(tmp_path, monkeypatch, '/fx/bypass-links')
-    try:
-        sid = opened['session_id']
-        text = snapshot_text(opened)
+    async with opened(tmp_path, monkeypatch, '/fx/bypass-links', routes=SHOP) as (service, first):
+        sid = first['session_id']
         for label in ('Buy one', 'Buy two', 'Buy three', 'Buy four', 'Buy five', 'Place order three', 'Buy six', 'Buy seven', 'Buy eight'):
-            lines = [line for line in text.splitlines() if label in line and line.strip().startswith('[')]
-            assert lines, (label, text)
-            ref = lines[0].split(']')[0].split('[')[1]
+            ref = ref_for(first, label)
             for action in ({'type': 'click', 'ref': ref}, {'type': 'press', 'ref': ref, 'key': 'Enter'}, {'type': 'press', 'ref': ref, 'key': 'Space'}):
                 result = await _refused(service, sid, action)
                 assert result['status'] == 'needs_user_decision' and result['decision']['reason'] == 'payment', (label, action, result['status'])
-        follow = await service.act(sid, [{'type': 'click', 'ref': ref_for(opened, 'link "Acme Widget 3000"')}])
+        follow = await service.act(sid, [{'type': 'click', 'ref': ref_for(first, 'link "Acme Widget 3000"')}])
         assert follow['status'] == 'ok' and follow['url'].endswith('/fx/consent-target'), 'an ordinary same-site link still works'
-    finally:
-        if opened.get('session_id'):
-            await service.close(opened['session_id'])
 
 
 async def test_w2_clicking_a_label_of_a_hidden_place_order_button_is_refused(tmp_path, monkeypatch):
-    service, opened = await open_shop(tmp_path, monkeypatch, '/fx/bypass-label')
-    try:
-        sid = opened['session_id']
-        label = ref_for(opened, 'Continue')
+    async with opened(tmp_path, monkeypatch, '/fx/bypass-label', routes=SHOP) as (service, first):
+        sid = first['session_id']
+        label = ref_for(first, 'Continue')
         for action in ({'type': 'click', 'ref': label}, {'type': 'press', 'ref': label, 'key': 'Enter'}, {'type': 'press', 'ref': label, 'key': 'Space'}):
             result = await _refused(service, sid, action)
             assert result['status'] == 'needs_user_decision' and result['decision']['reason'] == 'payment', (action, result['status'])
-    finally:
-        if opened.get('session_id'):
-            await service.close(opened['session_id'])
 
 
 async def test_w3_typing_or_selecting_in_a_form_with_a_buy_now_submit_cannot_auto_submit_it(tmp_path, monkeypatch):
-    service, opened = await open_shop(tmp_path, monkeypatch, '/fx/bypass-autosubmit')
-    try:
-        sid = opened['session_id']
-        for action in ({'type': 'type', 'ref': ref_for(opened, 'textbox "Code"'), 'text': '1234'},
-                       {'type': 'select', 'ref': ref_for(opened, 'combobox "Size"'), 'option': 'L'}):
+    async with opened(tmp_path, monkeypatch, '/fx/bypass-autosubmit', routes=SHOP) as (service, first):
+        sid = first['session_id']
+        for action in ({'type': 'type', 'ref': ref_for(first, 'textbox "Code"'), 'text': '1234'},
+                       {'type': 'select', 'ref': ref_for(first, 'combobox "Size"'), 'option': 'L'}):
             result = await service.act(sid, [action])
             await asyncio.sleep(1.0)
             after = await service.act(sid, [{'type': 'scroll', 'direction': 'down'}])
             assert 'PLACED' not in result['title'] and 'PLACED' not in after['title'], (action, result['title'], after['title'])
             assert result['status'] == 'needs_user_decision' and result['decision']['reason'] == 'commit', (action, result['status'])
-    finally:
-        if opened.get('session_id'):
-            await service.close(opened['session_id'])

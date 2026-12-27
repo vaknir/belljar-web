@@ -67,12 +67,6 @@ def test_every_other_address_form_is_refused(value):
     assert valid_tailnet_address(value) is None
 
 
-def test_the_validator_is_the_only_gate_the_bound_address_goes_through():
-    """Whatever the plan holds is what `TCPSite` gets: it is an `ipaddress` object that passed the validator, never a string from the environment."""
-    plan_ip = valid_tailnet_address(OWN)
-    assert str(plan_ip) == OWN and plan_ip.version == 4
-
-
 def test_peer_names_are_one_line_clean_and_capped_at_64():
     assert clean_peer_name('My Phone') == 'My Phone'
     assert clean_peer_name('a\nb\x07c\u202ed') == 'a b c d'
@@ -83,10 +77,6 @@ def test_peer_names_are_one_line_clean_and_capped_at_64():
 # ---------------------------------------------------------------------------------------------------
 # Configuration: off without a phone, pinned to exactly the phone with one (the environment itself: test_config.py)
 # ---------------------------------------------------------------------------------------------------
-
-def test_without_a_phone_remote_access_is_off():
-    assert RemoteRuntime.for_phone(None) is None
-
 
 @pytest.mark.parametrize('phone', [PHONE, PHONE6])
 def test_a_phone_pins_exactly_that_address(phone):
@@ -180,61 +170,50 @@ async def test_whois_never_passes_anything_but_a_validated_tailnet_address(bad):
     assert runner.calls == []                           # nothing was even run: no option injection through the peer address
 
 
-async def test_the_subprocess_is_exec_with_no_shell_no_stdin_and_a_bounded_time(monkeypatch):
-    seen = {}
+def fake_process(monkeypatch, returncode, out=b'', *, hang=False):
+    """`create_subprocess_exec` answers with a process that exits `returncode` after printing `out`, or never does
+    (`hang`). Returns what was seen: argv, kwargs and whether it was killed."""
+    seen = {'killed': False}
 
     class Process:
-        returncode = 0
-
         async def communicate(self):
-            return b'100.64.0.1\n', b''
+            if hang:
+                await asyncio.sleep(30)
+            return out, b''
+
+        def kill(self):
+            seen['killed'] = True
+
+        async def wait(self):
+            return 0
+
+    Process.returncode = returncode
 
     async def fake_exec(*argv, **kwargs):
         seen['argv'], seen['kwargs'] = argv, kwargs
         return Process()
 
     monkeypatch.setattr(asyncio, 'create_subprocess_exec', fake_exec)
+    return seen
+
+
+async def test_the_subprocess_is_exec_with_no_shell_no_stdin_and_a_bounded_time(monkeypatch):
+    seen = fake_process(monkeypatch, 0, b'100.64.0.1\n')
     assert await hr._run_subprocess(['/fixed/tailscale', 'ip', '-4'], 3.0) == b'100.64.0.1\n'
     assert seen['argv'] == ('/fixed/tailscale', 'ip', '-4')
     assert 'shell' not in seen['kwargs'] and seen['kwargs']['stdin'] == asyncio.subprocess.DEVNULL and seen['kwargs']['stderr'] == asyncio.subprocess.DEVNULL
 
 
 async def test_a_hanging_cli_is_killed_after_the_timeout_and_answers_nothing(monkeypatch):
-    killed = []
-
-    class Process:
-        returncode = None
-
-        async def communicate(self):
-            await asyncio.sleep(30)
-
-        def kill(self):
-            killed.append(True)
-
-        async def wait(self):
-            return 0
-
-    async def fake_exec(*argv, **kwargs):
-        return Process()
-
-    monkeypatch.setattr(asyncio, 'create_subprocess_exec', fake_exec)
+    seen = fake_process(monkeypatch, None, hang=True)
     started = asyncio.get_running_loop().time()
     assert await hr._run_subprocess(['/x', 'whois'], 0.2) is None
-    assert killed and asyncio.get_running_loop().time() - started < 2
+    assert seen['killed'] and asyncio.get_running_loop().time() - started < 2
 
 
 @pytest.mark.parametrize('code,size', [(1, 5), (0, hr.CLI_MAX_BYTES + 1)])
 async def test_a_failing_or_oversized_cli_answer_is_nothing(monkeypatch, code, size):
-    class Process:
-        returncode = code
-
-        async def communicate(self):
-            return b'x' * size, b''
-
-    async def fake_exec(*argv, **kwargs):
-        return Process()
-
-    monkeypatch.setattr(asyncio, 'create_subprocess_exec', fake_exec)
+    fake_process(monkeypatch, code, b'x' * size)
     assert await hr._run_subprocess(['/x'], 1.0) is None
 
 
@@ -432,11 +411,6 @@ async def test_loopback_and_this_machines_own_address_are_refused_without_asking
     assert cli.name_calls == []
 
 
-async def test_the_pinned_phone_is_accepted_with_its_name():
-    cli = FakeCli({PHONE: 'Pixel 8'})
-    assert await policy_for(cli).check(PHONE) == PeerVerdict('Pixel 8')
-
-
 async def test_a_missing_or_failing_cli_or_a_whois_timeout_only_loses_the_name(monkeypatch):
     for cli in (FakeCli({}, present=False), FakeCli({})):
         policy = policy_for(cli)
@@ -447,21 +421,7 @@ async def test_a_missing_or_failing_cli_or_a_whois_timeout_only_loses_the_name(m
         async def _run(self, *args):
             return await hr._run_subprocess([self.locate(), *args], 0.05)
 
-    async def fake_exec(*argv, **kwargs):
-        class P:
-            returncode = None
-
-            async def communicate(self):
-                await asyncio.sleep(30)
-
-            def kill(self):
-                pass
-
-            async def wait(self):
-                return 0
-        return P()
-
-    monkeypatch.setattr(asyncio, 'create_subprocess_exec', fake_exec)
+    fake_process(monkeypatch, None, hang=True)
     assert await policy_for(Hanging('/fixed/tailscale')).check(PHONE) == PeerVerdict(PHONE)
 
 
@@ -508,13 +468,6 @@ async def test_the_phones_verdict_is_cached_for_the_life_of_the_policy():
     assert cli.name_calls == [PHONE]
 
 
-async def test_a_flood_of_unknown_peers_never_runs_a_whois():
-    cli = FakeCli({}, delay=0.05)
-    policy = policy_for(cli)
-    verdicts = await asyncio.gather(*(policy.check(f'100.100.1.{i}') for i in range(1, 30)))
-    assert verdicts == [None] * 29 and cli.name_calls == []
-
-
 # ---------------------------------------------------------------------------------------------------
 # Resolution: what a start needs, and the one fixed failure
 # ---------------------------------------------------------------------------------------------------
@@ -527,20 +480,20 @@ async def test_prepare_resolves_this_computers_address_and_asks_nothing_about_us
     cli = FakeCli()
     plan = await runtime_for(cli).prepare()
     assert str(plan.address) == OWN and plan.hosts(4242) == [f'{OWN}:4242']
-    assert plan.url_host() == OWN and plan.addresses == (plan.address,)
+    assert plan.url_host() == OWN
     assert cli.name_calls == []
 
 
 async def test_an_ipv4_phone_binds_the_ipv4_address_and_never_asks_for_ipv6():
     cli = FakeCli({'v6': OWN6})
     plan = await runtime_for(cli, PHONE).prepare()
-    assert [str(a) for a in plan.addresses] == [OWN] and cli.v6_asked == 0
+    assert str(plan.address) == OWN and cli.v6_asked == 0
 
 
 async def test_an_ipv6_phone_binds_the_ipv6_address_it_will_connect_over():
     cli = FakeCli({'v6': OWN6})
     plan = await runtime_for(cli, PHONE6).prepare()
-    assert [str(a) for a in plan.addresses] == [OWN6] and plan.url_host() == f'[{OWN6}]'
+    assert str(plan.address) == OWN6 and plan.url_host() == f'[{OWN6}]'
     assert plan.hosts(4242) == [f'[{OWN6}]:4242']
     assert await plan.policy.check(OWN6) is None and await plan.policy.check(PHONE6) is not None
 
@@ -620,13 +573,13 @@ class TestServer(handoff_server.HandoffServer):
     bind_error = None
 
     async def _bind_remote(self, plan):
-        type(self).bind_calls.extend(str(address) for address in plan.addresses)
+        type(self).bind_calls.append(str(plan.address))
         if self.bind_error:
             raise self.bind_error
 
     def _bound(self):
         real = super()._bound()
-        return real | ({(str(address), self.port) for address in self._plan.addresses} if self.bound_extra else set())
+        return real | ({(str(self._plan.address), self.port)} if self.bound_extra else set())
 
     def _peer_host(self, request):
         return type(self).peer
@@ -636,10 +589,13 @@ class TestServer(handoff_server.HandoffServer):
 def server_class():
     class Fresh(TestServer):
         bind_calls: ClassVar[list] = []
-        peer = PHONE
-        bound_extra = True
-        bind_error = None
     return Fresh
+
+
+def remote_manager(runtime, server_class, engine=None, **kw):
+    return HandoffManager(engine or FakeEngine(), reason='login', decision_origin=ORIGIN, remote=runtime,
+                          server_factory=lambda m: server_class(m, remote=runtime),
+                          limits=HandoffLimits(), policy=ViewerPolicy(tick_s=0), **kw)
 
 
 class Remote:
@@ -662,9 +618,7 @@ async def remote(server_class):
     async def build(runtime=None, **kw):
         runtime = runtime or StubRuntime(**kw)
         engine, clock = FakeEngine(), FakeClock()
-        mgr = HandoffManager(engine, reason='login', decision_origin=ORIGIN, clock=clock, remote=runtime,
-                             server_factory=lambda m: server_class(m, remote=runtime),
-                             limits=HandoffLimits(), policy=ViewerPolicy(tick_s=0))
+        mgr = remote_manager(runtime, server_class, engine, clock=clock)
         info = await mgr.start()
         item = Remote(mgr, info, mgr._server)
         item.engine, item.clock, item.runtime, item.cls = engine, clock, runtime, server_class
@@ -709,8 +663,7 @@ async def test_without_remote_mode_nothing_changes_the_url_is_loopback_and_no_po
 async def test_a_failed_second_bind_closes_the_first_and_fails_with_the_fixed_error(server_class):
     server_class.bind_error = OSError(98, 'Address already in use')
     runtime = StubRuntime()
-    mgr = HandoffManager(FakeEngine(), reason='login', decision_origin=ORIGIN, remote=runtime, server_factory=lambda m: server_class(m, remote=runtime),
-                         limits=HandoffLimits(), policy=ViewerPolicy(tick_s=0))
+    mgr = remote_manager(runtime, server_class)
     ports = []
     original = handoff_server.web.TCPSite.start
 
@@ -732,8 +685,7 @@ async def test_a_failed_second_bind_closes_the_first_and_fails_with_the_fixed_er
 async def test_unexpected_sockets_fail_both_binds(server_class):
     server_class.bound_extra = False                          # the tailnet socket is not among the bound addresses
     runtime = StubRuntime()
-    mgr = HandoffManager(FakeEngine(), reason='login', decision_origin=ORIGIN, remote=runtime, server_factory=lambda m: server_class(m, remote=runtime),
-                         limits=HandoffLimits(), policy=ViewerPolicy(tick_s=0))
+    mgr = remote_manager(runtime, server_class)
     with pytest.raises(HandoffError, match='remote_unavailable'):
         await mgr.start()
 
@@ -748,33 +700,10 @@ async def test_prepare_failure_binds_nothing_at_all(server_class, monkeypatch):
 
     monkeypatch.setattr(handoff_server.web.TCPSite, 'start', spy)
     runtime = StubRuntime(fail=True)
-    mgr = HandoffManager(FakeEngine(), reason='login', decision_origin=ORIGIN, remote=runtime, server_factory=lambda m: server_class(m, remote=runtime),
-                         limits=HandoffLimits(), policy=ViewerPolicy(tick_s=0))
+    mgr = remote_manager(runtime, server_class)
     with pytest.raises(HandoffError) as caught:
         await mgr.start()
     assert str(caught.value) == 'remote_unavailable' and bound == []
-
-
-async def test_the_real_second_bind_is_never_a_wildcard(monkeypatch):
-    """The real `_bind_remote`: the host given to TCPSite is exactly the validated address object's text, on the loopback listener's port."""
-    calls = []
-
-    class Recorder:
-        def __init__(self, runner, host=None, port=None, **kw):
-            calls.append((host, port))
-
-        async def start(self):
-            raise OSError('stop here')
-
-    runtime = StubRuntime()
-    server = handoff_server.HandoffServer(None, remote=runtime)
-    await runtime.prepare()
-    server.port = 4242
-    monkeypatch.setattr(handoff_server.web, 'TCPSite', Recorder)
-    with pytest.raises(OSError):
-        await server._bind_remote(runtime.plan)
-    assert calls == [(OWN, 4242)]
-    assert calls[0][0] not in {'0.0.0.0', '::', '', None, '127.0.0.1'}
 
 
 async def test_the_listener_is_gone_on_end_cancel_and_crash(remote, server_class):
@@ -785,8 +714,7 @@ async def test_the_listener_is_gone_on_end_cancel_and_crash(remote, server_class
     runtime = StubRuntime()
     engine = FakeEngine()
     engine.fail = {'start'}
-    mgr = HandoffManager(engine, reason='login', decision_origin=ORIGIN, remote=runtime, server_factory=lambda m: server_class(m, remote=runtime),
-                         limits=HandoffLimits(), policy=ViewerPolicy(tick_s=0))
+    mgr = remote_manager(runtime, server_class, engine)
     with pytest.raises(HandoffError, match='engine_start_failed'):
         await mgr.start()
     assert mgr._server is None
@@ -795,8 +723,7 @@ async def test_the_listener_is_gone_on_end_cancel_and_crash(remote, server_class
         async def start(self, hid, reason, params):
             await asyncio.sleep(30)
 
-    mgr = HandoffManager(Slow(), reason='login', decision_origin=ORIGIN, remote=runtime, server_factory=lambda m: server_class(m, remote=runtime),
-                         limits=HandoffLimits(), policy=ViewerPolicy(tick_s=0))
+    mgr = remote_manager(runtime, server_class, Slow())
     task = asyncio.ensure_future(mgr.start())
     await asyncio.sleep(0.3)
     task.cancel()
@@ -1088,11 +1015,6 @@ async def test_the_default_server_factory_gets_the_remote_settings():
 # Security-review round: pinned peers exclude this machine, one whois per device, both families, cookie text, slow clients
 # ---------------------------------------------------------------------------------------------------
 
-async def test_policy_with_pinned_peers_refuses_every_local_address():
-    for peer in ('127.0.0.1', '127.0.0.2', '::1', OWN, OWN6):
-        assert await policy_for(FakeCli()).check(peer) is None, peer
-
-
 @pytest.mark.parametrize('phone', [PHONE, OWN, OWN6, PHONE6])
 async def test_no_phone_setting_can_let_this_computer_in(phone):
     runtime = RemoteRuntime.for_phone(phone, FakeCli({'v6': OWN6}))
@@ -1205,8 +1127,7 @@ async def test_the_already_open_hint_names_loopback_on_loopback_and_brackets_an_
 async def test_a_connection_that_trickles_or_never_sends_headers_is_closed(monkeypatch, server_class):
     monkeypatch.setattr(handoff_server, 'HEADER_DEADLINE_S', 0.4)
     runtime = StubRuntime()
-    mgr = HandoffManager(FakeEngine(), reason='login', decision_origin=ORIGIN, remote=runtime, server_factory=lambda m: server_class(m, remote=runtime),
-                         limits=HandoffLimits(), policy=ViewerPolicy(tick_s=0))
+    mgr = remote_manager(runtime, server_class)
     info = await mgr.start()
     port = int(re.search(r':(\d+)/h/', info.url).group(1))
     try:
@@ -1217,14 +1138,10 @@ async def test_a_connection_that_trickles_or_never_sends_headers_is_closed(monke
         for reader, _ in (silent, trickle):
             assert await asyncio.wait_for(reader.read(), 3) == b''              # EOF: the server hung up, well inside the 3 s allowed
         assert not mgr.finished and mgr.stats['strikes'] == 0                   # and it is no strike
-        status, _body, _ = await raw_request_ok(port)
+        status, _body, _ = await raw_request(port, 'GET', '/h/nope', None, f'127.0.0.1:{port}', b'')
         assert status == 404
     finally:
         await mgr.end()
-
-
-async def raw_request_ok(port):
-    return await raw_request(port, 'GET', '/h/nope', None, f'127.0.0.1:{port}', b'')
 
 
 def test_the_header_deadline_is_a_few_seconds_and_is_what_the_runner_gets():

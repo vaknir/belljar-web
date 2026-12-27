@@ -181,10 +181,7 @@ def _switch(version=None, *, undo=False, reader=False, dns=None):
                 require_dns_support(target)
                 extra.extend(["--dns", resolver])
             prepare(target, extra)
-        if reader:
-            verify(target, reader=True)
-        else:
-            verify(target)
+        verify(target, reader=reader)
         rt.atomic(
             rt.HOME / "active.json",
             json.dumps({"current": target, "previous": state["current"]}).encode(),

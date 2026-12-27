@@ -156,6 +156,7 @@ HOSTILE_HOSTS = {
     'v4 translated': '[::ffff:0:7f00:1]',
     'nat64 well known': '[64:ff9b::7f00:1]',
     'nat64 local use': '[64:ff9b:1::a9fe:a9fe]',
+    'nat64 public v4': '[64:ff9b::1.1.1.1]',
     '6to4': '[2002:7f00:1::1]',
     'teredo': '[2001:0:4136:e378:8000:63bf:3fff:fdd2]',
     'link local': '[fe80::1]',
@@ -467,11 +468,10 @@ async def test_an_internationalised_name_is_fetched(wire, url, asked, host_heade
     assert wire.requests == [(host_header, '/')] and wire.dials == [(PUBLIC, 80)]
 
 
-@pytest.mark.parametrize('url,dial', [('http://8.8.8.8/', ('8.8.8.8', 80))])
-async def test_a_public_ipv4_literal_is_dialled(wire, url, dial):
+async def test_a_public_ipv4_literal_is_dialled(wire):
     wire.page('<p>ok</p>')
-    _, content, _ = await network.fetch(url)
-    assert 'ok' in content and wire.dials == [dial] and wire.lookups == []
+    _, content, _ = await network.fetch('http://8.8.8.8/')
+    assert 'ok' in content and wire.dials == [('8.8.8.8', 80)] and wire.lookups == []
 
 
 async def test_a_public_ipv6_literal_is_dialled(wire):

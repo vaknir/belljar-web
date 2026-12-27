@@ -9,6 +9,7 @@ import time
 from contextlib import asynccontextmanager
 
 from session_harness import LIVE, page, use_fixtures
+from test_session_e2e_handoff import GUARD_JS
 
 from belljar_web import guards
 from belljar_web.session import SessionHooks, SessionManager
@@ -26,7 +27,6 @@ HO = page(
     "<button id=b style='position:absolute;left:20px;top:120px;width:120px;height:40px' onclick=\"n++;cnt.textContent='clicks '+n\">Count</button>"
     "<textarea id=t style='position:absolute;left:20px;top:180px;width:300px;height:60px' oninput=\"tt.textContent='ta:'+this.value.length\"></textarea>"
     "<input type=file id=f style='position:absolute;left:20px;top:260px;width:200px;height:30px' onchange=\"ff.textContent='file chosen'\">"
-    "<button id=hb style='position:absolute;left:20px;top:310px' onclick=\"fetch('/fx/__hits').then(r=>r.text()).then(x=>hits.textContent=x)\">Show hits</button>"
     "<div id=spin style='position:absolute;left:700px;top:50px;width:60px;height:60px;background:red;animation:s 1s linear infinite'></div>"
     "<style>@keyframes s{to{transform:rotate(360deg)}}p{position:absolute;margin:0;left:400px}</style>"
     "<p id=cnt style='top:130px'>clicks 0</p><p id=echo style='top:160px'>echo:</p><p id=uu style='top:190px'>u:</p>"
@@ -52,22 +52,15 @@ IDP_POPUP = page("<body style='margin:0'><h2>Fake Google popup</h2><button id=ok
                  "onclick=\"opener.postMessage('signed-in','*');window.close()\">Done</button></body>", 'Popup')
 ROUTES = {'/fx/ho': HO, '/fx/ho2': HO2, '/fx/idp/signin': IDP, '/fx/idp/popup': IDP_POPUP}
 
-# Observe what the container clears: wrap clearIdpState and record the cookies that REMAIN in the fixture server's hit log.
-GUARD_JS = ("const HH=require('/opt/app/session_handoff.cjs'),orig=HH.clearIdpState;"
-            "HH.clearIdpState=async function(s,p,seen){const r=await orig.call(this,s,p,seen);"
-            "HITS.push('CLEARED '+r+' remaining='+JSON.stringify((await s.context.cookies()).map(c=>c.name+'@'+c.domain)));return r};")
-
 
 class Viewer:
     """What H3's manager does with the pipe: grant a credit per frame, keep every frame and event."""
 
     def __init__(self, live, *, auto_credit=True):
         self.live, self.frames, self.events, self.auto_credit, self.seq = live, [], [], auto_credit, 0
-        self.times = []
 
     def on_frame(self, frame):
         self.frames.append(frame)
-        self.times.append(time.monotonic())
         if self.auto_credit:
             asyncio.ensure_future(self.live.transport.hv_credit(1))
 
@@ -158,13 +151,11 @@ async def test_screencast_input_pacing_redaction_and_dialogs_on_a_real_page(tmp_
         await viewer.click(100, 85)
         await viewer.type('Secret-HORSE-9')
         await viewer.click(100, 210)
-        await live.transport.hv_input(viewer.seq + 1, {'kind': 'text', 'text': 'x' * 300})
-        viewer.seq += 1
+        await viewer.send({'kind': 'text', 'text': 'x' * 300})
         await viewer.send({'kind': 'key', 'key': 'Enter', 'type': 'down', 'shift': False})
         await viewer.send({'kind': 'key', 'key': 'Enter', 'type': 'up'})
         # stale and invalid input must do nothing
-        await live.transport.hv_input(viewer.seq + 1, {'kind': 'mouse', 'type': 'pressed', 'x': 9999, 'y': 5, 'button': 'left'})
-        viewer.seq += 1
+        await viewer.send({'kind': 'mouse', 'type': 'pressed', 'x': 9999, 'y': 5, 'button': 'left'})
         await viewer.click(500, 150)                          # a harmless click: the Enter above may have been a form submit
         await viewer.click(100, 275)                          # the file input: the chooser must be cancelled, not stall the page
         await asyncio.sleep(1)
@@ -221,7 +212,7 @@ async def test_approved_idp_main_navigation_popup_hold_clearing_and_nothing_pers
         assert summary['ended_off_site'] is False
 
         # afterwards: Google's cookies are gone, the site's remain, and the approval did not outlive the handoff
-        shown = await live.act({'type': 'click', 'ref': (await live.snapshot()) and ref(await live.snapshot(), 'Show hits')})
+        await live.act({'type': 'click', 'ref': ref(await live.snapshot(), 'Show hits')})
         await asyncio.sleep(1)
         shown = await live.snapshot()
         match = re.search(r'CLEARED (\d+) remaining=(\[.*?\])', page_text(shown))

@@ -21,7 +21,6 @@ from handoff_fakes import (
     FakeServer,
     FakeSink,
     frame,
-    jpeg,
     settle,
 )
 
@@ -180,14 +179,13 @@ class Rig:
             await self.mgr.tick()
         return sink
 
-    async def claim(self, cookie=...):
+    async def claim(self):
         """Load the page and open the socket (no hello yet): `(sink, nonce)`."""
-        nonce = self.load_page() if cookie is ... else None
+        nonce = self.load_page()
         sink = FakeSink()
-        fresh = self.mgr.claim_viewer(sink, self.cookie if cookie is ... else cookie)
+        fresh = self.mgr.claim_viewer(sink, self.cookie)
         assert fresh
-        if cookie is ...:
-            self.cookie = fresh
+        self.cookie = fresh
         return sink, nonce
 
     def load_page(self):
@@ -516,6 +514,7 @@ async def test_no_credit_is_given_and_none_given_back_while_no_viewer_is_bound(r
     r.engine.push(frame(1))
     await settle(10)
     assert r.engine.credits == [] and r.mgr.stats['frames_dropped']['no_viewer'] == 1
+    assert r.mgr.stats['frames'] == 0 and r.mgr._meta is None
     sink = await r.attach(active=False, frame_first=False)
     assert r.engine.credits and sum(n for _, n in r.engine.credits) == 2, 'the first hello grants the balance'
     assert sink.kinds()[0] == 'ready'
@@ -718,13 +717,11 @@ async def test_pointer_moves_are_coalesced_to_30_per_second(rig):
     await r.start()
     sink = await r.attach()
     moved = {'kind': 'mouse', 'type': 'moved', 'x': 3, 'y': 3, 'button': 'none'}
-    sent = 0
     for seq in range(1, 61):                               # 60 moves in one second, every 1/60 s
         await r.say(sink, {'t': 'in', 'hid': r.mgr.hid, 'seq': seq, 'ev': moved})
         r.clock.advance(1 / 60)
-        sent += 1
     assert 15 <= len(r.engine.inputs) <= 30                # never more than 30 per second
-    assert r.mgr.stats['inputs_dropped']['coalesced'] == sent - len(r.engine.inputs)
+    assert r.mgr.stats['inputs_dropped']['coalesced'] == 60 - len(r.engine.inputs)
     assert not r.mgr.finished                              # coalescing is not a violation
 
 
@@ -1062,15 +1059,6 @@ async def test_a_frame_goes_to_the_viewer_as_meta_then_bytes_and_the_ack_returns
     assert r.mgr.stats['frames'] == 1 and r.mgr.stats['frame_bytes'] == 5_000
 
 
-async def test_frames_may_arrive_as_base64_text(rig):
-    r = rig()
-    await r.start()
-    sink = await r.attach(frame_first=False)
-    r.engine.push(frame(1, b64=True))
-    await settle(10)
-    assert sink.binary == [jpeg()]
-
-
 async def test_a_stalled_viewer_gets_at_most_two_frames_even_from_a_container_that_ignores_credits(rig):
     r = rig(policy_kw={'frame_burst': 100})
     await r.start()
@@ -1135,7 +1123,7 @@ async def test_a_one_megabyte_frame_is_dropped_by_default(rig):
 @pytest.mark.parametrize('bad', [
     {'jpeg': b'GIF89a' + b'x' * 100},                      # not a JPEG
     {'jpeg': b'\xff'},                                     # too short for SOI
-    {'jpeg': None, 'jpeg_b64': '!!!not base64!!!'},
+    {'jpeg': None},
     {'target': 'iframe'}, {'n': 0}, {'n': True}, {'n': '3'},
     {'meta': {'w': 0, 'h': 10, 'scale': 1, 'offset_top': 0}}, {'meta': {'w': 99999, 'h': 10, 'scale': 1, 'offset_top': 0}},
     {'meta': {'w': 10, 'h': 10, 'scale': 0, 'offset_top': 0}}, {'meta': {'w': 10, 'h': 10, 'scale': float('nan'), 'offset_top': 0}},
@@ -1225,15 +1213,6 @@ async def test_a_socket_that_has_not_said_hello_gets_no_frames_and_no_events(rig
     r.engine.push({'op': 'hv_event', 'kind': 'nav', 'origin': ORIGIN})
     await settle(10)
     assert pending.json == [] and pending.binary == [] and r.mgr.stats['frames_dropped']['no_viewer'] == 1
-
-
-async def test_frames_with_no_viewer_are_dropped_and_not_kept(rig):
-    r = rig()
-    await r.start()
-    r.engine.push(frame(1))
-    await settle(10)
-    assert r.mgr.stats['frames_dropped']['no_viewer'] == 1 and r.mgr.stats['frames'] == 0
-    assert r.mgr._meta is None
 
 
 async def test_a_viewer_that_cannot_take_a_frame_is_dropped_and_the_credit_balance_is_restored(rig):
@@ -1461,7 +1440,7 @@ async def test_the_log_has_the_lifecycle_and_never_the_token_url_frames_keystrok
     await r.say(sink, {'t': 'in', 'hid': r.mgr.hid, 'seq': 50, 'ev': {'kind': 'mouse', 'type': 'pressed', 'x': 777, 'y': 555,
                                                                          'button': 'left'}})
     await r.say(sink, {'t': 'in', 'hid': r.mgr.hid, 'seq': 51, 'ev': {'kind': 'text', 'text': 'pasted-' + secret, 'paste': True}})
-    r.engine.push(frame(1, size=4_000, b64=True))
+    r.engine.push(frame(1, size=4_000))
     r.engine.push({'op': 'hv_event', 'kind': 'nav', 'origin': 'https://evil-origin.example'})
     await settle(10)
     r.engine.fail.add('send_input')

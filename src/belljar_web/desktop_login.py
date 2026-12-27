@@ -127,8 +127,6 @@ class Connections:
                 # Cookie presence is not proof the server accepted authentication.
                 self.result = {'status': 'connected', 'site': site, 'remembered': result['remember'],
                                'authentication_verified': False}
-        except asyncio.CancelledError:
-            raise
         except ConnectionError as exc:
             reason = {'no_site_cookies': 'no_site_cookies', 'revoked': 'disconnected'}.get(str(exc), 'desktop_login_failed')
             self.result = {'status': 'unavailable', 'reason': reason, 'site': site}

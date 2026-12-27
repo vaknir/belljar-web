@@ -42,7 +42,7 @@ async def main(show_schema: bool) -> int:
         if show_schema:
             for tool in tools:
                 if tool.name == "browse_act":
-                    schema = getattr(tool, "input_schema", None) or tool.inputSchema  # renamed in newer FastMCP
+                    schema = tool.input_schema
                     actions = schema["properties"]["actions"]
                     kinds = [v["properties"]["type"]["const"] for v in actions["items"]["oneOf"]]
                     print(json.dumps({"browse_act action types": kinds}))

@@ -5,6 +5,10 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const g = require(path.join(__dirname, '../sandbox/session_guards.cjs'));
 const act = require(path.join(__dirname, '../sandbox/session_act.cjs'));
+// Tests that stub v2.resolveRef need no restore of their own.
+const v2 = require(path.join(__dirname, '../sandbox/snapshot_v2.cjs'));
+const resolveRef = v2.resolveRef;
+test.afterEach(() => { v2.resolveRef = resolveRef; });
 // The obscured probe and the value read-back of `type` (session_act.cjs hitInPage / valueInPage): the fake field is never covered and
 // every read sees a new value (the page kept what was typed).
 let fakeValue = 0;
@@ -170,55 +174,43 @@ test('type_secret: registers for redaction before typing, zeroes the frame copy,
   const marks = [];
   const handle = {fill: async value => {order.push(['fill', value, secrets.has(value), marks.length]);},
     evaluate: async () => {marks.push(1);}, dispose: async () => {}};
-  const v2 = require(path.join(__dirname, '../sandbox/snapshot_v2.cjs'));
-  const original = v2.resolveRef;
   v2.resolveRef = async () => ({ok: true, handle, node: {tag: 'input', input_type: 'password'}});
-  try {
-    const session = {...fakeSession(), secrets, navSeq: 0, navCommits: 0, netInflight: new Set(), lastNetAt: 0,
-      network: {}, commit: null};
-    const frame = {action: {type: 'type_secret', ref: 'e2', secret_b64: Buffer.from('S3cr3t-Value').toString('base64')}};
-    const page = {evaluate: async () => 0};
-    const result = await act.PRIMITIVES.type_secret(page, session, frame, []);
-    assert.deepEqual(result, {outcome: 'done'});
-    assert.deepEqual(order, [['fill', 'S3cr3t-Value', true, 1]], 'registered for redaction and marked before it was typed');
-    assert.equal(frame.action.secret_b64, '', 'the frame copy is blanked');
-    // refusals are fixed kinds
-    const bad = await act.PRIMITIVES.type_secret(page, session, {action: {ref: 'e2', secret_b64: ''}}, []);
-    assert.equal(bad.error_kind, 'invalid_secret_file');
-    v2.resolveRef = async () => ({ok: true, handle, node: {tag: 'button', input_type: 'submit'}});
-    const button = await act.PRIMITIVES.type_secret(page, session,
-      {action: {ref: 'e2', secret_b64: Buffer.from('abcd').toString('base64')}}, []);
-    assert.equal(button.error_kind, 'secret_not_allowed');
-    v2.resolveRef = async () => ({ok: false, error_kind: 'ref_changed'});
-    const moved = await act.PRIMITIVES.type_secret(page, session,
-      {action: {ref: 'e2', secret_b64: Buffer.from('abcd').toString('base64')}}, []);
-    assert.equal(moved.error_kind, 'ref_changed');
-  } finally {
-    v2.resolveRef = original;
-  }
+  const session = {...fakeSession(), secrets, navSeq: 0, navCommits: 0, netInflight: new Set(), lastNetAt: 0,
+    network: {}, commit: null};
+  const frame = {action: {type: 'type_secret', ref: 'e2', secret_b64: Buffer.from('S3cr3t-Value').toString('base64')}};
+  const page = {evaluate: async () => 0};
+  const result = await act.PRIMITIVES.type_secret(page, session, frame, []);
+  assert.deepEqual(result, {outcome: 'done'});
+  assert.deepEqual(order, [['fill', 'S3cr3t-Value', true, 1]], 'registered for redaction and marked before it was typed');
+  assert.equal(frame.action.secret_b64, '', 'the frame copy is blanked');
+  // refusals are fixed kinds
+  const bad = await act.PRIMITIVES.type_secret(page, session, {action: {ref: 'e2', secret_b64: ''}}, []);
+  assert.equal(bad.error_kind, 'invalid_secret_file');
+  v2.resolveRef = async () => ({ok: true, handle, node: {tag: 'button', input_type: 'submit'}});
+  const button = await act.PRIMITIVES.type_secret(page, session,
+    {action: {ref: 'e2', secret_b64: Buffer.from('abcd').toString('base64')}}, []);
+  assert.equal(button.error_kind, 'secret_not_allowed');
+  v2.resolveRef = async () => ({ok: false, error_kind: 'ref_changed'});
+  const moved = await act.PRIMITIVES.type_secret(page, session,
+    {action: {ref: 'e2', secret_b64: Buffer.from('abcd').toString('base64')}}, []);
+  assert.equal(moved.error_kind, 'ref_changed');
 });
 
 test('typing is refused for sensitive-prefiltered and password fields even if the host forgot', async () => {
-  const v2 = require(path.join(__dirname, '../sandbox/snapshot_v2.cjs'));
-  const original = v2.resolveRef;
   const session = {...fakeSession(), navSeq: 0, navCommits: 0, netInflight: new Set(), secrets: new Set(), network: {}};
   const handle = {fill: async () => assert.fail('must not type'), type: async () => assert.fail('must not type'),
     press: async () => assert.fail('must not press'), dispose: async () => {}};
-  try {
-    for (const node of [{tag: 'input', input_type: 'password', sensitive_prefilter: false},
-      {tag: 'input', input_type: 'text', sensitive_prefilter: true}, {tag: 'input', input_type: 'text'}]) {
-      v2.resolveRef = async () => ({ok: true, handle, node});
-      const typed = await act.PRIMITIVES.type(kbPage(), session, {action: {type: 'type', ref: 'e1', text: 'x'}}, []);
-      assert.equal(typed.error_kind, 'field_forbidden', JSON.stringify(node));
-      const pressed = await act.PRIMITIVES.press({}, session, {action: {type: 'press', ref: 'e1', key: 'Backspace'}}, []);
-      assert.equal(pressed.error_kind, 'field_forbidden');
-    }
-    v2.resolveRef = async () => ({ok: true, handle, node: {tag: 'input', input_type: 'file', sensitive_prefilter: false}});
-    const clicked = await act.PRIMITIVES.click({}, session, {action: {type: 'click', ref: 'e1'}}, []);
-    assert.equal(clicked.error_kind, 'field_forbidden');
-  } finally {
-    v2.resolveRef = original;
+  for (const node of [{tag: 'input', input_type: 'password', sensitive_prefilter: false},
+    {tag: 'input', input_type: 'text', sensitive_prefilter: true}, {tag: 'input', input_type: 'text'}]) {
+    v2.resolveRef = async () => ({ok: true, handle, node});
+    const typed = await act.PRIMITIVES.type(kbPage(), session, {action: {type: 'type', ref: 'e1', text: 'x'}}, []);
+    assert.equal(typed.error_kind, 'field_forbidden', JSON.stringify(node));
+    const pressed = await act.PRIMITIVES.press({}, session, {action: {type: 'press', ref: 'e1', key: 'Backspace'}}, []);
+    assert.equal(pressed.error_kind, 'field_forbidden');
   }
+  v2.resolveRef = async () => ({ok: true, handle, node: {tag: 'input', input_type: 'file', sensitive_prefilter: false}});
+  const clicked = await act.PRIMITIVES.click({}, session, {action: {type: 'click', ref: 'e1'}}, []);
+  assert.equal(clicked.error_kind, 'field_forbidden');
 });
 
 // ---- review fixes -----------------------------------------------------------------------------
@@ -271,39 +263,31 @@ const actSession = (extra = {}) => ({...fakeSession(), navSeq: 0, navCommits: 0,
 const kbPage = (typed = []) => ({keyboard: {type: async char => typed.push('type:' + char), press: async key => typed.push('press:' + key)}});
 
 test('type keys=true sends ONE character at a time, 40 ms apart, and the whole 256 characters fit the action cap', async () => {
-  const v2 = require(path.join(__dirname, '../sandbox/snapshot_v2.cjs'));
-  const original = v2.resolveRef;
   const typed = [];
   const handle = {fill: async () => {}, focus: async () => {}, evaluate: async fn => fn.name === 'hitInPage' ? true : fn.name === 'valueInPage' ? String(++fakeValue) : (fn.name === 'typableInPage' || fn.name === 'focusOkInPage' ? true : ''), dispose: async () => {}};
   v2.resolveRef = async () => ({ok: true, handle, node: {tag: 'input', input_type: 'text', sensitive_prefilter: false}});
-  try {
-    const started = Date.now();
-    const r = await act.PRIMITIVES.type(kbPage(typed), actSession(), {action: {type: 'type', ref: 'e1', text: 'x'.repeat(256), keys: true}}, []);
-    assert.equal(r.outcome, 'done');
-    assert.equal(typed.length, 256);
-    assert.ok(Date.now() - started < act.ACTION_CAP_MS, 'the per-character delay stays under the action cap');
-  } finally { v2.resolveRef = original; }
+  const started = Date.now();
+  const r = await act.PRIMITIVES.type(kbPage(typed), actSession(), {action: {type: 'type', ref: 'e1', text: 'x'.repeat(256), keys: true}}, []);
+  assert.equal(r.outcome, 'done');
+  assert.equal(typed.length, 256);
+  assert.ok(Date.now() - started < act.ACTION_CAP_MS, 'the per-character delay stays under the action cap');
 });
 
 test('obscured is reported within about 2 s with what covers the target, and secrets are scrubbed from the hint', async () => {
-  const v2 = require(path.join(__dirname, '../sandbox/snapshot_v2.cjs'));
-  const original = v2.resolveRef;
   const timeouts = [];
   const handle = {click: async options => { timeouts.push(options.timeout);
       throw Object.assign(new Error('Timeout\n - <div class="modal"> intercepts pointer events'), {name: 'TimeoutError'}); },
     evaluate: async () => ({role: 'dialog', name: 'Sign in as alice-test to continue', controls: 3, shadow: false}), dispose: async () => {}};
   v2.resolveRef = async () => ({ok: true, handle, node: {tag: 'button', input_type: 'button'}});
-  try {
-    const s = actSession({secrets: new Set(['alice-test'])});
-    const r = await act.PRIMITIVES.click({}, s, {action: {type: 'click', ref: 'e1'}}, []);
-    assert.deepEqual(r, {outcome: 'failed', error_kind: 'obscured', covered_by: {role: 'dialog', name: 'Sign in as [redacted] to continue', controls: 3, shadow: false}});
-    assert.deepEqual(timeouts, [2000], 'fails fast: one 2 s attempt, no 8 s retry for an overlay');
-    // a target that is merely slow to settle still gets the long wait
-    const slow = [];
-    handle.click = async options => { slow.push(options.timeout); if (slow.length === 1) throw Object.assign(new Error('waiting for element to be stable'), {name: 'TimeoutError'}); };
-    assert.deepEqual(await act.PRIMITIVES.click({}, actSession(), {action: {type: 'click', ref: 'e1'}}, []), {outcome: 'done'});
-    assert.deepEqual(slow, [2000, 8000]);
-  } finally { v2.resolveRef = original; }
+  const s = actSession({secrets: new Set(['alice-test'])});
+  const r = await act.PRIMITIVES.click({}, s, {action: {type: 'click', ref: 'e1'}}, []);
+  assert.deepEqual(r, {outcome: 'failed', error_kind: 'obscured', covered_by: {role: 'dialog', name: 'Sign in as [redacted] to continue', controls: 3, shadow: false}});
+  assert.deepEqual(timeouts, [2000], 'fails fast: one 2 s attempt, no 8 s retry for an overlay');
+  // a target that is merely slow to settle still gets the long wait
+  const slow = [];
+  handle.click = async options => { slow.push(options.timeout); if (slow.length === 1) throw Object.assign(new Error('waiting for element to be stable'), {name: 'TimeoutError'}); };
+  assert.deepEqual(await act.PRIMITIVES.click({}, actSession(), {action: {type: 'click', ref: 'e1'}}, []), {outcome: 'done'});
+  assert.deepEqual(slow, [2000, 8000]);
 });
 
 test('B2: every settle wait fits under the one per-action deadline', async () => {
@@ -505,7 +489,7 @@ test('round 3: an error page that shows up SLOWLY (past the old 1 s poll) is sti
   assert.equal(s.errorDebt, true);
   setTimeout(() => { url = 'chrome-error://chromewebdata/'; g.mainFrameNavigated(url, s); }, 1800);
   const started = Date.now();
-  await g.settleAbortedNavigation(page, s, ms => new Promise(r => setTimeout(r, ms)), 20_000);
+  await g.settleAbortedNavigation(page, s, 20_000);
   if (s.recoveryWork) await s.recoveryWork;
   assert.ok(Date.now() - started >= 1700, 'it waited for the slow error page');
   assert.deepEqual(went, ['back']);
@@ -517,7 +501,7 @@ test('round 3: the wait is bounded by the per-action deadline and a missing erro
   const page = {url: () => 'https://www.etihad.com/start', goBack: async () => {}, waitForLoadState: async () => {}};
   const s = {...fakeSession(), page, leaving: false, errorDebt: true, lastAbortAt: Date.now()};
   const started = Date.now();
-  await g.settleAbortedNavigation(page, s, ms => new Promise(r => setTimeout(r, ms)), 300);
+  await g.settleAbortedNavigation(page, s, 300);
   assert.ok(Date.now() - started < 1200, `waited ${Date.now() - started} ms with 300 ms left`);
 });
 
@@ -671,58 +655,50 @@ test('round 4 (M24): act() called with our error page already showing recovers B
 });
 
 test('type refuses control characters in the text before touching the page (an Enter or a Tab typed with keys is not text)', async () => {
-  const v2 = require(path.join(__dirname, '../sandbox/snapshot_v2.cjs'));
-  const original = v2.resolveRef;
   const calls = [];
   const handle = {fill: async () => calls.push('fill'), type: async () => calls.push('type'), press: async () => calls.push('press'), focus: async () => {},
     evaluate: async fn => fn.name === 'hitInPage' ? true : fn.name === 'valueInPage' ? String(++fakeValue) : (fn.name === 'typableInPage' || fn.name === 'focusOkInPage' ? true : ''), dispose: async () => {}};
   v2.resolveRef = async () => ({ok: true, handle, node: {tag: 'input', input_type: 'text', sensitive_prefilter: false}});
-  try {
-    for (const text of ['hi\n', 'a\rb', 'a\tb', 'x\u2028y', 'x\u2029y', 'x\x0cy', 'x\x85y']) {
-      for (const keys of [true, false]) {
-        const r = await act.PRIMITIVES.type(kbPage(), actSession(), {action: {type: 'type', ref: 'e1', text, keys}}, []);
-        assert.deepEqual(r, {outcome: 'failed', error_kind: 'browser_failure'}, JSON.stringify([text, keys]));
-      }
+  for (const text of ['hi\n', 'a\rb', 'a\tb', 'x\u2028y', 'x\u2029y', 'x\x0cy', 'x\x85y']) {
+    for (const keys of [true, false]) {
+      const r = await act.PRIMITIVES.type(kbPage(), actSession(), {action: {type: 'type', ref: 'e1', text, keys}}, []);
+      assert.deepEqual(r, {outcome: 'failed', error_kind: 'browser_failure'}, JSON.stringify([text, keys]));
     }
-    assert.deepEqual(calls, [], 'nothing was typed');
-    const ok = await act.PRIMITIVES.type(kbPage(), actSession(), {action: {type: 'type', ref: 'e1', text: 'hello', keys: true}}, []);
-    assert.equal(ok.outcome, 'done');
-  } finally { v2.resolveRef = original; }
+  }
+  assert.deepEqual(calls, [], 'nothing was typed');
+  const ok = await act.PRIMITIVES.type(kbPage(), actSession(), {action: {type: 'type', ref: 'e1', text: 'hello', keys: true}}, []);
+  assert.equal(ok.outcome, 'done');
 });
 
 test('C1: type only reaches text fields: a button, link, summary, submit input or editable control is refused on the facts AND on the live element', async () => {
-  const v2 = require(path.join(__dirname, '../sandbox/snapshot_v2.cjs'));
-  const original = v2.resolveRef;
   const calls = [];
   let live = true;
   const handle = {fill: async () => calls.push('fill'), focus: async () => calls.push('focus'), type: async () => calls.push('type'),
     evaluate: async fn => fn.name === 'hitInPage' ? true : fn.name === 'valueInPage' ? String(++fakeValue) : (fn.name === 'typableInPage' ? live : fn.name === 'focusOkInPage' ? true : ''), dispose: async () => {}};
-  try {
-    const refuse = [
-      {tag: 'button', role: 'button'}, {tag: 'div', role: 'button'}, {tag: 'summary', role: 'button'}, {tag: 'button', role: 'textbox'},
-      {tag: 'input', role: 'button', input_type: 'submit'}, {tag: 'input', role: 'button', input_type: 'button'}, {tag: 'input', input_type: 'checkbox'},
-      {tag: 'a', role: 'link'}, {tag: 'div', role: 'textbox'}, {tag: 'div', role: 'button', contenteditable: true}, {tag: 'label', role: 'clickable'},
-    ];
-    for (const node of refuse) {
-      v2.resolveRef = async () => ({ok: true, handle, node: {sensitive_prefilter: false, ...node}});
-      for (const clear of [true, false]) for (const keys of [true, false]) {
-        const r = await act.PRIMITIVES.type(kbPage(), actSession(), {action: {type: 'type', ref: 'e1', text: ' ', clear, keys}}, []);
-        assert.deepEqual(r, {outcome: 'failed', error_kind: 'not_editable'}, JSON.stringify([node, clear, keys]));
-      }
+  const refuse = [
+    {tag: 'button', role: 'button'}, {tag: 'div', role: 'button'}, {tag: 'summary', role: 'button'}, {tag: 'button', role: 'textbox'},
+    {tag: 'input', role: 'button', input_type: 'submit'}, {tag: 'input', role: 'button', input_type: 'button'}, {tag: 'input', input_type: 'checkbox'},
+    {tag: 'a', role: 'link'}, {tag: 'div', role: 'textbox'}, {tag: 'div', role: 'button', contenteditable: true}, {tag: 'label', role: 'clickable'},
+  ];
+  for (const node of refuse) {
+    v2.resolveRef = async () => ({ok: true, handle, node: {sensitive_prefilter: false, ...node}});
+    for (const clear of [true, false]) for (const keys of [true, false]) {
+      const r = await act.PRIMITIVES.type(kbPage(), actSession(), {action: {type: 'type', ref: 'e1', text: ' ', clear, keys}}, []);
+      assert.deepEqual(r, {outcome: 'failed', error_kind: 'not_editable'}, JSON.stringify([node, clear, keys]));
     }
-    assert.deepEqual(calls, [], 'no key and no fill reached any of them');
-    // legitimate targets still work
-    for (const node of [{tag: 'input', input_type: 'search'}, {tag: 'input', input_type: 'text'}, {tag: 'textarea'}, {tag: 'div', role: 'textbox', contenteditable: true}]) {
-      v2.resolveRef = async () => ({ok: true, handle, node: {sensitive_prefilter: false, ...node}});
-      const r = await act.PRIMITIVES.type(kbPage(), actSession(), {action: {type: 'type', ref: 'e1', text: 'iphone', clear: false, keys: true}}, []);
-      assert.equal(r.outcome, 'done', JSON.stringify(node));
-    }
-    // TOCTOU: the facts say text input, the LIVE element is no longer one: nothing is typed
-    calls.length = 0; live = false;
-    v2.resolveRef = async () => ({ok: true, handle, node: {tag: 'input', input_type: 'text', sensitive_prefilter: false}});
-    assert.deepEqual(await act.PRIMITIVES.type(kbPage(), actSession(), {action: {type: 'type', ref: 'e1', text: 'x', keys: true}}, []), {outcome: 'failed', error_kind: 'not_editable'});
-    assert.deepEqual(calls, []);
-  } finally { v2.resolveRef = original; }
+  }
+  assert.deepEqual(calls, [], 'no key and no fill reached any of them');
+  // legitimate targets still work
+  for (const node of [{tag: 'input', input_type: 'search'}, {tag: 'input', input_type: 'text'}, {tag: 'textarea'}, {tag: 'div', role: 'textbox', contenteditable: true}]) {
+    v2.resolveRef = async () => ({ok: true, handle, node: {sensitive_prefilter: false, ...node}});
+    const r = await act.PRIMITIVES.type(kbPage(), actSession(), {action: {type: 'type', ref: 'e1', text: 'iphone', clear: false, keys: true}}, []);
+    assert.equal(r.outcome, 'done', JSON.stringify(node));
+  }
+  // TOCTOU: the facts say text input, the LIVE element is no longer one: nothing is typed
+  calls.length = 0; live = false;
+  v2.resolveRef = async () => ({ok: true, handle, node: {tag: 'input', input_type: 'text', sensitive_prefilter: false}});
+  assert.deepEqual(await act.PRIMITIVES.type(kbPage(), actSession(), {action: {type: 'type', ref: 'e1', text: 'x', keys: true}}, []), {outcome: 'failed', error_kind: 'not_editable'});
+  assert.deepEqual(calls, []);
 });
 
 test('C1: the live check is the same judgement as the fact check (typableInPage against a tiny element)', () => {
@@ -738,18 +714,14 @@ test('C1: the live check is the same judgement as the fact check (typableInPage 
 });
 
 test('C1 TOCTOU: the element is re-checked AFTER the focus, right before the keys: a swap between the two checks types nothing', async () => {
-  const v2 = require(path.join(__dirname, '../sandbox/snapshot_v2.cjs'));
-  const original = v2.resolveRef;
   const calls = [];
   let probes = 0;
   const handle = {fill: async () => {}, focus: async () => calls.push('focus'), type: async () => calls.push('type'),
     evaluate: async fn => fn.name === 'hitInPage' ? true : fn.name === 'valueInPage' ? String(++fakeValue) : (fn.name === 'typableInPage' ? ++probes === 1 : fn.name === 'focusOkInPage' ? true : ''), dispose: async () => {}};   // a text field at first, a button once it has focus
   v2.resolveRef = async () => ({ok: true, handle, node: {tag: 'input', input_type: 'text', sensitive_prefilter: false}});
-  try {
-    const r = await act.PRIMITIVES.type(kbPage(), actSession(), {action: {type: 'type', ref: 'e1', text: ' ', keys: true, clear: false}}, []);
-    assert.deepEqual(r, {outcome: 'failed', error_kind: 'not_editable'});
-    assert.deepEqual(calls, ['focus'], 'focused, re-checked, and no key was typed');
-  } finally { v2.resolveRef = original; }
+  const r = await act.PRIMITIVES.type(kbPage(), actSession(), {action: {type: 'type', ref: 'e1', text: ' ', keys: true, clear: false}}, []);
+  assert.deepEqual(r, {outcome: 'failed', error_kind: 'not_editable'});
+  assert.deepEqual(calls, ['focus'], 'focused, re-checked, and no key was typed');
 });
 
 
@@ -893,42 +865,36 @@ test('focus check: the keyboard may reach the element itself, nothing focused, o
 });
 
 test('focus check: type with keys stops before ANY key when the focus has moved, and between characters; Enter after typing and press need the focus too', async () => {
-  const v2 = require(path.join(__dirname, '../sandbox/snapshot_v2.cjs'));
-  const original = v2.resolveRef;
   let focusOk = true, probes = 0, failAfter = Infinity;
   const handle = {fill: async () => {}, focus: async () => {}, dispose: async () => {},
     evaluate: async fn => fn.name === 'hitInPage' ? true : fn.name === 'valueInPage' ? String(++fakeValue) : (fn.name === 'typableInPage' ? true : fn.name === 'focusOkInPage' ? (++probes <= failAfter && focusOk) : '')};
   v2.resolveRef = async () => ({ok: true, handle, node: {tag: 'input', input_type: 'text', sensitive_prefilter: false}});
-  try {
-    const typed = [];
-    // moved before the first key: nothing typed
-    focusOk = false;
-    assert.deepEqual(await act.PRIMITIVES.type(kbPage(typed), actSession(), {action: {type: 'type', ref: 'e1', text: 'a b', keys: true}}, []), {outcome: 'failed', error_kind: 'focus_changed'});
-    assert.deepEqual(typed, []);
-    // moved by the first key (onkeydown): the second character never goes out
-    focusOk = true; probes = 0; failAfter = 1;           // the probe before char 1 passes; the probe before char 2 fails
-    assert.deepEqual(await act.PRIMITIVES.type(kbPage(typed), actSession(), {action: {type: 'type', ref: 'e1', text: 'a b', keys: true}}, []), {outcome: 'failed', error_kind: 'focus_changed'});
-    assert.deepEqual(typed, ['type:a']);
-    // Enter after typing (submit) and a press with a ref: the focus is checked before the key
-    typed.length = 0; focusOk = false; failAfter = Infinity;
-    assert.deepEqual(await act.PRIMITIVES.type(kbPage(typed), actSession(), {action: {type: 'type', ref: 'e1', text: 'x', submit: true}}, []), {outcome: 'failed', error_kind: 'focus_changed'});
-    assert.deepEqual(await act.PRIMITIVES.press(kbPage(typed), actSession(), {action: {type: 'press', ref: 'e1', key: 'Enter'}}, []), {outcome: 'failed', error_kind: 'focus_changed'});
-    assert.deepEqual(typed, []);
-    // all well: the key goes through the page's keyboard
-    focusOk = true;
-    assert.equal((await act.PRIMITIVES.press(kbPage(typed), actSession(), {action: {type: 'press', ref: 'e1', key: 'Enter'}}, [])).outcome, 'done');
-    assert.deepEqual(typed, ['press:Enter']);
-    // no ref: the key goes to whatever has focus (nothing to check)
-    typed.length = 0;
-    assert.equal((await act.PRIMITIVES.press(kbPage(typed), actSession(), {action: {type: 'press', key: 'Tab'}}, [])).outcome, 'done');
-    assert.deepEqual(typed, ['press:Tab']);
-  } finally { v2.resolveRef = original; }
+  const typed = [];
+  // moved before the first key: nothing typed
+  focusOk = false;
+  assert.deepEqual(await act.PRIMITIVES.type(kbPage(typed), actSession(), {action: {type: 'type', ref: 'e1', text: 'a b', keys: true}}, []), {outcome: 'failed', error_kind: 'focus_changed'});
+  assert.deepEqual(typed, []);
+  // moved by the first key (onkeydown): the second character never goes out
+  focusOk = true; probes = 0; failAfter = 1;           // the probe before char 1 passes; the probe before char 2 fails
+  assert.deepEqual(await act.PRIMITIVES.type(kbPage(typed), actSession(), {action: {type: 'type', ref: 'e1', text: 'a b', keys: true}}, []), {outcome: 'failed', error_kind: 'focus_changed'});
+  assert.deepEqual(typed, ['type:a']);
+  // Enter after typing (submit) and a press with a ref: the focus is checked before the key
+  typed.length = 0; focusOk = false; failAfter = Infinity;
+  assert.deepEqual(await act.PRIMITIVES.type(kbPage(typed), actSession(), {action: {type: 'type', ref: 'e1', text: 'x', submit: true}}, []), {outcome: 'failed', error_kind: 'focus_changed'});
+  assert.deepEqual(await act.PRIMITIVES.press(kbPage(typed), actSession(), {action: {type: 'press', ref: 'e1', key: 'Enter'}}, []), {outcome: 'failed', error_kind: 'focus_changed'});
+  assert.deepEqual(typed, []);
+  // all well: the key goes through the page's keyboard
+  focusOk = true;
+  assert.equal((await act.PRIMITIVES.press(kbPage(typed), actSession(), {action: {type: 'press', ref: 'e1', key: 'Enter'}}, [])).outcome, 'done');
+  assert.deepEqual(typed, ['press:Enter']);
+  // no ref: the key goes to whatever has focus (nothing to check)
+  typed.length = 0;
+  assert.equal((await act.PRIMITIVES.press(kbPage(typed), actSession(), {action: {type: 'press', key: 'Tab'}}, [])).outcome, 'done');
+  assert.deepEqual(typed, ['press:Tab']);
 });
 
 
 test('N3: Enter and Space go out as rawKeyDown, char, keyUp with the focus re-checked BEFORE the char event; a focus that moved in the keydown handler sends no char', async () => {
-  const v2 = require(path.join(__dirname, '../sandbox/snapshot_v2.cjs'));
-  const original = v2.resolveRef;
   let focusOk = true;
   const sent = [];
   const cdp = {send: async (method, params) => { sent.push(params.type + (params.text ? ':' + JSON.stringify(params.text) : '')); if (params.type === 'rawKeyDown') focusOk = movedByKeydown ? false : focusOk; }};
@@ -937,31 +903,27 @@ test('N3: Enter and Space go out as rawKeyDown, char, keyUp with the focus re-ch
     evaluate: async fn => fn.name === 'hitInPage' ? true : fn.name === 'valueInPage' ? String(++fakeValue) : (fn.name === 'typableInPage' ? true : fn.name === 'focusOkInPage' ? focusOk : '')};
   v2.resolveRef = async () => ({ok: true, handle, node: {tag: 'input', input_type: 'text', sensitive_prefilter: false}});
   const session = () => actSession({cdp: async () => cdp});
-  try {
-    for (const key of ['Enter', 'Space']) {
-      sent.length = 0; focusOk = true; movedByKeydown = false;
-      assert.equal((await act.PRIMITIVES.press(kbPage(), session(), {action: {type: 'press', ref: 'e1', key}}, [])).outcome, 'done');
-      assert.deepEqual(sent, ['rawKeyDown', 'char:' + JSON.stringify(key === 'Enter' ? '\r' : ' '), 'keyUp'], key);
-      sent.length = 0; focusOk = true; movedByKeydown = true;   // the keydown handler moves the focus to a Buy-now button
-      assert.deepEqual(await act.PRIMITIVES.press(kbPage(), session(), {action: {type: 'press', ref: 'e1', key}}, []), {outcome: 'failed', error_kind: 'focus_changed'});
-      assert.deepEqual(sent, ['rawKeyDown', 'keyUp'], 'no char event (no keypress, no activation) reached the new focus: ' + key);
-    }
-    // type with submit takes the same path
-    sent.length = 0; focusOk = true; movedByKeydown = true;
-    assert.deepEqual(await act.PRIMITIVES.type(kbPage(), session(), {action: {type: 'type', ref: 'e1', text: 'x', submit: true}}, []), {outcome: 'failed', error_kind: 'focus_changed'});
-    assert.ok(!sent.some(item => item.startsWith('char')));
-    // other keys stay a plain press
-    const typed = [];
-    focusOk = true; movedByKeydown = false; sent.length = 0;
-    assert.equal((await act.PRIMITIVES.press(kbPage(typed), session(), {action: {type: 'press', ref: 'e1', key: 'ArrowDown'}}, [])).outcome, 'done');
-    assert.deepEqual(typed, ['press:ArrowDown']);
-    assert.deepEqual(sent, []);
-  } finally { v2.resolveRef = original; }
+  for (const key of ['Enter', 'Space']) {
+    sent.length = 0; focusOk = true; movedByKeydown = false;
+    assert.equal((await act.PRIMITIVES.press(kbPage(), session(), {action: {type: 'press', ref: 'e1', key}}, [])).outcome, 'done');
+    assert.deepEqual(sent, ['rawKeyDown', 'char:' + JSON.stringify(key === 'Enter' ? '\r' : ' '), 'keyUp'], key);
+    sent.length = 0; focusOk = true; movedByKeydown = true;   // the keydown handler moves the focus to a Buy-now button
+    assert.deepEqual(await act.PRIMITIVES.press(kbPage(), session(), {action: {type: 'press', ref: 'e1', key}}, []), {outcome: 'failed', error_kind: 'focus_changed'});
+    assert.deepEqual(sent, ['rawKeyDown', 'keyUp'], 'no char event (no keypress, no activation) reached the new focus: ' + key);
+  }
+  // type with submit takes the same path
+  sent.length = 0; focusOk = true; movedByKeydown = true;
+  assert.deepEqual(await act.PRIMITIVES.type(kbPage(), session(), {action: {type: 'type', ref: 'e1', text: 'x', submit: true}}, []), {outcome: 'failed', error_kind: 'focus_changed'});
+  assert.ok(!sent.some(item => item.startsWith('char')));
+  // other keys stay a plain press
+  const typed = [];
+  focusOk = true; movedByKeydown = false; sent.length = 0;
+  assert.equal((await act.PRIMITIVES.press(kbPage(typed), session(), {action: {type: 'press', ref: 'e1', key: 'ArrowDown'}}, [])).outcome, 'done');
+  assert.deepEqual(typed, ['press:ArrowDown']);
+  assert.deepEqual(sent, []);
 });
 
 test('type and select: a field something else covers is obscured before anything is filled; a value the page threw away is not done', async () => {
-  const v2 = require(path.join(__dirname, '../sandbox/snapshot_v2.cjs'));
-  const original = v2.resolveRef;
   const make = ({hit = true, values = ['', 'Lisbon'], tag = 'input'} = {}) => {
     const calls = [];
     let read = 0;
@@ -976,29 +938,25 @@ test('type and select: a field something else covers is obscured before anything
       node: tag === 'select' ? {tag: 'select', sensitive_prefilter: false} : {tag: 'input', input_type: 'text', sensitive_prefilter: false}});
     return calls;
   };
-  try {
-    let calls = make({hit: false});
-    const covered = await act.PRIMITIVES.type(kbPage(), actSession(), {action: {type: 'type', ref: 'e1', text: 'Lisbon'}}, []);
-    assert.equal(covered.error_kind, 'obscured');
-    assert.deepEqual(covered.covered_by, {role: 'dialog', name: 'Pick dates', controls: 2, shadow: false});
-    assert.deepEqual(calls.filter(c => c[0] !== 'scroll'), [], 'nothing was filled under the cover');
-    calls = make({hit: false, tag: 'select'});
-    const select = await act.PRIMITIVES.select(kbPage(), actSession(), {action: {type: 'select', ref: 'e1', option: 'Economy'}}, []);
-    assert.equal(select.error_kind, 'obscured');
-    assert.deepEqual(calls.filter(c => c[0] === 'select'), []);
-    make({values: ['', '']});    // the page reset the field
-    const reset = await act.PRIMITIVES.type(kbPage(), actSession(), {action: {type: 'type', ref: 'e1', text: 'Lisbon'}}, []);
-    assert.deepEqual(reset, {outcome: 'failed', error_kind: 'value_unchanged'});
-    make({values: ['Lisbon', 'Lisbon']});   // typed what was already there: kept
-    assert.equal((await act.PRIMITIVES.type(kbPage(), actSession(), {action: {type: 'type', ref: 'e1', text: 'Lisbon'}}, [])).outcome, 'done');
-    make({values: ['', '555-1234']});       // reformatted by the page: changed, so kept
-    assert.equal((await act.PRIMITIVES.type(kbPage(), actSession(), {action: {type: 'type', ref: 'e1', text: '5551234'}}, [])).outcome, 'done');
-  } finally { v2.resolveRef = original; }
+  let calls = make({hit: false});
+  const covered = await act.PRIMITIVES.type(kbPage(), actSession(), {action: {type: 'type', ref: 'e1', text: 'Lisbon'}}, []);
+  assert.equal(covered.error_kind, 'obscured');
+  assert.deepEqual(covered.covered_by, {role: 'dialog', name: 'Pick dates', controls: 2, shadow: false});
+  assert.deepEqual(calls.filter(c => c[0] !== 'scroll'), [], 'nothing was filled under the cover');
+  calls = make({hit: false, tag: 'select'});
+  const select = await act.PRIMITIVES.select(kbPage(), actSession(), {action: {type: 'select', ref: 'e1', option: 'Economy'}}, []);
+  assert.equal(select.error_kind, 'obscured');
+  assert.deepEqual(calls.filter(c => c[0] === 'select'), []);
+  make({values: ['', '']});    // the page reset the field
+  const reset = await act.PRIMITIVES.type(kbPage(), actSession(), {action: {type: 'type', ref: 'e1', text: 'Lisbon'}}, []);
+  assert.deepEqual(reset, {outcome: 'failed', error_kind: 'value_unchanged'});
+  make({values: ['Lisbon', 'Lisbon']});   // typed what was already there: kept
+  assert.equal((await act.PRIMITIVES.type(kbPage(), actSession(), {action: {type: 'type', ref: 'e1', text: 'Lisbon'}}, [])).outcome, 'done');
+  make({values: ['', '555-1234']});       // reformatted by the page: changed, so kept
+  assert.equal((await act.PRIMITIVES.type(kbPage(), actSession(), {action: {type: 'type', ref: 'e1', text: '5551234'}}, [])).outcome, 'done');
 });
 
 test('type: a value that did not change is done with focus_shifted when the page moved the typing into another visible text field', async () => {
-  const v2 = require(path.join(__dirname, '../sandbox/snapshot_v2.cjs'));
-  const original = v2.resolveRef;
   const make = ({shifted, values = ['', '']}) => {
     let read = 0;
     const seen = [];
@@ -1012,19 +970,17 @@ test('type: a value that did not change is done with focus_shifted when the page
     return seen;
   };
   const type = extra => act.PRIMITIVES.type(kbPage(), actSession(), {action: {type: 'type', ref: 'e1', text: 'MUC', ...extra}}, []);
-  try {
-    let seen = make({shifted: true});
-    assert.deepEqual(await type(), {outcome: 'done', focus_shifted: true});
-    assert.deepEqual(seen, ['MUC'], 'asked once, with the typed text');
-    make({shifted: false});
-    assert.deepEqual(await type(), {outcome: 'failed', error_kind: 'value_unchanged'}, 'nobody holds the text: still a failure');
-    seen = make({shifted: true, values: ['', 'MUC']});
-    assert.deepEqual(await type(), {outcome: 'done'}, 'the field itself took the text: no shift is reported');
-    assert.deepEqual(seen, [], 'and the page is not even asked');
-    make({shifted: true});
-    assert.deepEqual(await type({submit: true}), {outcome: 'failed', error_kind: 'focus_changed'},
-      'Enter is never sent to a field the host did not judge');
-  } finally { v2.resolveRef = original; }
+  let seen = make({shifted: true});
+  assert.deepEqual(await type(), {outcome: 'done', focus_shifted: true});
+  assert.deepEqual(seen, ['MUC'], 'asked once, with the typed text');
+  make({shifted: false});
+  assert.deepEqual(await type(), {outcome: 'failed', error_kind: 'value_unchanged'}, 'nobody holds the text: still a failure');
+  seen = make({shifted: true, values: ['', 'MUC']});
+  assert.deepEqual(await type(), {outcome: 'done'}, 'the field itself took the text: no shift is reported');
+  assert.deepEqual(seen, [], 'and the page is not even asked');
+  make({shifted: true});
+  assert.deepEqual(await type({submit: true}), {outcome: 'failed', error_kind: 'focus_changed'},
+    'Enter is never sent to a field the host did not judge');
 });
 
 test('focusShiftedInPage: only ANOTHER visible text field that holds the typed text counts', () => {

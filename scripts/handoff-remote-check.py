@@ -89,7 +89,7 @@ async def report(cli: TailscaleCli, phone: str | None) -> RemoteRuntime | None:
 async def self_test(runtime: RemoteRuntime, seconds: int) -> None:
     engine = StandInEngine()
     manager = HandoffManager(engine, reason='login', decision_origin='https://example.com/',
-                             limits=HandoffLimits(ttl_s=max(10, seconds), open_s=max(10, seconds)),
+                             limits=HandoffLimits(ttl_s=seconds, open_s=seconds),
                              policy=ViewerPolicy(), remote=runtime)
     info = await manager.start()
     say()

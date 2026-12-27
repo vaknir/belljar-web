@@ -221,11 +221,12 @@ function childFeatureLists() {
   });
   const page = await context.newPage();
   await page.goto('https://site.example/p', {waitUntil: 'domcontentloaded'});
+  // Every ordinary upload, by how its report to the page starts.
+  const expected = ['main', 'dworker', 'shared'].flatMap(who => ['string', 'blob', 'buffer', 'params', 'formdata']
+    .map(kind => `${who} ${kind} `)).concat('main bigblob ');
+  const settled = () => expected.every(start => pageSays.some(line => line.startsWith(start)));
   if (armedFirst) {
     // Until every upload has told the page how it ended (a status, or `failed` for a refused one).
-    const expected = ['main', 'dworker', 'shared'].flatMap(who => ['string', 'blob', 'buffer', 'params', 'formdata']
-      .map(kind => `${who} ${kind} `)).concat('main bigblob ');
-    const settled = () => expected.every(start => pageSays.some(line => line.startsWith(start)));
     for (let i = 0; i < 600 && !settled(); i++) await new Promise(resolve => setTimeout(resolve, 100));
     const missing = expected.filter(start => !pageSays.some(line => line.startsWith(start)));
     const result = {settled: settled(), missing, received, refused, blocked: session.commit.blocked,
@@ -240,9 +241,6 @@ function childFeatureLists() {
   // upload to finish first: one still on its way from route() to the backstop would be refused, as designed, because
   // the guard changed under its approval.
   await new Promise(resolve => setTimeout(resolve, 2000));
-  const settled = () => ['main', 'dworker', 'shared'].every(who => ['string', 'blob', 'buffer', 'params', 'formdata']
-    .every(kind => pageSays.some(line => line.startsWith(`${who} ${kind} `)))) &&
-    pageSays.some(line => line.startsWith('main bigblob '));
   for (let i = 0; i < 300 && !settled(); i++) await new Promise(resolve => setTimeout(resolve, 100));
   session.commit = {token: 1, blocked: 0, reported: 0, postOnly: false, loginMode: false};
   // Until every context has written its late chunk, then long enough for that chunk and every large body to arrive.

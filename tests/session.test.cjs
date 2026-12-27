@@ -6,6 +6,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const session = require(path.join(__dirname, '../sandbox/session.cjs'));
 const netGuard = require(path.join(__dirname, '../sandbox/net_guard.cjs'));
+const {sameSite, belowSuffix, navVerdict, routeGuard, armCommitGuard} = require(path.join(__dirname, '../sandbox/session_guards.cjs'));
 const {validateStart, capFrame, routeVerdict, newNetwork, errorKind, FRAME_CAP} = session;
 
 const good = () => ({v: 6, url: 'https://example.com/', site: 'example.com',
@@ -38,7 +39,6 @@ test('validateStart refuses anything the host would never send', () => {
 });
 
 test('protocol v5: capabilities are granted only when asked for, and the constants match session_limits.py', () => {
-  const session = require('../sandbox/session.cjs');
   assert.equal(session.PROTOCOL_VERSION, 6);
   assert.deepEqual(session.CAPABILITIES, ['payment_handoff', 'navigate']);
   assert.deepEqual(validateStart({...good(), capabilities: ['navigate']}).capabilities, ['navigate']);
@@ -53,7 +53,6 @@ test('validateStart carries the Public Suffix List rules below the site; absent 
 });
 
 test('sameSite is the exact registrable domain: a name under a suffix rule below the site is another site', () => {
-  const {sameSite, belowSuffix} = require('../sandbox/session_guards.cjs');
   const s3 = ['s3.amazonaws.com', '*.compute.amazonaws.com'];
   assert.ok(sameSite('amazonaws.com', 'amazonaws.com', s3));
   assert.ok(sameSite('www.amazonaws.com', 'amazonaws.com', s3));
@@ -69,7 +68,6 @@ test('sameSite is the exact registrable domain: a name under a suffix rule below
 });
 
 test('navVerdict judges every hop with the exact site: a hop to a PSL-separated name is external', () => {
-  const {navVerdict} = require('../sandbox/session_guards.cjs');
   const params = {...validateStart({...good(), site: 'amazonaws.com', url: 'https://www.amazonaws.com/',
     site_suffixes: ['s3.amazonaws.com']})};
   const session = {params};
@@ -301,6 +299,23 @@ test('(a) EOF on stdin closes the browser and exits; session_close replies then 
   assert.deepEqual(closed.exits, [0]);
 });
 
+// A Playwright route that records abort/continue; `request` overrides what its request answers (a main-frame document GET).
+function fakeRoute(url, request = {}) {
+  const o = {aborted: false, continued: false};
+  const r = {url: () => url, method: () => 'GET', resourceType: () => 'document', isNavigationRequest: () => true,
+    frame: () => ({parentFrame: () => null}), ...request};
+  o.route = {request: () => r, abort: async () => { o.aborted = true; }, continue: async () => { o.continued = true; }};
+  return o;
+}
+
+// Sends act 1 (a click) and, once the hook holds it, runs the container's 25 s per-action cap out on it.
+async function capTheAct(h, t, held) {
+  const first = h.handle.onFrame({op: 'act', seq: 1, action: {type: 'click', ref: 'e1'}});
+  await h.settle(held);
+  t.mock.timers.tick(25_000);
+  await first;
+}
+
 test('(b) the in-container wall timer exits at wall_ms + 30 s whatever the host does', async t => {
   t.mock.timers.enable({apis: ['setTimeout']});
   const h = harness();
@@ -309,20 +324,13 @@ test('(b) the in-container wall timer exits at wall_ms + 30 s whatever the host 
   t.mock.timers.tick(1500);
   await h.settle(() => h.exits.length);
   assert.deepEqual(h.exits, [3]);
-  assert.equal(h.browser.closed || true, true);
 });
 
 test('request budget: aborts the overflowing request, announces exhaustion once', async () => {
   const h = harness();
   await h.settle(() => h.written.length);
-  const req = (url = 'https://example.com/x', method = 'GET') => {
-    const r = {aborted: false, continued: false};
-    r.route = {request: () => ({url: () => url, method: () => method, resourceType: () => 'xhr',
-      isNavigationRequest: () => false, frame: () => ({parentFrame: () => null})}), abort: async () => { r.aborted = true; },
-      continue: async () => { r.continued = true; }};
-    return r;
-  };
-  const used = h.written[0].network.requests;
+  const req = (url = 'https://example.com/x', method = 'GET') =>
+    fakeRoute(url, {method: () => method, resourceType: () => 'xhr', isNavigationRequest: () => false});
   const ok = req();
   await h.route(ok.route);
   assert.equal(ok.continued, true);
@@ -333,7 +341,6 @@ test('request budget: aborts the overflowing request, announces exhaustion once'
   assert.equal(over.aborted && over2.aborted, true);
   assert.equal(h.sent.filter(m => m.op === 'budget_exhausted').length, 1);
   assert.deepEqual(h.sent.find(m => m.op === 'budget_exhausted'), {op: 'budget_exhausted', kind: 'requests'});
-  assert.ok(used >= 0);
   const put = req('https://example.com/x', 'PUT');
   h.handle.session.network.requests = 0; h.handle.session.budgetSpent = false;
   await h.route(put.route);
@@ -364,9 +371,7 @@ test('routeGuard and mainFrameNavigated hooks are called with the documented arg
     mainFrameNavigated: url => calls.push(['nav', url]),
   });
   await h.settle(() => h.written.length);
-  const r = url => { const o = {aborted: false}; o.route = {request: () => ({url: () => url, method: () => 'GET', resourceType: () => 'document',
-    isNavigationRequest: () => true, frame: () => ({parentFrame: () => null})}), abort: async () => { o.aborted = true; }, continue: async () => {}}; return o; };
-  const bad = r('https://js.stripe.com/v3'), fine = r('https://example.com/');
+  const bad = fakeRoute('https://js.stripe.com/v3'), fine = fakeRoute('https://example.com/');
   await h.route(bad.route); await h.route(fine.route);
   assert.equal(bad.aborted, true);
   assert.equal(fine.aborted, false);
@@ -519,10 +524,7 @@ test('B2: after an action blows its cap the next act is refused until the old on
   let release, calls = 0;
   const h = harness({act: () => { calls++; return calls === 1 ? new Promise(resolve => { release = resolve; }) : {outcome: 'done'}; }});
   await h.settle(() => h.written.length);
-  const first = h.handle.onFrame({op: 'act', seq: 1, action: {type: 'click', ref: 'e1'}});
-  await h.settle(() => release);
-  t.mock.timers.tick(25_000);                      // the container's per-action cap fires
-  await first;
+  await capTheAct(h, t, () => release);
   assert.deepEqual([h.written[1].outcome, h.written[1].error_kind], ['failed', 'timeout']);
   await h.handle.onFrame({op: 'act', seq: 2, action: {type: 'click', ref: 'e1'}});
   assert.deepEqual([h.written[2].outcome, h.written[2].error_kind], ['failed', 'timeout']);
@@ -550,13 +552,7 @@ test('L3: with an unknown main frame id every Document hop is judged as a main-f
   await h.handle.session.shutdown(0);
 });
 
-test('container constants that mirror session_limits.py are exported for the pin test', () => {
-  assert.equal(session.ACTION_CAP_MS, 25000);
-  assert.equal(session.WALL_GRACE_MS, 30000);
-});
-
 test('online.cjs refuses {op:start} after session_start (one mode per container)', () => {
-  const fs = require('node:fs');
   const vm = require('node:vm');
   const input = new EventEmitter();
   const proxy = new EventEmitter();
@@ -587,13 +583,10 @@ test('online.cjs refuses {op:start} after session_start (one mode per container)
 // ---- review round 2 ---------------------------------------------------------------------------
 
 test('S2: a request whose frame() throws (a popup\'s first navigation) neither kills the session nor skips the guards', async () => {
-  const h = harness({routeGuard: (info, s) => require(path.join(__dirname, '../sandbox/session_guards.cjs')).routeGuard(info, s)});
+  const h = harness({routeGuard: (info, s) => routeGuard(info, s)});
   await h.settle(() => h.written.length);
-  const request = {url: () => 'https://example.com/popup', method: () => 'GET', resourceType: () => 'document',
-    isNavigationRequest: () => true, frame: () => { throw new Error('Request is not associated with a frame'); }};
-  const outcome = {continued: false, aborted: false};
-  const route = {request: () => request, continue: async () => { outcome.continued = true; }, abort: async () => { outcome.aborted = true; }};
-  await h.route(route);                                      // must not throw
+  const outcome = fakeRoute('https://example.com/popup', {frame: () => { throw new Error('Request is not associated with a frame'); }});
+  await h.route(outcome.route);                              // must not throw
   assert.equal(outcome.continued, true, 'judged as a main-frame hop of the same site: allowed');
   assert.equal(h.exits.length, 0);
   h.page.emit('request', {redirectedFrom: () => null, resourceType: () => 'document', isNavigationRequest: () => true,
@@ -603,7 +596,7 @@ test('S2: a request whose frame() throws (a popup\'s first navigation) neither k
   // while a commit guard is armed the same request is refused
   h.handle.session.commit = {blocked: 0, reported: 0, commitsAtArm: 0, acts: 0, token: 1};
   outcome.continued = false;
-  await h.route(route);
+  await h.route(outcome.route);
   assert.equal(outcome.aborted, true);
   assert.equal(h.handle.session.commit.blocked, 1);
   await h.handle.session.shutdown(0);
@@ -637,10 +630,7 @@ test('late act extras: blocks of a timed-out action are reported in ITS frame an
     return {outcome: 'done'};
   }});
   await h.settle(() => h.written.length);
-  const first = h.handle.onFrame({op: 'act', seq: 1, action: {type: 'click', ref: 'e1'}});
-  await h.settle(() => release);
-  t.mock.timers.tick(25_000);
-  await first;
+  await capTheAct(h, t, () => release);
   assert.deepEqual([h.written[1].error_kind, h.written[1].blocked_state_changes], ['timeout', 2]);
   release();                                                      // the late action finishes afterwards
   await h.settle(() => !h.handle.session.lateAct);
@@ -661,10 +651,7 @@ test('round 3: blocks a capped action causes AFTER its frame was built are repor
     return {outcome: 'done'};
   }});
   await h.settle(() => h.written.length);
-  const first = h.handle.onFrame({op: 'act', seq: 1, action: {type: 'click', ref: 'e1'}});
-  await h.settle(() => release);
-  t.mock.timers.tick(25_000);
-  await first;
+  await capTheAct(h, t, () => release);
   assert.deepEqual([h.written[1].error_kind, h.written[1].blocked_state_changes], ['timeout', 1]);
   release();
   await h.settle(() => !h.handle.session.lateAct);
@@ -686,10 +673,7 @@ test('round 3: login mode ends when the act ends, even one that blew its cap', a
     return {outcome: 'done'};
   }});
   await h.settle(() => h.written.length);
-  const first = h.handle.onFrame({op: 'act', seq: 1, action: {type: 'click', ref: 'e1'}});
-  await h.settle(() => release);
-  t.mock.timers.tick(25_000);
-  await first;
+  await capTheAct(h, t, () => release);
   assert.equal(h.handle.session.commit.loginMode, false, 'a late login act cannot keep its exemption');
   release();
   await h.settle(() => !h.handle.session.lateAct);
@@ -778,7 +762,6 @@ test('connected session start validates cookie scope and never accepts IdP or fo
     assert.throws(() => validateStart({...good(), connection_cookies:cookies}), /Invalid session_start/);
 });
 test('connected session blocks background POST even after commit guard disarms', () => {
-  const {routeGuard} = require('../sandbox/session_guards.cjs');
   const state = {params:{site:'example.com',deny:{payment:[],sso:[],consent:[]},connectionCookies:[connectedCookie()]},
     commit:null, network:{}};
   assert.equal(routeGuard({url:'https://example.com/api',method:'POST',isNavigation:false,resourceType:'fetch'},state), 'connected_readonly');

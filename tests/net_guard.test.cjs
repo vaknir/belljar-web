@@ -116,16 +116,7 @@ test('the container proxy refuses the canary host itself, under the same name ne
   const proxy = new EventEmitter(), sent = [];
   const stdout = new EventEmitter();
   stdout.write = text => { sent.push(JSON.parse(text)); return true; };
-  vm.runInNewContext(source, {
-    require: name => {
-      if (name === 'node:http') return {createServer: () => proxy};
-      if (name === 'node:readline') return {createInterface: () => new EventEmitter()};
-      if (name === './snapshot.cjs') return {snapshotPage: () => ''};
-      if (name === 'patchright') return {chromium: {}};
-      return require(name);
-    },
-    process: {stdin: {}, stdout, exit: () => assert.fail('exit')}, Buffer, URL, setInterval, clearInterval, setTimeout, clearTimeout,
-  });
+  onlineScript({server: proxy, stdout});
   let destroyed = false;
   const socket = Object.assign(new EventEmitter(), {pause() {}, destroy() { destroyed = true; }});
   proxy.emit('connect', {url: `${netGuard.CANARY_HOST}:443`}, socket, Buffer.alloc(0));
@@ -149,17 +140,7 @@ test('the container proxy tunnels nothing while the guard is starting, and stays
   const proxy = new EventEmitter(), sent = [];
   const stdout = new EventEmitter();
   stdout.write = text => { sent.push(JSON.parse(text)); return true; };
-  const context = {
-    require: name => {
-      if (name === 'node:http') return {createServer: () => proxy};
-      if (name === 'node:readline') return {createInterface: () => new EventEmitter()};
-      if (name === './snapshot.cjs') return {snapshotPage: () => ''};
-      if (name === 'patchright') return {chromium: {}};
-      return require(name);
-    },
-    process: {stdin: {}, stdout, exit: () => assert.fail('exit')}, Buffer, URL, setInterval, clearInterval, setTimeout, clearTimeout,
-  };
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../sandbox/online.cjs'), 'utf8'), context);
+  const context = onlineScript({server: proxy, stdout});
   const connect = () => {
     let destroyed = false;
     proxy.emit('connect', {url: 'a.example:443'}, Object.assign(new EventEmitter(), {pause() {}, destroy() { destroyed = true; }}),
@@ -733,14 +714,14 @@ test('an approval with no recorded grant is never carried to another address', (
 
 // ---- the fetch browser's redirect-hop ledger (online.cjs) --------------------------------------------------------
 
-function onlineScript() {
+function onlineScript({server = new EventEmitter(), stdout = new EventEmitter()} = {}) {
   const context = {require: name => {
-    if (name === 'node:http') return {createServer: () => new EventEmitter()};
+    if (name === 'node:http') return {createServer: () => server};
     if (name === 'node:readline') return {createInterface: () => new EventEmitter()};
     if (name === './snapshot.cjs') return {snapshotPage: () => ''};
     if (name === 'patchright') return {chromium: {}};
     return require(name);
-  }, process: {stdin: {}, stdout: new EventEmitter()}, Buffer, URL, setInterval, clearInterval, setTimeout, clearTimeout};
+  }, process: {stdin: {}, stdout, exit: () => assert.fail('exit')}, Buffer, URL, setInterval, clearInterval, setTimeout, clearTimeout};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../sandbox/online.cjs'), 'utf8'), context);
   return context;
 }
@@ -960,7 +941,6 @@ function onlineFakes({sendFails = false, noSession = false, hangs = false} = {})
   }});
   return {sent, main, page, context};
 }
-const turn = () => new Promise(resolve => setImmediate(resolve));
 
 test('stateOnline tells the page "not offline" with the command that slows nothing down, and returns how to say it again', async () => {
   const f = onlineFakes();
@@ -982,18 +962,18 @@ test('stateOnline says it again after every main-frame commit and after a popup 
   const f = onlineFakes();
   await netGuard.stateOnline(f.context, f.page);
   f.page.emit('framenavigated', {});          // a subframe
-  await turn();
+  await tick();
   assert.equal(f.sent.length, 1);
   f.page.emit('framenavigated', f.main);      // the page itself
-  await turn();
+  await tick();
   assert.equal(f.sent.length, 2);
   // Measured: closing a popup that shares the page's process makes the page read "offline" again.
   const popup = new EventEmitter();
   f.context.emit('page', popup);
-  await turn();
+  await tick();
   assert.equal(f.sent.length, 2, 'nothing while the popup is open');
   popup.emit('close');
-  await turn();
+  await tick();
   assert.equal(f.sent.length, 3);
   f.context.emit('page', f.page);             // the page itself announced again: no listener on its own close
   assert.equal(f.page.listenerCount('close'), 0);

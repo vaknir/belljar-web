@@ -12,6 +12,7 @@ from urllib.parse import unquote
 
 import pytest
 from test_evidence_sealing import (  # noqa: F401 - fixture
+    _Content,
     browser_returns,
     call,
     harness,
@@ -20,9 +21,16 @@ from test_evidence_sealing import (  # noqa: F401 - fixture
 )
 from test_session_tools import URL, node, snap
 
-from belljar_web import analysis, online, server
+from belljar_web import analysis, online, outbound, server
 from belljar_web.network import Blocked, validate_url
-from belljar_web.outbound import safe_address
+from belljar_web.outbound import (
+    MARK,
+    cap,
+    clean_block,
+    clean_line,
+    markdown_line,
+    safe_address,
+)
 from belljar_web.retry import HTTPFailure
 
 BODY = re.compile(r'(<untrusted_page_evidence url="[^"<>]*">\n).*(\n</untrusted_page_evidence>)\Z', re.DOTALL)
@@ -255,14 +263,6 @@ async def test_every_browser_page_result_is_bounded(monkeypatch, html):
 
 # ---------------------------------------------------------------------------- web_search
 
-class _Content:
-    def __init__(self, body):
-        self.body = body
-
-    async def iter_chunked(self, size):
-        yield self.body
-
-
 def search_backend(monkeypatch, data):
     class Response:
         status = 200
@@ -380,7 +380,6 @@ async def test_a_frame_origin_in_a_decision_is_bounded_and_clean(harness):  # no
 def test_the_cleaning_never_removes_what_the_secret_scrubber_does_not():
     """Result lines are cleaned AFTER the scrubber ran. Removing a character the scrubber keeps could join the two
     halves of a typed secret back together."""
-    from belljar_web import outbound
     from belljar_web.secret_scrub import normalize
 
     removed = [chr(c) for c in range(0x110000) if outbound.clean_line(f'ab{chr(c)}cd', 100) == 'abcd']
@@ -423,8 +422,6 @@ async def test_a_blocked_reason_is_capped(monkeypatch):
 
 
 def test_the_only_format_characters_a_line_keeps_are_joiners_visible_signs_and_hieroglyph_layout():
-    from belljar_web.outbound import clean_line
-
     kept = {c for c in range(0x110000) if unicodedata.category(chr(c)) == 'Cf'
             and chr(c) in clean_line(f'ab{chr(c)}cd', 100)}
     # Arabic, Syriac and Kaithi number and abbreviation signs are drawn; Egyptian format controls lay out hieroglyphs.
@@ -433,8 +430,6 @@ def test_the_only_format_characters_a_line_keeps_are_joiners_visible_signs_and_h
 
 
 def test_a_cut_address_never_ends_inside_a_percent_escape():
-    from belljar_web.outbound import MARK, safe_address
-
     for pad in range(30):
         address = 'https://a.example/' + 'x' * pad + chr(0x5D0) * 100 + ' ' * 100
         for limit in range(60, 90):
@@ -458,8 +453,6 @@ async def test_each_field_of_a_finding_is_cleaned_and_capped_even_when_the_list_
 
 def test_generated_line_and_block_bounds():
     from random import Random
-
-    from belljar_web.outbound import cap, clean_block, clean_line, markdown_line
 
     rng = Random(130)
     for _ in range(500):

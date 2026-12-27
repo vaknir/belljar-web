@@ -6,6 +6,7 @@ Needs `node` and the repo's `node_modules` (playwright-core). Skipped when the v
 """
 
 import asyncio
+import contextlib
 import json
 import os
 import shutil
@@ -30,33 +31,46 @@ async def node(*args, timeout=90):
     return out.decode(), err.decode()
 
 
-async def test_real_chrome_runs_the_viewer_and_a_scripted_click_does_not_press_done(tmp_path):
+META = {'w': 400, 'h': 300, 'scale': 1, 'offset_top': 0}
+
+
+async def browser_jpeg(tmp_path):
     jpeg_path = tmp_path / 'frame.jpg'
     await node('jpeg', str(jpeg_path))
-    jpeg = jpeg_path.read_bytes()
-    assert jpeg[:2] == b'\xff\xd8'
-    meta = {'w': 400, 'h': 300, 'scale': 1, 'offset_top': 0}
-    engine = FakeEngine()
-    manager = HandoffManager(engine, reason='captcha', decision_origin=ORIGIN, limits=HandoffLimits(),
-                             policy=ViewerPolicy(tick_s=0.05))
-    info = await manager.start()
+    return jpeg_path.read_bytes()
 
-    async def feed():                                      # the container answers every refresh with a frame
+
+@contextlib.asynccontextmanager
+async def fed(manager, engine, jpeg):
+    """While the block runs, the container answers every refresh with a frame; then the handoff is ended."""
+    async def feed():
         seen = 0
         while True:
             await asyncio.sleep(0.02)
             if engine.refreshes > seen:
                 seen = engine.refreshes
-                engine.push({'op': 'hv_frame', 'n': seen, 'target': 'page', 'meta': meta, 'jpeg': jpeg})
+                engine.push({'op': 'hv_frame', 'n': seen, 'target': 'page', 'meta': META, 'jpeg': jpeg})
 
     feeder = asyncio.ensure_future(feed())
     try:
-        out, err = await node('drive', info.url)
-        report = json.loads(out)
-        result = await manager.wait(10)
+        yield
     finally:
         feeder.cancel()
         await manager.end()
+
+
+async def test_real_chrome_runs_the_viewer_and_a_scripted_click_does_not_press_done(tmp_path):
+    jpeg = await browser_jpeg(tmp_path)
+    assert jpeg[:2] == b'\xff\xd8'
+    engine = FakeEngine()
+    manager = HandoffManager(engine, reason='captcha', decision_origin=ORIGIN, limits=HandoffLimits(),
+                             policy=ViewerPolicy(tick_s=0.05))
+    info = await manager.start()
+
+    async with fed(manager, engine, jpeg):
+        out, err = await node('drive', info.url)
+        report = json.loads(out)
+        result = await manager.wait(10)
     assert 'fatal' not in report, (report, err)
     assert report['console'] == [] and report['errors'] == [], report          # no CSP violation, no script error
     assert report['decision'] == 'www.example.com' and report['doneDisabledAtStart'] is True
@@ -71,31 +85,16 @@ async def test_real_chrome_runs_the_viewer_and_a_scripted_click_does_not_press_d
 
 
 async def test_mobile_touch_clicks_without_keyboard_and_explicit_keyboard_still_types(tmp_path):
-    jpeg_path = tmp_path / 'frame.jpg'
-    await node('jpeg', str(jpeg_path))
-    jpeg = jpeg_path.read_bytes()
+    jpeg = await browser_jpeg(tmp_path)
     engine = FakeEngine()
     manager = HandoffManager(engine, reason='login', decision_origin=ORIGIN, limits=HandoffLimits(),
                              policy=ViewerPolicy(tick_s=0.05))
     info = await manager.start()
 
-    async def feed():
-        seen = 0
-        while True:
-            await asyncio.sleep(0.02)
-            if engine.refreshes > seen:
-                seen = engine.refreshes
-                engine.push({'op': 'hv_frame', 'n': seen, 'target': 'page',
-                             'meta': {'w': 400, 'h': 300, 'scale': 1, 'offset_top': 0}, 'jpeg': jpeg})
-
-    feeder = asyncio.ensure_future(feed())
-    try:
+    async with fed(manager, engine, jpeg):
         out, err = await node('mobile', info.url)
         report = json.loads(out)
         result = await manager.wait(10)
-    finally:
-        feeder.cancel()
-        await manager.end()
     assert 'fatal' not in report, (report, err)
     assert report['errors'] == []
     assert report['focusAfterTap'] == 'screen'
@@ -124,31 +123,16 @@ async def test_private_form_in_real_mobile_browser_fills_through_the_private_cha
             self.fills.append(dict(values))
             self.push({'op': 'hv_credentials', 'status': 'filled'})
 
-    jpeg_path = tmp_path / 'frame.jpg'
-    await node('jpeg', str(jpeg_path))
-    jpeg = jpeg_path.read_bytes()
+    jpeg = await browser_jpeg(tmp_path)
     engine = PrivateEngine()
     manager = HandoffManager(engine, reason='login', decision_origin=ORIGIN, private_credentials=True,
                              policy=ViewerPolicy(tick_s=0.05))
     info = await manager.start()
 
-    async def feed():
-        seen = 0
-        while True:
-            await asyncio.sleep(0.02)
-            if engine.refreshes > seen:
-                seen = engine.refreshes
-                engine.push({'op': 'hv_frame', 'n': seen, 'target': 'page',
-                             'meta': {'w': 400, 'h': 300, 'scale': 1, 'offset_top': 0}, 'jpeg': jpeg})
-
-    feeder = asyncio.ensure_future(feed())
-    try:
+    async with fed(manager, engine, jpeg):
         out, err = await node('credentials', info.url)
         report = json.loads(out)
         result = await manager.wait(10)
-    finally:
-        feeder.cancel()
-        await manager.end()
     assert 'fatal' not in report, (report, err)
     assert report['errors'] == report['console'] == []
     assert report['origin'] == ORIGIN and report['cleared'] and report['hidden']

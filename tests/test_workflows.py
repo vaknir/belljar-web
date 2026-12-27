@@ -8,8 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
-
-yaml = pytest.importorskip('yaml')
+import yaml
 
 FOLDER = Path(__file__).resolve().parents[1] / '.github/workflows'
 FILES = {path.name: yaml.safe_load(path.read_text()) for path in sorted(FOLDER.glob('*.yml'))}

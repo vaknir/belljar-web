@@ -4,30 +4,15 @@
 // Fixtures are served through page.route (https://<anything>.test/<file>), so there is no
 // socket. Prints one JSON object {scenario: result}; tests/test_snapshot_delta.py asserts on it.
 // Fixture content never leaves the container except through this JSON.
-const fs = require('node:fs');
 const path = require('node:path');
 const SANDBOX = process.env.BELLJAR_SANDBOX_DIR || '/s';
-const FIXTURES = process.env.BELLJAR_FIXTURE_DIR || '/t/fixtures/session';
 const {chromium} = require(process.env.BELLJAR_PATCHRIGHT || '/opt/app/node_modules/patchright');
 const v2 = require(path.join(SANDBOX, 'snapshot_v2.cjs'));
 const {snapshotPage} = require(path.join(SANDBOX, 'snapshot.cjs'));
+const {newPage} = require('./fixture_server.cjs');
 
 const sameSite = host => host === 'www.fixture.test' || host.endsWith('.fixture.test');
 
-async function newPage(browser, hits) {
-  const context = await browser.newContext({serviceWorkers: 'block', acceptDownloads: false, permissions: []});
-  await context.route('**/*', async route => {
-    const url = new URL(route.request().url());
-    if (url.hostname.endsWith('.test') && url.protocol === 'https:') {
-      const file = path.join(FIXTURES, path.basename(url.pathname === '/' ? '/index.html' : url.pathname));
-      if (hits) hits.push(`${route.request().method()} ${url.host}${url.pathname}`);
-      if (fs.existsSync(file))
-        return route.fulfill({status: 200, contentType: 'text/html; charset=utf-8', body: fs.readFileSync(file)});
-    }
-    return route.abort();
-  });
-  return context.newPage();
-}
 const open = async (browser, name, host = 'www.fixture.test') => {
   const page = await newPage(browser);
   await page.goto(`https://${host}/${name}`, {waitUntil: 'load'});
@@ -114,7 +99,6 @@ const scenarios = {
       same_html: before.html === after.html,
       refs_stable: JSON.stringify(snapshot.nodes.map(n => n.id)) === JSON.stringify(again.nodes.map(n => n.id)),
       same_document: snapshot.document_id === again.document_id,
-      ids: snapshot.nodes.map(n => n.id),
     };
   },
 

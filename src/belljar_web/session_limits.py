@@ -1,4 +1,4 @@
-"""Interactive-session budgets, hard ceilings and settle constants (spec §3.4 and §8).
+"""Interactive-session budgets and hard ceilings (spec §3.4 and §8).
 
 Every number here is a constant: only a code change moves a limit, so nothing in the environment, a page or a tool
 argument can. The exceptions are the slot count, which the operator may lower, and the idle time, which the operator
@@ -7,16 +7,8 @@ may set from 1 s up to the wall (both in `config.session_limits()`). This module
 
 from dataclasses import dataclass
 
-# 4: no way past a certificate warning (the managed policy, and only `back` on Chromium's error pages). An older image
-# looks the same and lets the agent click through, so it is refused.
-# 3: the guards under route() (sandbox/net_guard.cjs). An older image enforces less and looks the same, so interactive
-# sessions AND browser fetch both refuse it.
-# 2: the container reports `shadow` in every snapshot (payment field inside an open shadow root); a stale image must fail loudly at start.
-# 5: capabilities negotiated on session_start and echoed in `ready` (fail closed); the payment handoff, hv_start mode "payment"
-# (docs/design/payment-handoff.md). A v4 image cannot carry a payment handoff and must not be mistaken for one that can.
-# 6: one invisible-character list in the container's scrubber, and a handoff summary that says whether a sign-in field was
-# on screen (credential_seen) and arms a FULL guard at the end of a login or payment handoff (the audit of 2026-12-05). A v5
-# image scrubs less and leaves a session that may be signed in unguarded after a handoff, so it is refused.
+# The protocol between this host and the session container. It changes when an older image would enforce less than this
+# host expects while looking the same, so a stale image must be refused (interactive sessions and browser fetch).
 PROTOCOL_VERSION = 6
 # What this host asks every session container for. The container's `ready` must echo exactly these.
 CAPABILITIES = ('payment_handoff', 'navigate')
@@ -57,15 +49,6 @@ def second_session_min_available_mb(memory_mb: int) -> int:
 # Expired and closed session ids are remembered so the agent gets session_expired, not not_found.
 EXPIRED_ID_TTL_S = 15 * 60
 
-# Settle waits (§3.4). Consumed by the container action loop (phase 2/3); defined here so the
-# host and container agree on one table.
-SETTLE = {
-    'grace_ms': 300,
-    'navigation': {'domcontentloaded_s': 15, 'networkidle_s': 8, 'readable_s': 3},
-    'quiet_window_ms': 500,
-    'quiet_cap_s': {'click': 5, 'press': 5, 'type': 2, 'type_secret': 2, 'select': 3, 'scroll': 1.5},
-    'type_quiet_window_ms': 300,
-}
 ACTION_CAP_S = 25
 CALL_CAP_S = 75
 TOOL_TIMEOUT_S = 90

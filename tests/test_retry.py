@@ -56,7 +56,6 @@ def test_retry_after_seconds_date_and_invalid_values():
         assert retry.retry_after(value) is None
 
 
-@pytest.mark.asyncio
 async def test_429_wait_then_success(clock):
     limited = Response(429, {"Retry-After": "2"})
     session = Session(limited, Response(200))
@@ -67,7 +66,6 @@ async def test_429_wait_then_success(clock):
     assert clock.sleeps == [2.1]
 
 
-@pytest.mark.asyncio
 async def test_long_retry_after_returns_details_and_stops_new_calls(clock):
     session = Session(Response(429, {"Retry-After": "120"}))
     with pytest.raises(retry.HTTPFailure) as error:
@@ -83,7 +81,6 @@ async def test_long_retry_after_returns_details_and_stops_new_calls(clock):
     assert session.calls == 1 and clock.sleeps == []
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("status", [408, 500, 502, 503, 504])
 async def test_temporary_errors_have_bounded_exponential_backoff(clock, status):
     session = Session(Response(status))
@@ -96,7 +93,6 @@ async def test_temporary_errors_have_bounded_exponential_backoff(clock, status):
     assert error.value.result()["attempts"] == 3
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("status", [400, 401, 403, 404, 410, 501])
 async def test_permanent_errors_never_retried(clock, status):
     session = Session(Response(status, {"Retry-After": "1"}))
@@ -107,7 +103,6 @@ async def test_permanent_errors_never_retried(clock, status):
     assert session.calls == 1 and not clock.sleeps
 
 
-@pytest.mark.asyncio
 async def test_503_honors_server_delay_and_does_not_leak_cooldown_across_hosts(clock):
     session = Session(Response(503, {"Retry-After": "20"}))
     with pytest.raises(retry.HTTPFailure):
@@ -119,7 +114,6 @@ async def test_503_honors_server_delay_and_does_not_leak_cooldown_across_hosts(c
     assert other.calls == 1 and not clock.sleeps
 
 
-@pytest.mark.asyncio
 async def test_cancellation_keeps_cooldown_and_closes_response(clock, monkeypatch):
     import asyncio
 

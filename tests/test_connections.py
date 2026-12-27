@@ -77,7 +77,6 @@ def test_tampering_and_symlink_paths_are_refused(tmp_path):
             vault.load(site)
 
 
-@pytest.mark.asyncio
 async def test_connect_is_async_single_flight_and_human_controls_persistence(tmp_path):
     import asyncio
 
@@ -103,7 +102,6 @@ async def test_connect_is_async_single_flight_and_human_controls_persistence(tmp
     await connections.aclose()
 
 
-@pytest.mark.asyncio
 async def test_disconnect_cancels_pending_login_so_it_cannot_resurrect_account(tmp_path):
     import asyncio
 
@@ -119,7 +117,6 @@ async def test_disconnect_cancels_pending_login_so_it_cannot_resurrect_account(t
     assert connections.status()['status'] == 'idle'
 
 
-@pytest.mark.asyncio
 async def test_login_failures_are_fixed_messages_not_secret_bearing_exceptions(tmp_path):
     from belljar_web.desktop_login import Connections
     async def login(url, site, request_code):
@@ -132,7 +129,6 @@ async def test_login_failures_are_fixed_messages_not_secret_bearing_exceptions(t
     assert connections.status() == {'status': 'unavailable', 'reason': 'desktop_login_failed', 'site': 'booking.com'}
 
 
-@pytest.mark.asyncio
 async def test_login_with_no_site_cookies_reports_specific_fixed_reason(tmp_path):
     from belljar_web.desktop_login import Connections
     async def login(url, site, request_code):
@@ -144,7 +140,6 @@ async def test_login_with_no_site_cookies_reports_specific_fixed_reason(tmp_path
     assert connections.status() == {'status': 'unavailable', 'reason': 'no_site_cookies', 'site': 'booking.com'}
 
 
-@pytest.mark.asyncio
 async def test_login_proxy_refuses_private_targets_and_plain_http():
     import asyncio
 
@@ -161,7 +156,6 @@ async def test_login_proxy_refuses_private_targets_and_plain_http():
             await writer.wait_closed()
 
 
-@pytest.mark.asyncio
 async def test_connection_tools_only_appear_when_both_flags_are_enabled(monkeypatch, use_settings):
     from fastmcp import Client, FastMCP
 
@@ -179,7 +173,6 @@ async def test_connection_tools_only_appear_when_both_flags_are_enabled(monkeypa
 
 
 @pytest.mark.skipif(os.environ.get('BELLJAR_TEST_DESKTOP') != '1', reason='Explicit native Chrome launch')
-@pytest.mark.asyncio
 async def test_real_native_companion_launch_proxy_export_and_cleanup(monkeypatch):
     from belljar_web import desktop_login
     choices = iter(['Connect', 'Use once'])
@@ -192,7 +185,6 @@ async def test_real_native_companion_launch_proxy_export_and_cleanup(monkeypatch
     assert isinstance(result['cookies'], list)
 
 
-@pytest.mark.asyncio
 async def test_startup_removes_expired_connections_and_shutdown_clears_use_once(tmp_path):
     from belljar_web.desktop_login import Connections
     clock = [100]
@@ -217,7 +209,6 @@ def test_missing_key_fails_closed_without_replacing_it(tmp_path):
 
 
 @pytest.mark.skipif(os.environ.get('BELLJAR_TEST_DESKTOP') != '1', reason='Explicit macOS dialog compilation')
-@pytest.mark.asyncio
 async def test_native_dialog_scripts_compile_without_displaying_them(tmp_path, monkeypatch):
     import asyncio
 

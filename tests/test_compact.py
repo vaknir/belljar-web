@@ -1,10 +1,16 @@
 """Exercise the opt-in session responses across the actual MCP boundary."""
+import json
 from contextlib import asynccontextmanager
+from copy import deepcopy
 
+import pytest
 from fastmcp import Client, FastMCP
 
 from belljar_web.evidence import CLOSE_TAG, VacuumSeal
+from belljar_web.secret_scrub import SecretScrubber, scrub_snapshot
+from belljar_web.session_output import Extract, compact_result, extract_snapshot
 from belljar_web.session_tools import register_session_tools
+from belljar_web.snapshot import SnapshotTracker, validate_snapshot
 from tests import test_tool_synth as fx
 
 harness = fx.harness
@@ -193,7 +199,6 @@ async def test_compact_press_requires_target_before_any_date_entry(use_settings,
 
 
 async def test_text_only_session_has_one_sealed_json_copy(use_settings, harness):
-    import json
 
     use_settings(BELLJAR_SESSIONS='1', BELLJAR_COMPACT='1', BELLJAR_TEXT_ONLY='1')
     raw = fx.flight_page()
@@ -211,7 +216,6 @@ async def test_text_only_session_has_one_sealed_json_copy(use_settings, harness)
 
 
 def test_compact_ack_keeps_failures_and_budgets_and_full_refresh():
-    from belljar_web.session_output import compact_result
 
     data = {'status':'ok', 'catalog_version':'v1', 'network':{'requests':4, 'commit_ms':56, 'failed_requests':2,
             'wait_limit_reached':True, 'unexpected_warning':1}, 'remaining':{'actions':2}}
@@ -291,9 +295,7 @@ async def test_brief_extraction_defers_schemas_and_refreshes_locally(use_setting
 
 
 def test_brief_only_reduces_successful_extractions_and_keeps_warnings():
-    from copy import deepcopy
 
-    from belljar_web.session_output import compact_result
 
     data = {'status': 'ok', 'snapshot': {'mode': 'extract'}, 'available_site_tools': [],
             'network': {'requests': 4, 'failed_requests': 1, 'new_warning': True},
@@ -368,9 +370,7 @@ async def test_table_projection_returns_matched_row_and_visible_next_ref(use_set
 
 
 def test_table_projection_rejects_other_fields():
-    import pytest
 
-    from belljar_web.session_output import Extract
     with pytest.raises(ValueError, match="use table alone"):
         Extract(fields=["text", "table"])
 
@@ -384,8 +384,6 @@ async def test_table_projection_requires_visible_grouped_cells(use_settings, har
 
 
 def test_table_navigation_requires_one_associated_control():
-    from belljar_web.session_output import Extract, extract_snapshot
-    from belljar_web.snapshot import validate_snapshot
 
     rows = [{**fx.text(f't{i+1}', 'example'), 'tag': 'td', 'cg': [0, i]} for i in range(3)]
     control = fx.node('e10', 'a', 'link', 'Next', href='/carousel')
@@ -404,10 +402,7 @@ def test_table_navigation_requires_one_associated_control():
 
 
 def test_semantic_table_merges_nested_links_and_supports_column_projection_and_coverage():
-    import pytest
 
-    from belljar_web.session_output import Extract, extract_snapshot
-    from belljar_web.snapshot import validate_snapshot
 
     with pytest.raises(ValueError, match="Use columns with table alone"):
         Extract(fields=["text"], columns=["Symbol"])
@@ -445,10 +440,7 @@ def test_semantic_table_merges_nested_links_and_supports_column_projection_and_c
 
 
 def test_article_projection_skips_nav_and_formats_clean_markdown_without_refs():
-    import pytest
 
-    from belljar_web.session_output import Extract, extract_snapshot
-    from belljar_web.snapshot import validate_snapshot
 
     with pytest.raises(ValueError, match="use article alone"):
         Extract(fields=["text", "article"])
@@ -472,9 +464,6 @@ def test_article_projection_skips_nav_and_formats_clean_markdown_without_refs():
 
 
 def test_missing_cells_unknown_columns_and_header_scrubbing():
-    from belljar_web.secret_scrub import SecretScrubber, scrub_snapshot
-    from belljar_web.session_output import Extract, extract_snapshot
-    from belljar_web.snapshot import validate_snapshot
 
     nodes = [{**fx.text(f't{2*i+j+1}', value), 'tag': 'td', 'cg': [0, i], 'cell': j}
              for i in range(3) for j, value in enumerate([f'item{i}', f'price{i}'])
@@ -495,8 +484,6 @@ def test_missing_cells_unknown_columns_and_header_scrubbing():
 
 
 def test_a_link_address_is_complete_or_left_out_never_cut():
-    from belljar_web.session_output import Extract, extract_snapshot
-    from belljar_web.snapshot import SnapshotTracker, validate_snapshot
 
     long = '/hotel/blue.html?' + '&'.join(f'part{i}=value{i}' for i in range(30))
     huge = 'https://a.example/x?q=' + 'a' * 2100
@@ -531,8 +518,6 @@ def _grid_page():
 
 
 def test_focusable_grid_cells_are_read_as_table_and_as_text():
-    from belljar_web.session_output import Extract, extract_snapshot
-    from belljar_web.snapshot import validate_snapshot
 
     table = {'id': 0, 'items': 3, 'table': True, 'headers': ['Ticker', 'Price']}
     snap = validate_snapshot(fx.v3(_grid_page(), fx.PLAIN_URL, groups=[table]))
@@ -555,8 +540,6 @@ def test_focusable_grid_cells_are_read_as_table_and_as_text():
 
 
 def test_rows_without_readable_contents_are_reported():
-    from belljar_web.session_output import Extract, extract_snapshot
-    from belljar_web.snapshot import validate_snapshot
 
     def page(count, name='', to='/quote?t=X{}'):
         return validate_snapshot(fx.v3(

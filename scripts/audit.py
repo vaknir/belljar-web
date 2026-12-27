@@ -41,8 +41,6 @@ report = {"checked_at": datetime.now(UTC).isoformat(), "fastmcp_version": versio
 subprocess.run(["uv", "export", "--frozen", "--no-emit-project", "--no-hashes",
                 "--output-file", "audits/requirements.txt"], check=True, stdout=subprocess.DEVNULL, cwd=root)
 pip_audit = shutil.which("pip-audit") or str(Path(sys.executable).with_name("pip-audit"))
-if not Path(pip_audit).exists():
-    pip_audit = str(root / ".venv/bin/pip-audit")
 py = subprocess.run([pip_audit, "--disable-pip", "--no-deps", "-r",
                      str(out / "requirements.txt"), "-f", "json", "-o", str(out / "python.json")], check=False)
 node = subprocess.run(["npm", "audit", "--json"], capture_output=True, text=True, check=False)

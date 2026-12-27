@@ -19,9 +19,8 @@
 'use strict';
 const v2 = require('./snapshot_v2.cjs');
 const {domainToUnicode} = require('node:url');
-const {hostOf, sameSite, navVerdict, armCommitGuard, settleAbortedNavigation, recoverOwedErrorPage, isErrorPage} = require('./session_guards.cjs');
+const {hostOf, sameSite, navVerdict, armCommitGuard, settleAbortedNavigation, recoverOwedErrorPage, isErrorPage, sleep} = require('./session_guards.cjs');
 
-// Mirrors src/belljar_web/session_limits.py SETTLE (a test pins the two together).
 const SETTLE = {
   grace_ms: 300,
   navigation: {domcontentloaded_ms: 15000, networkidle_ms: 8000, readable_ms: 3000},
@@ -40,7 +39,6 @@ const CLICK_TIMEOUT_MS = 8000;
 const OBSCURED_PROBE_MS = 2000;  // an overlay is reported fast; only a slow-to-settle target gets the long wait
 const FIELD_TIMEOUT_MS = 6000;
 
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const fail = error_kind => ({outcome: 'failed', error_kind});
 const norm = value => String(value ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
 
@@ -101,18 +99,27 @@ async function settleNavigation(page, session, startCommits) {
   if (remaining(session) < 200) return;
   await page.waitForLoadState('domcontentloaded', {timeout: Math.max(Math.min(deadline - Date.now(), remaining(session)), 200)}).catch(() => {});
   if (remaining(session) < 200) return;
-  const budget = Math.min(nav.networkidle_ms, remaining(session));
-  if (session.params.adaptive_ready) {
-    await require('./readiness.cjs').waitReady(page, session.network, budget, () => session.netInflight.size > 0);
+  await settleLoaded(page, session.params.adaptive_ready, session.network, () => session.netInflight.size > 0,
+    Math.min(nav.networkidle_ms, remaining(session)),
+    () => (remaining(session) < 200 ? null : Math.min(nav.readable_ms, remaining(session))));
+}
+
+// After a load: network idle (or the adaptive readiness signal), then some readable text. `readableMs` is asked only after
+// the first wait, and returns null to skip the second. Returns what waitReady said.
+async function settleLoaded(page, adaptive, network, inflight, idleMs, readableMs) {
+  let settled = false;
+  if (adaptive) {
+    settled = await require('./readiness.cjs').waitReady(page, network, idleMs, inflight);
   } else {
-    try {await page.waitForLoadState('networkidle', {timeout: budget});}
-    catch {session.network.wait_limit_reached = true;}
+    try {await page.waitForLoadState('networkidle', {timeout: idleMs});}
+    catch {network.wait_limit_reached = true;}
   }
-  if (remaining(session) < 200) return;
+  const timeout = readableMs();
+  if (timeout === null) return settled;
   try {
-    await page.waitForFunction(() => document.body && document.body.innerText.trim().length > 40, null,
-      {timeout: Math.min(nav.readable_ms, remaining(session))});
-  } catch {session.network.readable_wait_limit_reached = true;}
+    await page.waitForFunction(() => document.body && document.body.innerText.trim().length > 40, null, {timeout});
+  } catch {network.readable_wait_limit_reached = true;}
+  return settled;
 }
 
 // No shortcuts for sign-in, submissions, consent, payments, or a human-controlled browser.
@@ -634,10 +641,10 @@ async function act(page, session, frame) {
   // A blocked navigation can leave Chromium's error page as the page. Wait (briefly) for it to show up and go
   // back BEFORE the snapshot is taken, so the agent never sees chrome-error://chromewebdata/.
   if (session.blockedNavigation || session.abortedNavigation || session.errorDebt)
-    await settleAbortedNavigation(page, session, sleep, remaining(session));
+    await settleAbortedNavigation(page, session, remaining(session));
   if (session.recoveryWork) await Promise.race([session.recoveryWork, sleep(Math.min(10000, remaining(session) + 500))]);
   session.recoveryWork = null;
   return {...result};
 }
 
-module.exports = {canSettleEarly, act, kindOf, cleanExpect, SETTLE, KEYS, settle, PRIMITIVES, ACTION_CAP_MS, ACTION_BUDGET_MS, typableInPage, typableNode, focusOkInPage, focusShiftedInPage};
+module.exports = {settleLoaded, canSettleEarly, act, kindOf, cleanExpect, SETTLE, KEYS, settle, PRIMITIVES, ACTION_CAP_MS, ACTION_BUDGET_MS, typableInPage, typableNode, focusOkInPage, focusShiftedInPage};

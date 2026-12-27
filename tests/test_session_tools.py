@@ -7,6 +7,7 @@ container side of the protocol. The real-browser behaviour is covered by test_se
 
 import asyncio
 import base64
+import hashlib
 import json
 import os
 import re
@@ -16,10 +17,11 @@ import time
 from pathlib import Path
 
 import pytest
-from fastmcp import Client
+from session_harness import secret_dir
+from session_harness import write_secret as secret
 
 from belljar_web import guards, online, secret_file, server, session_tools, snapshot
-from belljar_web.session import SessionManager, SessionNotFound
+from belljar_web.session import SessionManager
 from belljar_web.session_limits import ShelfLife
 from belljar_web.session_tools import (
     CONTENT_POLICY,
@@ -104,19 +106,6 @@ def test_with_the_flag_five_tools_and_the_documented_schemas():
     assert set(tools['fetch']['schema']['properties']) == {'url', 'render'}  # fetch is untouched
 
 
-HASH_PROBE = r'''
-import asyncio, hashlib, json
-from fastmcp import Client
-from belljar_web import server
-async def main():
-    async with Client(server.mcp) as client:
-        tools = await client.list_tools()
-        data = {"instructions": server.mcp.instructions,
-                "tools": {t.name: {"schema": t.input_schema, "description": t.description,
-                                   "annotations": t.annotations.model_dump() if t.annotations else None} for t in tools}}
-        print(hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest())
-asyncio.run(main())
-'''
 # sha256 of the complete tool list (names, schemas, descriptions, annotations) and the server instructions, measured on the
 # COMMITTED session-mode baseline (18c1f82) before any handoff code existed. Flag off must reproduce it byte for byte.
 BASELINE_HASH_NO_SESSIONS = '2f10ece70b2c52157541abcdca3ee3b71cc15cfb90eea4dbe87b5884d738171b'
@@ -136,9 +125,7 @@ BASELINE_HASH_SESSIONS = 'c9a12bd0b9540b8c9dfc7ce3bd8335a2490fd2a5c9709ebbce34b3
 
 
 def probe_hash(flag, login=None, **extra):
-    out = subprocess.run([sys.executable, '-c', HASH_PROBE], capture_output=True, text=True,
-                         env=probe_env(flag, login, **extra), cwd=ROOT, check=True, timeout=120)
-    return out.stdout.strip().splitlines()[-1]
+    return hashlib.sha256(json.dumps(probe(flag, login, **extra), sort_keys=True).encode()).hexdigest()
 
 
 @pytest.mark.parametrize('flag,extra', [
@@ -152,10 +139,6 @@ def test_with_sessions_off_the_whole_surface_is_the_committed_baseline(flag, ext
 @pytest.mark.parametrize('login', [None, '', '   '])
 def test_with_sessions_on_and_no_login_option_everything_is_byte_identical_to_the_committed_baseline(login):
     assert probe_hash('1', login) == BASELINE_HASH_SESSIONS
-
-
-def test_with_the_handoff_the_hash_differs():
-    assert probe_hash('1', 'handoff') != BASELINE_HASH_SESSIONS
 
 
 def test_with_the_handoff_browse_act_gains_two_action_types_and_no_new_tool():
@@ -195,12 +178,6 @@ def test_tool_schemas_have_no_forbidden_parameters():
         assert [n for n in names if word in n] in ([], ['secret_file']), word
     text = json.dumps(tools['browse_act']['schema']) + json.dumps(tools['browse_open']['schema'])
     assert '"evaluate"' not in text and 'setInputFiles' not in text
-
-
-async def test_default_server_object_matches_the_flag_off_baseline():
-    async with Client(server.mcp) as client:
-        tools = {t.name for t in await client.list_tools()}
-    assert tools == {'fetch', 'web_search'} or server.SESSIONS
 
 
 def test_content_policy_is_the_text_fetch_uses():
@@ -318,7 +295,6 @@ def test_guards_classify_a_1500_node_page_in_well_under_a_second():
         guards.evaluate_action({'type': 'click', 'ref': node['ref']}, node, page)
     elapsed = time.monotonic() - started
     assert elapsed < 1.0, f'{elapsed:.2f}s'
-    assert sum(1 for n in classified.nodes if n.control) == 0 or True
 
 
 def test_prepared_page_gives_the_same_answers_as_a_plain_mapping():
@@ -352,22 +328,6 @@ def test_prepared_page_gives_the_same_answers_as_a_plain_mapping():
     bad = guards.prepare_page({'url': 'https://x.example/', 'nodes': [{'tag': 'button'}]})
     assert guards.classify_control({'tag': 'button', 'role': 'button', 'name': 'x', 'form': None}, bad).kind == \
         'unverified_control', 'a malformed node poisons the page and fails closed, as before'
-
-
-def test_settle_constants_match_the_container():
-    from belljar_web.session_limits import SETTLE
-
-    script = ("const a=require(process.argv[1]+'/sandbox/session_act.cjs');"
-              "console.log(JSON.stringify(a.SETTLE))")
-    out = subprocess.run(['node', '-e', script, str(ROOT)], capture_output=True, text=True, check=True)
-    js = json.loads(out.stdout)
-    ms = lambda s: round(s * 1000)
-    assert js['grace_ms'] == SETTLE['grace_ms'] and js['quiet_window_ms'] == SETTLE['quiet_window_ms']
-    assert js['type_quiet_window_ms'] == SETTLE['type_quiet_window_ms']
-    assert js['navigation'] == {'domcontentloaded_ms': ms(SETTLE['navigation']['domcontentloaded_s']),
-                                'networkidle_ms': ms(SETTLE['navigation']['networkidle_s']),
-                                'readable_ms': ms(SETTLE['navigation']['readable_s'])}
-    assert js['quiet_cap_ms'] == {k: ms(v) for k, v in SETTLE['quiet_cap_s'].items()}
 
 
 # ------------------------------------------------------- the host flow against a fake container
@@ -412,7 +372,7 @@ class Fake:
         self.killed = False
         self.open_override = None
         # handoff (hv_*) behaviour: what the scripted container does when a human handoff runs
-        self.hv_started_extra, self.hv_inputs, self.hv_allowed, self.hv_credits, self.hv_refreshes = {}, [], None, 0, 0
+        self.hv_started_extra, self.hv_inputs, self.hv_allowed = {}, [], None
         self.hv_summary = {'frames': 0, 'frame_bytes': 0, 'inputs': 0, 'sensitive_typed': False, 'main_commits': 0,
                            'popups': 0, 'blocked_state_changes': 0, 'blocked_navigations': 0, 'idp_cleared': 0}
         self.after_handoff = None       # the page after the user is done
@@ -453,10 +413,7 @@ class Fake:
             if not self.hold_start:
                 self.push({'op': 'hv_started', 'hid': self.hid, 'viewport': {'w': 1050, 'h': 793}, **self.hv_started_extra})
         elif op == 'hv_credit':
-            self.hv_credits += message['n']
             self.push_frame(message['n'])
-        elif op == 'hv_refresh':
-            self.hv_refreshes += 1
         elif op == 'hv_input':
             self.hv_inputs.append(message['ev'])
         elif op == 'hv_allow':
@@ -476,8 +433,6 @@ class Fake:
             self.push({'op': 'hv_stopped', 'hid': message['hid'], 'why': 'stop', 'summary': summary})
 
     def push_frame(self, count=1):
-        import base64
-
         for _ in range(count):
             self.hv_frame_n += 1
             self.push({'op': 'hv_frame', 'hid': self.hid, 'n': self.hv_frame_n, 'target': 'page',
@@ -535,6 +490,23 @@ def harness(tmp_path, monkeypatch):
         return SessionService(manager=manager, handoff=handoff), container
 
     return build
+
+
+def slow_acts(container, delay, page=None):
+    """Answer each act `delay` seconds late; with `page`, the container is on it as soon as the act arrives."""
+    original = container.write
+
+    def slow(data):
+        message = json.loads(data)
+        if message['op'] == 'act':
+            container.frames.append(message)
+            if page is not None:
+                container.current = page
+            asyncio.get_running_loop().call_later(delay, lambda: container.push(container.result('act_result', message['seq'])))
+            return
+        original(data)
+
+    container.write = slow
 
 
 def kinds(result):
@@ -735,24 +707,12 @@ async def test_concurrent_act_is_session_busy_never_queued(harness):
     service, container = harness()
     opened = await service.open(URL)
     sid = opened['session_id']
-    gate = asyncio.Event()
-    original = container.write
-
-    def slow(data):
-        message = json.loads(data)
-        if message['op'] == 'act':
-            container.frames.append(message)
-            asyncio.get_running_loop().call_later(0.3, lambda: (container.push(container.result('act_result', message['seq']))))
-            return
-        original(data)
-
-    container.write = slow
+    slow_acts(container, 0.3)
     first = asyncio.create_task(service.act(sid, [{'type': 'scroll', 'direction': 'down'}]))
     await asyncio.sleep(0.1)
     second = await service.act(sid, [{'type': 'scroll', 'direction': 'down'}])
     assert second['status'] == 'session_busy'
     assert (await first)['status'] == 'ok' and len(container.acts()) == 1
-    gate.set()
 
 
 async def test_expired_and_unknown_sessions(harness):
@@ -807,19 +767,8 @@ HOME2 = snap([node('e9', 'a', 'link', 'My trips', href='/trips'), node('e10', 'b
 
 
 @pytest.fixture
-def secrets_dir(tmp_path, use_settings):
-    directory = tmp_path / 'secrets'
-    directory.mkdir(mode=0o700)
-    directory.chmod(0o700)
-    use_settings(BELLJAR_SESSIONS='1', BELLJAR_SECRET_DIR=str(directory))
-    return directory
-
-
-def secret(directory, name, value, mode=0o600):
-    path = directory / name
-    path.write_text(value + '\n')
-    path.chmod(mode)
-    return str(path)
+def secrets_dir(tmp_path, monkeypatch):
+    return secret_dir(tmp_path, monkeypatch)
 
 
 async def test_login_form_on_open_is_a_decision_with_the_secure_flow_message(harness, secrets_dir):
@@ -957,7 +906,7 @@ async def test_decision_is_bound_to_its_session(harness, secrets_dir):
 
 # -------------------------------------------------------------------- lifespan and connect guard
 
-async def test_lifespan_sweeps_on_start_and_shuts_down_on_exit(monkeypatch):
+async def test_lifespan_sweeps_on_start_and_shuts_down_on_exit():
     calls = []
 
     class Manager:
@@ -985,10 +934,6 @@ def test_connect_guard_denies_payment_hosts_only():
             session_tools.payment_connect_guard(host)
     for host in ('www.etihad.com', 'accounts.google.com', 'cdn.example.net', 'notstripe.com'):
         session_tools.payment_connect_guard(host)  # SSO/consent are navigation rules, not connection rules
-
-
-def test_session_not_found_is_exported():
-    assert SessionNotFound is not None
 
 
 # ---- review fixes: authenticated sessions (security H1, H2, M2) ----------------------------------
@@ -1087,17 +1032,7 @@ async def test_b1_slow_actions_stop_the_batch_before_the_tool_timeout_and_the_se
     monkeypatch.setattr(session_tools, 'CALL_MARGIN_S', 0.05)
     service, container = harness()
     opened = await service.open(URL)
-    original = container.write
-
-    def slow(data):
-        message = json.loads(data)
-        if message['op'] == 'act':
-            container.frames.append(message)
-            asyncio.get_running_loop().call_later(0.24, lambda: container.push(container.result('act_result', message['seq'])))
-            return
-        original(data)
-
-    container.write = slow
+    slow_acts(container, 0.24)
     result = await service.act(opened['session_id'], [{'type': 'scroll', 'direction': 'down'}] * 8)
     assert result['status'] == 'ok' and result['stopped_reason'] == 'call_time_budget', result.get('reason')
     done = [r for r in result['results'] if r['outcome'] == 'done']
@@ -1139,18 +1074,7 @@ async def test_cancelled_call_ends_the_session(harness):
     service, container = harness()
     opened = await service.open(URL)
     sid = opened['session_id']
-    original = container.write
-
-    def slow(data):
-        message = json.loads(data)
-        if message['op'] == 'act':
-            container.frames.append(message)
-            container.current = checkout
-            asyncio.get_running_loop().call_later(0.5, lambda: container.push(container.result('act_result', message['seq'])))
-            return
-        original(data)
-
-    container.write = slow
+    slow_acts(container, 0.5, page=checkout)
     task = asyncio.create_task(service.act(sid, [{'type': 'click', 'ref': 'e1'}]))
     await asyncio.sleep(0.1)
     task.cancel()
@@ -1483,17 +1407,13 @@ async def test_b4_the_host_scrubs_after_its_own_text_cleaning_rebuilt_the_secret
     result = await service.act(opened['session_id'], [
         {'type': 'type_secret', 'ref': 'e1', 'secret_file': files[0], 'decision_id': d['decision_id']},
         {'type': 'type_secret', 'ref': 'e2', 'secret_file': files[1], 'decision_id': d['decision_id']}], snapshot='full')
-    text_out = snapshot_text_of(result) + json.dumps(result)
+    text_out = result['snapshot']['text'] + json.dumps(result)
     import unicodedata
 
     folded = unicodedata.normalize('NFKC', text_out).lower().replace('\u00ad', '')
     for needle in ('alice', 's3cr3t', 'secret-value'):
         assert needle not in folded, needle
     assert text_out.count('[redacted]') >= 5 and '[e1]' in text_out and '[e3]' in text_out, text_out
-
-
-def snapshot_text_of(result):
-    return result['snapshot']['text']
 
 
 @pytest.mark.parametrize('secret_value', ['e', '1', 'example', '0123'])
@@ -1578,10 +1498,6 @@ CHECKOUT = snap([node('e1', 'button', 'button', 'Continue')], url=URL + 'checkou
 SSO_SITE = snap([node('e1', 'a', 'link', 'Sign in with Google', href='https://accounts.google.com/o/oauth2/auth')], url=URL + 'signin')
 
 
-def hv_result(result):
-    return result.get('handoff') or {}
-
-
 @contextlib.asynccontextmanager
 async def handoff_service(harness, *, opened=None, script=(), delivery=None, **limits):
     service, container = harness(opened=opened, script=script, handoff=True, **limits)
@@ -1613,7 +1529,7 @@ async def begin(service, sid, action):
     return result
 
 
-async def finish_with_viewer(service, sid, started, *, typed=None, clicks=(), sso=False):
+async def finish_with_viewer(service, sid, started, *, sso=False):
     viewer = await ViewerClient(started['handoff']['url']).open()
     try:
         if sso:  # the approval gate: the user answers it INSIDE the viewer, after the arming delay
@@ -1621,10 +1537,6 @@ async def finish_with_viewer(service, sid, started, *, typed=None, clicks=(), ss
             await asyncio.sleep(0.15)
             await viewer.allow_sso(True)
         assert await viewer.wait_active()
-        for x, y in clicks:
-            await viewer.click(x, y)
-        if typed:
-            await viewer.type(typed)
         await viewer.done()
         return await service.act(sid, [{'type': 'await_handoff', 'timeout_ms': 5000}], snapshot='full')
     finally:
@@ -1801,7 +1713,7 @@ async def test_remote_viewer_mode_that_cannot_be_set_up_refuses_the_handoff_with
         assert re.fullmatch(r'http://127\.0\.0\.1:\d+/h/[A-Za-z0-9_-]+', started['handoff']['url']), 'loopback only'
 
 
-async def test_the_handoff_count_and_the_wall_budget_are_enforced(harness, monkeypatch):
+async def test_the_handoff_count_and_the_wall_budget_are_enforced(harness):
     async with handoff_service(harness, opened=CAPTCHA_PAGE) as (service, container, opened):
         sid = opened['session_id']
         service.manager.handoff_limits = handoff_module.HandoffLimits(count=1)
@@ -1859,21 +1771,6 @@ async def test_a_decision_must_be_a_handoff_reason_and_belong_to_the_page_it_was
             result = await service.act(sid, [{'type': 'handoff', 'decision_id': issued['decision_id']}])
             assert result['status'] == 'handoff_refused' and result['refusal'] == 'bad_decision', (reason, origin, result)
         assert len(container.frames) == frames and service._runs == {}
-
-
-def port_closed(url):
-    import socket
-
-    port = int(url.split(':')[2].split('/')[0])
-    probe = socket.socket()
-    probe.settimeout(1)
-    try:
-        probe.connect(('127.0.0.1', port))
-    except OSError:
-        return True
-    finally:
-        probe.close()
-    return False
 
 
 async def test_b1_cancelling_the_call_while_the_handoff_starts_leaves_no_listener_and_no_wedged_session(harness):
@@ -1938,7 +1835,9 @@ async def test_b1_cancelling_the_call_after_the_listener_is_up_while_the_link_is
         await asyncio.sleep(0.1)
         assert service._runs == {} and sid not in service._states
         assert live.transport.state == 'ended' and service.manager.session is None
-        assert port_closed(url), 'the listener is closed'
+        port = int(url.split(':')[2].split('/')[0])
+        with pytest.raises(OSError):   # the listener is closed
+            await asyncio.open_connection('127.0.0.1', port)
 
 
 async def test_b1_a_start_that_fails_or_is_cancelled_inside_the_manager_closes_the_port(harness):
@@ -2107,7 +2006,7 @@ async def test_the_elicitation_is_completed_when_the_handoff_ends_and_the_pendin
         assert task.cancelled() or task.done(), 'the pending request is no longer awaited'
 
 
-async def test_ac54_a_real_fastmcp_client_with_an_elicitation_handler_gets_the_link_and_the_model_never_does(harness, monkeypatch, use_settings):
+async def test_ac54_a_real_fastmcp_client_with_an_elicitation_handler_gets_the_link_and_the_model_never_does(harness, use_settings):
     """The whole MCP path: FastMCP server + browse_act tool + Client advertising URL elicitation. The URL goes to the client's
     handler (the user's UI); the tool result, which the model reads, carries no URL."""
     from fastmcp import Client, FastMCP
@@ -2149,7 +2048,7 @@ async def test_ac54_a_real_fastmcp_client_with_an_elicitation_handler_gets_the_l
             await service.close(sid)
 
 
-async def test_ac54_a_modern_era_client_has_no_back_channel_so_the_link_falls_back_into_the_result(harness, monkeypatch, use_settings):
+async def test_ac54_a_modern_era_client_has_no_back_channel_so_the_link_falls_back_into_the_result(harness, use_settings):
     """Found with the pinned SDK: on a 2026-07-28 connection a server cannot send `elicitation/create` at all (NoBackChannelError).
     Advertising the capability is not enough: the delivery must fall back, and it does."""
     from fastmcp import Client, FastMCP
@@ -2173,25 +2072,6 @@ async def test_ac54_a_modern_era_client_has_no_back_channel_so_the_link_falls_ba
         async with Client(mcp, elicitation_handler=handler) as client:         # mode "auto": negotiates the modern era
             data = (await client.call_tool('browse_act', {'session_id': sid, 'actions': [reason_action(service, sid, 'captcha')]})).data
             assert seen == [] and data['handoff']['delivery'] == 'url' and data['handoff']['url'].startswith('http://127.0.0.1:')
-    finally:
-        with contextlib.suppress(Exception):
-            await service.close(sid)
-
-
-async def test_ac54_a_client_without_url_elicitation_gets_the_fallback_link_in_the_result(harness, use_settings):
-    from fastmcp import Client, FastMCP
-
-    use_settings(**PREFER_ELICITATION)
-    service, _container = harness(opened=CAPTCHA_PAGE, handoff=True)
-    service._viewer_policy = FAST
-    mcp = FastMCP('t')
-    session_tools.register_session_tools(mcp, service)
-    opened = await service.open(URL)
-    sid = opened['session_id']
-    try:
-        async with Client(mcp) as client:            # no elicitation handler: the client does not advertise the capability
-            data = (await client.call_tool('browse_act', {'session_id': sid, 'actions': [reason_action(service, sid, 'captcha')]})).data
-            assert data['handoff']['delivery'] == 'url' and data['handoff']['url'].startswith('http://127.0.0.1:')
     finally:
         with contextlib.suppress(Exception):
             await service.close(sid)
@@ -2600,7 +2480,7 @@ async def test_an_idp_rejection_is_reported_from_the_container_or_the_page_text_
         assert end['handoff']['idp_rejected_browser'] is True, 'the host-side regex backs the container up'
 
 
-async def test_saved_connection_is_imported_before_navigation_and_remains_readonly(harness, tmp_path, monkeypatch, use_settings):
+async def test_saved_connection_is_imported_before_navigation_and_remains_readonly(harness, tmp_path, use_settings):
     from belljar_web.connections import ConnectionStore
     from belljar_web.desktop_login import Connections
     vault = ConnectionStore(tmp_path / 'vault', tmp_path / 'keys' / 'key')

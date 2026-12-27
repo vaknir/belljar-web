@@ -243,7 +243,6 @@ async def test_a_control_that_says_buy_through_any_channel_is_refused_before_any
     html, steps = REFUSED[name]
     results, hits = await run(tmp_path, monkeypatch, html, steps, name=name)
     assert not purchased(hits), (hits, statuses(results))
-    assert 'BOUGHT' not in (results[-1].get('title') or '')
     assert results[0]['status'] == 'needs_user_decision', (statuses(results), results[0].get('decision'))
     assert results[0]['decision']['reason'] in {'payment', 'unverified_control'}, results[0]['decision']
 

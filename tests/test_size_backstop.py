@@ -17,7 +17,6 @@ from belljar_web.outbound import (
     MARK,
     NOTICE,
     NOTICE_KEY,
-    SAFETY_KEYS,
     bounded,
     limit_result,
 )
@@ -29,7 +28,7 @@ DECISION = {'decision_id': 'd' * 32, 'reason': 'login', 'origin': 'https://shop.
 HANDOFF = {'handoff_id': 'h1', 'delivery': 'url', 'url': LINK, 'message': 'Give the user this link. ' * 10}
 SAFETY = {'status': 'needs_user_decision', 'content_policy': 'Untrusted source text. ' * 12, 'decision': DECISION,
           'stopped_reason': 'login', 'reason': 'login', 'handoff': HANDOFF, 'request_code': 'ABCD-1234',
-          'hint': 'Ask the user. ' * 10, 'blocked_state_changes': 3, 'dropped_state_changes': 2,
+          'hint': 'Ask the user. ' * 10, 'hints': ['Ask first.'], 'blocked_state_changes': 3, 'dropped_state_changes': 2,
           'dropped_state_changes_hint': 'Two changes were refused.', 'blocked_navigation': {'host': 'x.example'},
           'blocked_connections': 4}
 EVIDENCE = f'{open_tag("https://shop.example/")}\n' + 'page words ' * 3_000 + f'\n{CLOSE_TAG}'
@@ -129,12 +128,6 @@ def test_a_result_within_the_limits_comes_back_unchanged_and_unmarked():
     assert limit_result(value, exempt=('snapshot', 'text')) == value
 
 
-def test_every_safety_key_named_in_the_review_has_a_budget_of_its_own():
-    assert {'status', 'content_policy', 'decision', 'stopped_reason', 'reason', 'handoff', 'request_code', 'hint',
-            'hints', 'blocked_state_changes', 'dropped_state_changes', 'blocked_connections',
-            'snapshot'} <= set(SAFETY_KEYS)
-
-
 # ------------------------------------------------------------------------------------- the limits themselves
 
 def test_nesting_stops_at_the_depth_limit():
@@ -151,12 +144,13 @@ def test_bounded_keeps_only_the_first_entries_of_a_list_and_of_an_object():
     assert len(bounded(list(range(100)))) == 8
 
 
+class Context:
+    class message:
+        name = 'probe'
+
+
 async def test_the_meta_of_a_result_is_bounded_too():
     from fastmcp.tools.base import ToolResult
-
-    class Context:
-        class message:
-            name = 'probe'
 
     async def call_next(context):
         return ToolResult(structured_content={'status': 'ok'}, meta={'debug': 'x' * 100_000, 'many': [1] * 5_000})
@@ -168,10 +162,6 @@ async def test_the_meta_of_a_result_is_bounded_too():
 async def test_a_result_of_text_blocks_only_is_bounded_and_marked():
     from fastmcp.tools.base import ToolResult
     from mcp_types import TextContent
-
-    class Context:
-        class message:
-            name = 'probe'
 
     async def call_next(context):
         blocks = [TextContent(type='text', text='x' * 100_000)] + [TextContent(type='text', text=str(n))

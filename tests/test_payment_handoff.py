@@ -146,7 +146,7 @@ async def test_one_payment_handoff_per_session(harness):
         state = service._states[sid]
         state.adopt(state.snapshot)
         again = await service.act(sid, [reason_action(service, sid, 'payment')])
-        assert again['status'] == 'handoff_refused' and again['refusal'] in {'payment_limit', 'bad_decision'}
+        assert again['status'] == 'handoff_refused' and again['refusal'] == 'payment_limit'
 
 
 def test_expected_amount_exists_only_with_the_payment_handoff_and_only_in_the_strict_format():

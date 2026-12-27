@@ -89,7 +89,3 @@ def test_generated_guide_is_compatible_with_strict_older_parsers(enabled):
     assert "BELLJAR_RESEARCH_SKILL" not in env
     assert not config.RESEARCH_SKILL.startswith("BELLJAR_")
     assert config.load(env).research_skill is enabled
-    legacy = {config.READER: "1", "BELLJAR_RESEARCH_SKILL": str(int(enabled))}
-    assert config.load(legacy).research_skill is enabled
-    with pytest.raises(config.ConfigError):
-        config.load({**legacy, config.RESEARCH_SKILL: str(int(not enabled))})

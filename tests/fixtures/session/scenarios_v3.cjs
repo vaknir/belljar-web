@@ -2,28 +2,17 @@
 //   docker run --network=none -v sandbox:/s:ro -v tests:/t:ro --entrypoint node <image> /t/fixtures/session/scenarios_v3.cjs
 // Fixtures are served through page.route (https://<anything>.test/<file>). Prints one JSON object {scenario: result};
 // tests/test_snapshot_v3.py (its BELLJAR_TEST_DOCKER=1 part) asserts on it.
-const fs = require('node:fs');
 const path = require('node:path');
 const SANDBOX = process.env.BELLJAR_SANDBOX_DIR || '/s';
-const FIXTURES = process.env.BELLJAR_FIXTURE_DIR || '/t/fixtures/session';
 const {chromium} = require(process.env.BELLJAR_PATCHRIGHT || '/opt/app/node_modules/patchright');
 const v2 = require(path.join(SANDBOX, 'snapshot_v2.cjs'));
 const v3 = require(path.join(SANDBOX, 'snapshot_v3.cjs'));
+const {newPage} = require('./fixture_server.cjs');
 
 const sameSite = host => host === 'www.fixture.test' || host.endsWith('.fixture.test');
 
 async function open(browser, name) {
-  const context = await browser.newContext({serviceWorkers: 'block', acceptDownloads: false, permissions: []});
-  await context.route('**/*', async route => {
-    const url = new URL(route.request().url());
-    if (url.hostname.endsWith('.test') && url.protocol === 'https:') {
-      const file = path.join(FIXTURES, path.basename(url.pathname));
-      if (fs.existsSync(file))
-        return route.fulfill({status: 200, contentType: 'text/html; charset=utf-8', body: fs.readFileSync(file)});
-    }
-    return route.abort();
-  });
-  const page = await context.newPage();
+  const page = await newPage(browser);
   await page.goto(`https://www.fixture.test/${name}`, {waitUntil: 'load'});
   return page;
 }
@@ -49,11 +38,14 @@ const compact = snapshot => ({
   frames: snapshot.frames,
 });
 
+// The scenario that only captures one fixture page.
+const captured = name => async browser => {
+  const {snapshot, ms} = await capture(browser, name);
+  return {...compact(snapshot), ms};
+};
+
 const scenarios = {
-  async hidden(browser) {
-    const {snapshot, ms} = await capture(browser, 'v3-hidden.html');
-    return {...compact(snapshot), ms};
-  },
+  hidden: captured('v3-hidden.html'),
   async modal(browser) {
     const {page, snapshot, ms} = await capture(browser, 'v3-modal.html');
     // Refs inside the overlay still resolve and act, exactly as in v2.
@@ -64,10 +56,7 @@ const scenarios = {
     const clicks = await page.evaluate(() => window.__clicks, undefined, undefined, false);
     return {...compact(snapshot), ms, resolved: resolved.ok, clicks};
   },
-  async combobox(browser) {
-    const {snapshot, ms} = await capture(browser, 'v3-combobox.html');
-    return {...compact(snapshot), ms};
-  },
+  combobox: captured('v3-combobox.html'),
   async cards(browser) {
     const {page, snapshot, ms} = await capture(browser, 'v3-cards.html');
     const select = snapshot.nodes.filter(n => n.name === 'Select');
@@ -77,20 +66,14 @@ const scenarios = {
     const picked = await page.evaluate(() => window.__picked, undefined, undefined, false);
     return {...compact(snapshot), ms, resolved: resolved.ok, picked};
   },
-  async frames(browser) {
-    const {snapshot, ms} = await capture(browser, 'v3-frames.html');
-    return {...compact(snapshot), ms};
-  },
+  frames: captured('v3-frames.html'),
   async review(browser) {
     const {snapshot, ms} = await capture(browser, 'v3-review.html');
     const page = await open(browser, 'v3-review.html');
     const plain = await v2.collectSnapshot(page, {sameSite, secrets: () => []});
     return {...compact(snapshot), ms, v2_texts: plain.nodes.filter(n => n.id[0] === 't').map(n => n.text)};
   },
-  async clipped_modal(browser) {
-    const {snapshot, ms} = await capture(browser, 'v3-clipped-modal.html');
-    return {...compact(snapshot), ms};
-  },
+  clipped_modal: captured('v3-clipped-modal.html'),
   async more(browser) {
     // The second review's cases: each page's v3 text next to v2's, and what got marked.
     const out = {};
@@ -103,11 +86,8 @@ const scenarios = {
     }
     return out;
   },
-  async flight_rows(browser) {
-    // Dense result rows (the whole itinerary in the link's aria-label, about 330 characters) and a listbox with a nested toggle button.
-    const {snapshot, ms} = await capture(browser, 'v3-flight-rows.html');
-    return {...compact(snapshot), ms};
-  },
+  // Dense result rows (the whole itinerary in the link's aria-label, about 330 characters) and a listbox with a nested toggle button.
+  flight_rows: captured('v3-flight-rows.html'),
   async v2_unchanged(browser) {
     // Without v3 the hook is plain v2: same refs, no marks, no layout report.
     const page = await open(browser, 'v3-cards.html');

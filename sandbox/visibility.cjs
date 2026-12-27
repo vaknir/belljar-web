@@ -1,5 +1,5 @@
-// Shared visibility rules for snapshot.cjs (fetch, HTML snapshot) and snapshot_v2.cjs (session
-// snapshot). Everything the page evaluates has to be self-contained source, so the logic lives in
+// Shared visibility rules for snapshot.cjs (fetch, HTML snapshot), snapshot_v2.cjs (session
+// snapshot) and readiness.cjs. Everything the page evaluates has to be self-contained source, so the logic lives in
 // ONE function (createVisibility) that is stringified into the page, and withVisibility() builds
 // the evaluable function. Nothing here may close over module scope.
 //

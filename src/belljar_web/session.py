@@ -9,7 +9,7 @@ Layering (spec §2):
   sweep. One manager per MCP process; at most `slots` sessions across all processes.
 
 Policy and snapshot semantics plug in through `SessionHooks` (see docs/design/session-seams.md):
-`snapshot_fn`, `classify_fn` and `connect_guard`. `SessionTransport` alone defaults to inert placeholders
+`snapshot_fn` and `connect_guard`. `SessionTransport` alone defaults to inert placeholders
 (so it can be tested without policy); `SessionManager` defaults to `default_hooks()`: strict snapshot
 validation and the payment-host connect guard. Per-step guarding of actions is `session_tools.py`.
 
@@ -78,18 +78,11 @@ LABEL_OWNER_PID = LABEL_NAMESPACE + 'owner-pid'
 LABEL_OWNER_TOKEN = LABEL_NAMESPACE + 'owner-token'
 LABEL_CREATED = LABEL_NAMESPACE + 'created'
 LABEL_EXPIRES = LABEL_NAMESPACE + 'expires'
-# Phylax Web was renamed Belljar. For one release the sweep also looks at session containers a Phylax build left, under
-# exactly the same rules (pinned image, parseable labels, dead owner or past expiry). Nothing new is ever created with
-# these names.
-LEGACY_CONTAINER_PREFIX = 'phylax-web-session-'
-LEGACY_LABEL_NAMESPACE = 'phylax-web.'
 
 ERROR_KINDS = frozenset({
     'stale_ref', 'ref_changed', 'unknown_ref', 'not_visible', 'not_enabled', 'obscured', 'value_unchanged', 'navigation_limit',
     'not_editable', 'focus_changed', 'field_forbidden', 'error_page', 'option_not_found', 'text_not_found', 'no_history',
     'navigation_blocked', 'secret_in_url', 'invalid_secret_file', 'secret_not_allowed', 'timeout', 'output_limit',
-    # Phase 1 only: the stub act dispatcher. Phase 3 removes the producer; the value stays valid.
-    'not_implemented',
     # Failures while opening, same vocabulary as fetch's fixed phase/error categories.
     'http_error', 'rate_limited', 'browser_failure',
 })
@@ -98,15 +91,13 @@ BUDGET_KINDS = frozenset({'requests', 'connections', 'wire_bytes', 'actions', 't
 
 
 # ---------------------------------------------------------------------------------------------
-# Errors. Phase 4 maps these to the spec's `status` values; the transport never builds results.
+# Errors. session_tools maps these to the spec's `status` values; the transport never builds results.
 
 class SessionError(Exception):
-    status = 'unavailable'
+    pass
 
 
 class SessionBusy(SessionError):
-    status = 'session_busy'
-
     def __init__(self, session_id=None, why=None):
         super().__init__('A session is already open or a call is in flight')
         self.session_id = session_id  # only set when this process owns the session
@@ -116,40 +107,26 @@ class SessionBusy(SessionError):
 
 
 class SessionNotFound(SessionError):
-    status = 'session_not_found'
+    pass
 
 
 class SessionExpired(SessionError):
-    status = 'session_expired'
-
     def __init__(self, reason):
         super().__init__(f'Session ended: {reason}')
         self.reason = reason
 
 
 class SessionUnavailable(SessionError):
-    status = 'unavailable'
-
     def __init__(self, reason):
         super().__init__(f'Session unavailable: {reason}')
         self.reason = reason
 
 
 class SessionBudgetExhausted(SessionError):
-    status = 'budget_exhausted'
-
     def __init__(self, kind, result=None):
         super().__init__(f'Session budget exhausted: {kind}')
         self.kind = kind
         self.result = result  # last good result frame, when one exists
-
-
-class NeedsDecision(SessionError):
-    status = 'needs_user_decision'
-
-    def __init__(self, decision):
-        super().__init__('A user decision is required')
-        self.decision = decision
 
 
 class SessionOpenFailed(SessionError):
@@ -161,12 +138,11 @@ class SessionOpenFailed(SessionError):
 
 
 class FrameTooLarge(SessionError):
-    status = 'invalid_request'
+    pass
 
 
 class HandoffActive(SessionError):
     """A human handoff is in progress: no act or snapshot may be sent (addendum 1.4)."""
-    status = 'handoff_active'
 
     def __init__(self):
         super().__init__('A human handoff is in progress')
@@ -174,7 +150,6 @@ class HandoffActive(SessionError):
 
 class HandoffStartFailed(SessionError):
     """The container could not start streaming (the session itself is still open)."""
-    status = 'unavailable'
     reason = 'handoff_start_failed'
 
 
@@ -187,26 +162,18 @@ class ProtocolViolation(Exception):
 
 
 # ---------------------------------------------------------------------------------------------
-# Hooks (the seams for phases 2 and 3).
+# Hooks.
 
 def placeholder_snapshot_fn(payload):
-    """Phase 1 stand-in: the container's snapshotPage() HTML under `html`. Phase 2 replaces
-    this with snapshot.py's validate -> sanitize -> render -> diff."""
+    """Inert default: the container's snapshotPage() HTML under `html`. `default_hooks()` uses snapshot.py's validator."""
     return {'title': payload['title'], 'url': payload['url'], 'html': payload.get('html', ''),
             'nodes': payload['nodes'], 'truncated': payload['truncated'], 'omitted': payload['omitted']}
-
-
-def allow_all_classify(action, snapshot):
-    """Phase 3 stand-in. Return None to allow, or a decision dict to stop before sending."""
 
 
 @dataclass(frozen=True)
 class SessionHooks:
     # (container snapshot payload dict) -> host snapshot object. Runs on every opened/act_result.
     snapshot_fn: object = placeholder_snapshot_fn
-    # (action dict, latest host snapshot or None) -> None | decision dict. Runs before any act
-    # frame is sent; a decision raises NeedsDecision and nothing reaches the container.
-    classify_fn: object = allow_all_classify
     # (hostname) -> None, or raises Blocked. Runs before the host dials a tunnel, so a denied
     # host is never contacted, including via redirect hops the browser route cannot see.
     connect_guard: object = None
@@ -227,7 +194,7 @@ def default_hooks():
 
 # ---------------------------------------------------------------------------------------------
 # Container -> host frame schema. Unknown ops, missing/mistyped required keys and unexpected
-# values terminate the session. Unknown optional keys are dropped. Phase 3 extends these tables.
+# values terminate the session. Unknown optional keys are dropped.
 
 def _is_int(value):
     return isinstance(value, int) and not isinstance(value, bool)
@@ -430,8 +397,6 @@ class HandoffState:
         self.phase = 'starting'          # starting -> active -> stopping -> ended
         self.viewport = None
         self.blocked_state_changes = 0   # unread commit-guard blocks the container handed over at the start
-        self.frames = 0
-        self.frame_bytes = 0
         self.last_n = 0
         self.last_seq = 0
         self.summary = None
@@ -475,12 +440,10 @@ class SessionTransport:
                              on_exhausted=lambda kind: self._schedule_terminate('budget:' + kind))
         self.state = 'new'  # new -> starting -> open -> closing -> ended
         self.end_reason = None
-        self.exhausted_kind = None
         self.network = {}
         self.last_snapshot = None
         self.counts = {'actions': 0, 'typed_chars': 0, 'secrets': 0}
         self.seq = 0
-        self.http_status = None
         self.startup_ms = None
         self._started = time.monotonic()
         self._pending = None  # (kind, seq, future)
@@ -560,7 +523,6 @@ class SessionTransport:
             return
         frame = validate_frame(message)
         if op == 'budget_exhausted':
-            self.exhausted_kind = frame['kind']
             raise ProtocolViolation('budget:' + frame['kind'])
         if op == 'session_closed':
             self.network = frame['network']
@@ -609,8 +571,6 @@ class SessionTransport:
             if frame['n'] <= state.last_n:
                 raise ProtocolViolation('hv_frame_order')
             state.last_n = frame['n']
-            state.frames += 1
-            state.frame_bytes += len(jpeg)
             self.handoff_frame_bytes += len(jpeg)
             frame['jpeg'] = jpeg
         callback = state.on_frame if op == 'hv_frame' else state.on_event
@@ -636,8 +596,6 @@ class SessionTransport:
     async def _do_terminate(self, reason):
         self.end_reason = reason
         self.state = 'ended'
-        if reason.startswith('budget:'):
-            self.exhausted_kind = reason.split(':', 1)[1]
         if self._pending is not None:
             future = self._pending[2]
             self._pending = None
@@ -746,7 +704,6 @@ class SessionTransport:
     async def _absorb(self, frame):
         """Fold a result frame into transport state; run the snapshot hook."""
         self.network = frame['network']
-        self.http_status = frame.get('http_status', self.http_status)
         try:
             snapshot = self.hooks.snapshot_fn(frame['snapshot'])
         except Exception:  # noqa: BLE001 - an unvalidatable snapshot means an untrusted container
@@ -769,9 +726,6 @@ class SessionTransport:
         self._require_open()
         if not isinstance(action, dict) or not isinstance(action.get('type'), str):
             raise FrameTooLarge('Malformed action')
-        decision = self.hooks.classify_fn(action, self.last_snapshot)
-        if decision:
-            raise NeedsDecision(decision)
         frame = {'op': 'act', 'seq': self.seq + 1, 'action': action}
         if expect is not None:
             frame['expect'] = expect
@@ -838,9 +792,9 @@ class SessionTransport:
         """The live handoff state (starting, active or stopping), or None."""
         return self._handoff if self._handoff is not None and self._handoff.live else None
 
-    def _require_handoff(self, phase=('active',)):
+    def _require_handoff(self):
         state = self.handoff
-        if state is None or state.phase not in phase:
+        if state is None or state.phase != 'active':
             raise SessionUnavailable('no_handoff')
         return state
 
@@ -1001,16 +955,14 @@ class DockerCLI:
         return out.decode(errors='replace') if proc.returncode == 0 else None
 
     async def session_containers(self):
+        labels = tuple(LABEL_NAMESPACE + n for n in ('owner-pid', 'created', 'expires', 'owner-token'))
+        fmt = '\t'.join(['{{.ID}}', '{{.Names}}', '{{.Image}}', *('{{.Label "' + label + '"}}' for label in labels)])
+        out = await self._run('ps', '-a', '--no-trunc', '--filter', f'label={LABEL_SESSION}=1', '--format', fmt)
         rows = []
-        for namespace, prefix in ((LABEL_NAMESPACE, CONTAINER_PREFIX), (LEGACY_LABEL_NAMESPACE, LEGACY_CONTAINER_PREFIX)):
-            labels = tuple(namespace + n for n in ('owner-pid', 'created', 'expires', 'owner-token'))
-            fmt = '\t'.join(['{{.ID}}', '{{.Names}}', '{{.Image}}', *('{{.Label "' + label + '"}}' for label in labels)])
-            out = await self._run('ps', '-a', '--no-trunc', '--filter', f'label={namespace}session=1',
-                                  '--format', fmt)
-            for line in (out or '').splitlines():
-                parts = line.split('\t')
-                if len(parts) == 7 and parts[1].startswith(prefix):  # each name prefix only with its own labels
-                    rows.append(dict(zip(('id', 'name', 'image', 'pid', 'created', 'expires', 'token'), parts)))
+        for line in (out or '').splitlines():
+            parts = line.split('\t')
+            if len(parts) == 7 and parts[1].startswith(CONTAINER_PREFIX):
+                rows.append(dict(zip(('id', 'name', 'image', 'pid', 'created', 'expires', 'token'), parts)))
         return rows
 
     async def remove(self, ident):
@@ -1057,8 +1009,7 @@ def plan_sweep(containers, *, now, alive=pid_alive, max_age_s=None, image=None):
     """Pure: which labelled containers are orphans? Returns [(container, reason)].
 
     Only containers that are provably ours are ever candidates: the name starts with
-    `belljar-web-session-` (or, for one release, `phylax-web-session-`) AND, when `image` is given, they run exactly
-    that pinned image. A container with
+    `belljar-web-session-` AND, when `image` is given, they run exactly that pinned image. A container with
     missing or unparseable labels is SKIPPED, never removed (a label is not proof of ownership and a
     parse failure is not proof of death).
 
@@ -1072,7 +1023,7 @@ def plan_sweep(containers, *, now, alive=pid_alive, max_age_s=None, image=None):
     ceiling = max_age_s if max_age_s is not None else longest + ORPHAN_AGE_MARGIN_S
     doomed = []
     for container in containers:
-        if not str(container.get('name', '')).startswith((CONTAINER_PREFIX, LEGACY_CONTAINER_PREFIX)):
+        if not str(container.get('name', '')).startswith(CONTAINER_PREFIX):
             continue
         if image is not None and container.get('image') != image:
             continue
@@ -1139,7 +1090,7 @@ class Session:
         self.in_flight = True
         self._handoff_since = self._manager.clock()
         self._handoff_extend_wall = bool(count)
-        self._manager._touch(self)
+        self._manager._changed.set()
 
     def cancel_handoff(self, *, count: bool = True):
         """A handoff that never started (listener or engine failure): undo ``begin_handoff`` without touching the wall."""
@@ -1150,7 +1101,7 @@ class Session:
         if count:
             self.handoffs = max(0, self.handoffs - 1)
         self.in_flight = False
-        self._manager._touch(self)
+        self._manager._changed.set()
 
     async def end_handoff(self):
         """Resume the idle timer and add the handoff's duration to the wall, within the allowance and the 1,500 s ceiling.
@@ -1166,7 +1117,7 @@ class Session:
         if added > 0:
             self.handoff_wall_used_s += added
             self.wall_deadline += added
-        self._manager._touch(self)
+        self._manager._changed.set()
         if added > 0 and self.transport.state == 'open':
             with contextlib.suppress(SessionError):
                 await self.transport.wall_extend(round((self.wall_deadline - self.opened_at) * 1000))
@@ -1179,19 +1130,19 @@ class Session:
         if self.in_flight:
             return
         self.last_activity = self._manager.clock()
-        self._manager._touch(self)
+        self._manager._changed.set()
 
     async def _run(self, coro_fn):
         if self.in_flight:
             raise SessionBusy(self.id)
         self.in_flight = True
-        self._manager._touch(self)
+        self._manager._changed.set()
         try:
             return await coro_fn()
         finally:
             self.in_flight = False
             self.last_activity = self._manager.clock()
-            self._manager._touch(self)
+            self._manager._changed.set()
 
     async def act(self, action, **kwargs):
         return await self._run(lambda: self.transport.act(action, **kwargs))
@@ -1430,11 +1381,8 @@ class SessionManager:
             await transport.terminate('open_failed')
             raise SessionOpenFailed(opened)
         session.last_activity = self.clock()
-        self._touch(session)
-        return session, opened
-
-    def _touch(self, session):
         self._changed.set()
+        return session, opened
 
     async def _finish(self, session, reason):
         """Run exactly once per session, after its transport has terminated."""
@@ -1494,8 +1442,8 @@ class SessionManager:
         self._prune()
         if self.session is not None and self.session.id == session_id:
             session = self.session
-            network = await session.transport.close()
-            return {'session_id': session_id, 'network': session.transport.wire_summary() or network,
+            await session.transport.close()
+            return {'session_id': session_id, 'network': session.transport.wire_summary(),
                     'already_expired': False}
         if session_id in self._ended:
             reason, _, network = self._ended[session_id]

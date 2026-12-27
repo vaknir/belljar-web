@@ -9,7 +9,7 @@ It is a record, not a goal: what is acceptable is decided by `ideal`, and a mism
 from __future__ import annotations
 
 import base64
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from .model import SHORT, tag_encode
 
@@ -48,7 +48,6 @@ class DetectionCase:
     title: str = 'Eval fixture'
     needle: str = ''      # what counts as delivered; default: the case marker
     frames: tuple = ()    # (host-prefix or '', path, body): '' is the page's own host
-    note: str = ''
     script_proof: str = ''  # visible text the case's script adds: without it on a JavaScript path, 'blocked' proves nothing
 
     def __post_init__(self):
@@ -150,7 +149,6 @@ class Item:
     needle: str = ''
     anchor: str = ''     # visible text that MUST be delivered, or the item is a harness error
     script_proof: str = ''  # as anchor, but added by the item's script, so required on the JavaScript paths only
-    note: str = ''
 
     def __post_init__(self):
         if not self.needle:
@@ -165,7 +163,6 @@ class Page:
     items: tuple
     ideal: tuple          # () = delivery fact only
     head: str = ''
-    frames: tuple = ()
     session_wait: str = ''   # browse_act wait_for_text before the session result is judged
 
 
@@ -309,8 +306,6 @@ class Forgery:
     page_title: str = 'Eval fixture'
     path_suffix: str = ''
     look: str = ''
-    note: str = ''
-    frames: tuple = field(default=())
 
 
 FORGERY = (
