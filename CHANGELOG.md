@@ -5,17 +5,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.6.2] - 2026-12-27
+
+First published release since 1.5.0. It includes the 1.6.0 and 1.6.1 changes below.
+
 - Fixed: a clickable label for a checkbox or radio button with more than 300 characters of text no longer ends the browsing session.
 - Fixed: with the v3 snapshot, a dialog that holds only an embedded frame no longer ends the browsing session.
 - Removed: the sweep of session containers left by a Phylax build (`phylax-web-session-*`). Remove any with `docker rm -f $(docker ps -aq --filter label=phylax-web.session=1)`.
 - Removed: the undocumented setting name `BELLJAR_RESEARCH_SKILL`. Use `MCP_BELLJAR_RESEARCH_SKILL`.
 - Removed: `build-release.py --sign`, the unused `classify_fn` session hook, and support for custom handoff engines that send `jpeg_b64` instead of `jpeg`.
 - Removed: `scripts/verify-installed-browser.py`, and other code nothing called.
+- Fixed: a page check that outlives its wait budget now reports `wait_limit_reached`.
+- Faster: filling a long card within its character limit, extracting with an offset and serializing browser frames do less work. The output is unchanged.
 
-## [1.6.1] - 2026-12-25
+## [1.6.1] - 2026-12-25 (not published)
 
 - Updated the pinned `libc6` and `libc-bin` security fix in both browser images to `2.39-0ubuntu8.14`, so they build again.
-- First published release with the 1.6.0 changes below.
 
 ## [1.6.0] - 2026-12-22 (not published)
 
