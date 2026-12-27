@@ -833,3 +833,12 @@ test('refusal categories never echo untrusted headers or read the body', () => {
   assert.equal(classify({'content-type': 'private', 'set-cookie': 'secret'}), 'unspecified');
   assert.equal(session.refusalCategory({}), 'unspecified');
 });
+
+test('capFrame encodes a fitting frame once, including at the exact UTF-8 byte cap', () => {
+  let encodes = 0;
+  const text = 'שלום €';
+  const expected = JSON.stringify({snapshot: {nodes: [{text}]}});
+  const frame = {snapshot: {nodes: [{toJSON() { encodes++; return {text}; }}]}};
+  assert.equal(capFrame(frame, Buffer.byteLength(expected)), expected);
+  assert.equal(encodes, 1);
+});
