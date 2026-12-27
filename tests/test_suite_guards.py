@@ -89,3 +89,13 @@ async def test_the_hook_blocks_asyncio_too_even_when_the_error_is_swallowed(tmp_
     assert not mark.exists()
     assert no_real_screen == [str(program)]
     no_real_screen.clear()
+
+
+def test_default_lock_paths_are_lazy_and_private(isolated_lock_paths):
+    from belljar_web import locks, session
+
+    base = isolated_lock_paths
+    assert not base.exists()
+    assert locks.user_lock_dir() == base / 'user' / 'locks'
+    assert session.LEGACY_LOCK_PATH == base / 'checkout' / 'state' / 'session.lock'
+    assert base.parent.stat().st_mode & 0o077 == 0
