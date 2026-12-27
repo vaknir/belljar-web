@@ -16,12 +16,19 @@ def main():
         raise SystemExit(f"Offline fixtures need a loopback port ({exc}). Check local socket permissions.") from exc
     try:
         check = subprocess.run(
-            ["node", "scripts/inspect-js.mjs"], cwd=ROOT, input="var sample = 1;",
+            ["node", "scripts/inspect-js.mjs", "--batch"], cwd=ROOT,
+            input=json.dumps({"scripts": ["var sample = 1;"]}),
             text=True, stdout=subprocess.PIPE, check=True, timeout=10,
         )
-        result = json.loads(check.stdout)
-    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+    except (OSError, subprocess.SubprocessError) as exc:
         raise SystemExit("Check Node and run npm ci --ignore-scripts before the suite.") from exc
+    try:
+        batch = json.loads(check.stdout)
+    except ValueError as exc:
+        raise SystemExit("Unexpected JavaScript inspector response.") from exc
+    if not isinstance(batch, list) or len(batch) != 1 or not isinstance(batch[0], dict):
+        raise SystemExit("Unexpected JavaScript inspector response.")
+    result = batch[0]
     if result.get("reason") == "vulnerability_feed_missing_or_stale":
         raise SystemExit("Missing or stale RetireJS feed. Refresh with uv run --frozen python scripts/update-feeds.py retire")
     if result.get("complete") is not True:

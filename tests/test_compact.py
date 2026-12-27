@@ -579,3 +579,25 @@ def test_unfiltered_offset_skips_rendering_but_filtered_offset_counts_matches(mo
     assert calls == ['t4', 't5']  # one extra match establishes next_offset
     filtered = output.extract_snapshot(page, output.Extract(fields=['text'], offset=1, limit=1, contains='HIT'))
     assert 'hit B' in filtered['text'] and filtered['next_offset'] == 2
+
+
+def test_table_name_filter_matches_visible_fragments_within_the_same_cell():
+    nodes = [
+        {**fx.text('t1', 'Amber'), 'cg': [0, 0], 'cell': 0},
+        {**fx.text('t2', 'Vale'), 'cg': [0, 0], 'cell': 1},
+        {**fx.node('e3', 'a', 'link', 'Amber', href='/first'), 'cg': [0, 1], 'cell': 0},
+        {**fx.text('t4', 'Vale'), 'cg': [0, 1], 'cell': 0},
+        {**fx.text('t5', 'North'), 'cg': [0, 1], 'cell': 1},
+        {**fx.text('t6', 'Amber · Vale'), 'cg': [0, 2], 'cell': 0},
+        {**fx.text('t7', 'South'), 'cg': [0, 2], 'cell': 1},
+    ]
+    snap = validate_snapshot(fx.v3(nodes, fx.PLAIN_URL, groups=[
+        {'id': 0, 'items': 3, 'table': True, 'headers': ['Name', 'Branch']}]))
+    query = Extract(fields=['table'], contains='amber vale')
+    result = extract_snapshot(snap, query)
+    assert result['rows'] == 1
+    assert 'Amber · Vale | North' in result['text']
+    assert 'South' not in result['text']
+    assert extract_snapshot(snap, Extract(fields=['table'], contains='Amber · Vale'))['rows'] == 2
+    assert extract_snapshot(snap, Extract(fields=['table'], columns=['Branch'], any_of=['Amber Vale']))['rows'] == 0
+    assert extract_snapshot(snap, Extract(fields=['table'], any_of=['Amber Vale']))['rows'] == 1
