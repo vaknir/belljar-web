@@ -166,23 +166,15 @@ def no_native_handoff(monkeypatch):
 
 @pytest.fixture(scope='session')
 def default_locks(tmp_path_factory):
-    """A new directory path for each test. `mktemp` numbers a directory by listing all its siblings, so calling it for
-    every test costs more the more tests there are; here it runs once and a counter does the numbering."""
+    """Allocate unique paths under a private worker root. Only lock users create directories."""
     root = tmp_path_factory.mktemp('default-locks')
-    numbers = itertools.count()
-
-    def fresh():
-        path = root / str(next(numbers))
-        path.mkdir(mode=0o700)
-        return path
-
-    return fresh
+    return (root / str(i) for i in itertools.count())
 
 
 @pytest.fixture(autouse=True)
 def isolated_lock_paths(default_locks, monkeypatch):
     """Where a `SessionManager()` or `Connections()` built without explicit paths puts its locks."""
-    base = default_locks()
+    base = next(default_locks)
     monkeypatch.setattr(locks, 'user_lock_dir', lambda: base / 'user' / 'locks', raising=False)
     monkeypatch.setattr(session, 'LEGACY_LOCK_PATH', base / 'checkout' / 'state' / 'session.lock', raising=False)
     del _touched[:]
