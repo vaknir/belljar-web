@@ -2,6 +2,10 @@
 
 The checked-in browser digest is deliberately null. Development wheels accept only an exact local image ID. Public wheels require a multi-architecture GHCR digest. Keep development artifacts private. Never publish a wheel built directly from this checkout.
 
+## Public version checks
+
+Use the [latest public GitHub release](https://github.com/vaknir/belljar-web/releases/latest), [npm latest](https://registry.npmjs.org/belljar-web/latest) and [PyPI](https://pypi.org/pypi/belljar-web/json) to verify publication. A draft, a tag or a source version is insufficient. Once all three match, update the changelog publication status and the website’s install commands, source checkout, guides and metadata together. Keep historical studies and videos labeled with the version they actually used.
+
 ## Local rehearsal
 
 Use macOS or Linux with uv, Python 3.13.15+, Node 24, npm and a running Docker daemon. Start from a clean, reviewed checkout. Build the online image using the pinned base in the Dockerfile. If using an existing image, confirm that it matches this revision.
