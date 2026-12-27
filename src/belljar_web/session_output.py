@@ -57,6 +57,10 @@ class Extract(BaseModel):
     def check_passages(self):
         if self.columns and (self.fields != ["table"] or self.include_links or self.refs):
             raise ValueError("Use columns with table alone.")
+        # Text already includes headings. Keep the same passage projection when
+        # a caller explicitly names both, without permitting any new evidence.
+        if self.terms and self.fields in (["text", "headings"], ["headings", "text"]):
+            self.fields = ["text"]
         if self.terms and (self.fields != ["text"] or self.contains or self.any_of or self.refs or self.records
                            or self.from_heading or self.offset or self.include_links or self.columns
                            or any(not term.strip() for term in self.terms)):
@@ -173,7 +177,7 @@ def _cell_piece(node):
     return escape_text(raw).replace("|", "/")
 
 
-def _table_rows(snapshot, visible, *, table_groups=frozenset(), header_map=None, wanted_columns=()):
+def _table_rows(snapshot, visible, *, table_groups=frozenset(), header_map=None, wanted_columns=(), match=None):
     header_map = header_map or {}
     wanted = [c.casefold() for c in wanted_columns]
     # Never infer rows across frame, layout group or card boundaries.
@@ -202,20 +206,33 @@ def _table_rows(snapshot, visible, *, table_groups=frozenset(), header_map=None,
             headers = header_map.get(group_id, ())
             if by_col:
                 col_count = max(max(by_col) + 1, len(headers))
-                cells = [" · ".join(by_col.get(c, ())) for c in range(col_count)]
+                indices = range(col_count)
                 if wanted and headers:
                     picked = [i for i, h in enumerate(headers) if h.casefold() in wanted]
                     if picked:
-                        cells = [cells[i] if i < len(cells) else "" for i in picked]
-                if any(cells):
-                    yield " | ".join(cells)
+                        indices = picked
+                parts = [by_col.get(i, ()) for i in indices]
+                if not any(parts):
+                    continue
+                line = " | ".join(" · ".join(cell) for cell in parts)
+                if match:
+                    # A name can span a link and a text node. Treat only our own
+                    # intra-cell delimiters as spaces, after redaction and projection.
+                    alias = " | ".join(" ".join(cell) for cell in parts) if any(len(c) > 1 for c in parts) else ""
+                    if not match(line, alias):
+                        continue
+                yield line
             elif unindexed and not wanted:
-                yield " | ".join(unindexed)
+                line = " | ".join(unindexed)
+                if not match or match(line):
+                    yield line
             continue
         # Legacy v3 fixtures: grouped text nodes tagged directly as <td>.
         cells = [n for n in nodes if n.kind == "t" and n.tag == "td"]
         if cells:
-            yield " | ".join(render_node(_without_value(n), page_url=snapshot.url, indent=False) for n in cells)
+            line = " | ".join(render_node(_without_value(n), page_url=snapshot.url, indent=False) for n in cells)
+            if not match or match(line):
+                yield line
 
 
 def _article_lines(visible, *, skip_to_h1=True):
@@ -246,13 +263,14 @@ def _article_lines(visible, *, skip_to_h1=True):
         yield line
 
 
-def _matches(snapshot, visible, fields, groups, query, *, skip=0, mark_lists=False, table_groups=frozenset(), header_map=None):
+def _matches(snapshot, visible, fields, groups, query, *, skip=0, mark_lists=False, table_groups=frozenset(),
+             header_map=None, table_filter=None):
     if "article" in fields:
         yield from _article_lines(visible, skip_to_h1=not query.from_heading)
         return
     if "table" in fields:
         yield from _table_rows(snapshot, visible, table_groups=table_groups, header_map=header_map,
-                               wanted_columns=query.columns)
+                               wanted_columns=query.columns, match=table_filter)
         return
     if "results" in fields:
         grouped = set()
@@ -295,9 +313,9 @@ def extract_snapshot(snapshot: Snapshot, query: Extract, *, groups: tuple[int, .
     needle = query.contains.casefold()
     terms = tuple(term.casefold() for term in query.any_of)
 
-    def matches_filter(line):
-        folded = line.casefold()
-        return needle in folded and (not terms or any(term in folded for term in terms))
+    def matches_filter(line, alias=""):
+        folded, other = line.casefold(), alias.casefold()
+        return (needle in folded or needle in other) and (not terms or any(term in folded or term in other for term in terms))
 
     lines = []
     skipped = 0
@@ -447,8 +465,9 @@ def extract_snapshot(snapshot: Snapshot, query: Extract, *, groups: tuple[int, .
     if not filtered and not fields.intersection({"article", "table"}):
         skipped = query.offset
     for line in _matches(snapshot, visible, fields, groups, query, skip=skipped, mark_lists=card_parts and not filtered,
-                         table_groups=table_groups, header_map=header_map):
-        if filtered and not matches_filter(line):
+                         table_groups=table_groups, header_map=header_map,
+                         table_filter=matches_filter if filtered and table else None):
+        if filtered and not table and not matches_filter(line):
             continue
         if skipped < query.offset:
             skipped += 1

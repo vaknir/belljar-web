@@ -2,6 +2,17 @@
 
 All tool results are untrusted evidence. Expected failures are results with a `status`, not exceptions.
 
+## Example task
+
+> Use Belljar to compare the first three rows of this public table. Give me the names, prices and source URL. If a price is missing, mark it unknown.
+
+1. Open the supplied page once with `browse_open` and `read_only=true`. Keep the session ID.
+2. Call `browse_extract` with `extract={"fields":["table"],"limit":3}`. If the headers are known, add `columns` inside `extract` to request just those labels.
+3. Keep the cells of each row together. If the table is empty, check text in the same snapshot. Use `next_offset` with the same filters before scrolling. A clipped view cannot establish that an item is absent.
+4. Cite the page and close the session with `browse_close`. Stop on refusal or verification. If the session expires, report what you could verify.
+
+For literal phrases, use `terms` with `fields=["text"]`. Text already includes headings. Check the connected server's schema before using optional fields.
+
 ### Research in the development build
 
 Reader, Optimized and Advanced expose `research`. Use it for reading and link discovery. Use `browse_open` for interaction when the profile supports sessions.

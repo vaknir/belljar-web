@@ -141,3 +141,41 @@ async def test_labelled_data_cells_outrank_later_mentions(monkeypatch):
     reply = reader.passage_data(*reader.passage_inputs(URL, token, ['May 2019']))
     assert reply['term_offsets'][0][0] == body.index('May 2019 |')
     assert '21 May 2019' in ' '.join(reply['markdown'].split())
+
+
+@pytest.mark.parametrize('fields,count,options', [
+    (['text', 'headings'], 10, {'limit': 25}),
+    (['text', 'headings'], 10, {'brief': True}),
+    (['text', 'headings'], 12, {'limit': 25, 'brief': True}),
+    (['text', 'headings'], 12, {'limit': 30, 'brief': True}),
+    (['headings', 'text'], 12, {'limit': 25}),
+])
+async def test_passage_open_accepts_redundant_headings(use_settings, harness, fields, count, options):
+    use_settings(BELLJAR_COMPACT='1', BELLJAR_SESSIONS='1')
+    service, container = harness(opened=snap([
+        {**text('t1', 'Release history'), 'tag': 'h1'}, text('t2', 'Released on 3 May'),
+        node('e3', 'input', 'textbox', 'Account', value='PRIVATE'),
+        node('e4', 'a', 'link', 'Release notes', href='/address')]))
+    service.navigate_flag = True
+    terms = ['Release history', 'Released on'] + [f'absent-{i}' for i in range(count - 2)]
+    async with client_for(service) as client:
+        opened = await call(client, 'browse_open', url=URL, read_only=True,
+                            extract={'fields': fields, 'terms': terms, **options})
+        canonical = await call(client, 'browse_extract', session_id=opened['session_id'],
+                               extract={'fields': ['text'], 'terms': terms, **options})
+        assert opened['snapshot'] == canonical['snapshot']
+        assert opened['snapshot']['missing_term_indexes'] == list(range(2, count))
+        body = opened['snapshot']['text']
+        assert 'Release history' in body and '3 May' in body
+        assert '/address' not in body and 'PRIVATE' not in body
+        assert not container.acts()
+        await call(client, 'browse_close', session_id=opened['session_id'])
+
+
+def test_passage_headings_alias_does_not_broaden_evidence():
+    for fields in (['headings'], ['text', 'links'], ['headings', 'text', 'controls']):
+        with pytest.raises(ValidationError):
+            Extract(fields=fields, terms=['Release'])
+    for extra in ({'offset': 1}, {'refs': ['e1']}, {'contains': 'date'}, {'records': True}):
+        with pytest.raises(ValidationError):
+            Extract(fields=['text', 'headings'], terms=['Release'], **extra)

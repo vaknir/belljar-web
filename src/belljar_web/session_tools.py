@@ -3084,7 +3084,7 @@ def register_session_tools(mcp, service: SessionService | None = None) -> None:
     catalog_help = (" Pass the last received catalog_version to omit unchanged tool lists. "
                     "Omit it to refresh both lists. Replace each list on receipt, including empty lists.")
     extract_help = (' For comparisons use extract={"fields":["buttons"],"any_of":["selected","total"],"limit":4,"brief":true} with relevant terms.'
-                    " Use brief=true for repeated reads. With page.read_results, fields=[\"results\"] "
+                    " Request table, article or results separately. For a general view use text and links. For terms select only text, without other filters or offset. Use brief=true for repeated reads. With page.read_results, fields=[\"results\"] "
                     "returns grouped rows. Add include_links=[\"Next\"] for navigation. Stop once you have enough rows.")
     if compact:
         @session_tool(annotations=annotations, description=(
@@ -3098,7 +3098,7 @@ def register_session_tools(mcp, service: SessionService | None = None) -> None:
             "Read selected visible fields of the last snapshot without contacting the page. "
             'For a cut-off label use extract={"fields":["controls"],"refs":["e1"]} with the current ref. '
             'For multiple facts with adjacent link labels use extract={"fields":["text"],"terms":["phrase","other"],"limit":30}. '
-            "Use query for a literal substring, or extract for advanced filters. Text includes headings. Controls include links and buttons. Use next_offset before acting only if more matches are needed."
+            "Use query for a literal substring, or extract for advanced filters. For terms select only text, which includes headings. Request table, article or results separately. For a general view use text and links. Controls include links and buttons. Use next_offset before acting only if more matches are needed."
             + catalog_help))
         async def browse_extract(session_id: str, extract: Extract | None = None, catalog_version: str = "",
                                  query: Annotated[str, Field(max_length=100)] = "") -> dict:
