@@ -556,3 +556,26 @@ def test_rows_without_readable_contents_are_reported():
     # Unlabelled icons of a header, a footer or a share bar are not rows.
     for to in ('/page{}', 'https://social{}.example/x', 'https://social.example/a/{}'):
         assert 'unreadable_rows' not in extract_snapshot(page(6, to=to), Extract(fields=['text']))
+
+
+def test_unfiltered_offset_skips_rendering_but_filtered_offset_counts_matches(monkeypatch):
+    from belljar_web import session_output as output
+    from belljar_web.snapshot import validate_snapshot
+    from tests.test_session_tools import node, snap, text
+
+    page = validate_snapshot(snap([text('t1', 'skip'), node('e2', 'button', 'button', 'control'),
+                                   text('t3', 'hit A'), text('t4', 'hit B'), text('t5', 'hit C')]))
+    calls = []
+    render = output.render_node
+
+    def record(item, **kwargs):
+        calls.append(item.id)
+        return render(item, **kwargs)
+
+    monkeypatch.setattr(output, 'render_node', record)
+    query = output.Extract(fields=['text'], offset=2, limit=1)
+    result = output.extract_snapshot(page, query)
+    assert 'hit B' in result['text'] and result['next_offset'] == 3
+    assert calls == ['t4', 't5']  # one extra match establishes next_offset
+    filtered = output.extract_snapshot(page, output.Extract(fields=['text'], offset=1, limit=1, contains='HIT'))
+    assert 'hit B' in filtered['text'] and filtered['next_offset'] == 2

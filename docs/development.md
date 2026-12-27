@@ -55,6 +55,43 @@ uv run ruff check src tests scripts    # lint
 node --test tests/*.test.cjs           # container-side logic: guards, snapshot v2, relay, handoff viewer
 ```
 
+### Fast feedback for agents and contributors
+
+In a clean checkout or restricted runner, check prerequisites before a full pass.
+The probe binds an ephemeral loopback port and runs the local inspector against a
+literal snippet. It downloads nothing and does not enable any test gates.
+
+```sh
+uv run --frozen python scripts/check-offline.py && uv run --frozen pytest -q
+```
+
+During edits, rerun the smallest suite covering the change, then expand to adjacent
+tests. For example, for extraction and layout changes run
+
+```sh
+uv run --frozen pytest -q -x --tb=short tests/test_compact.py tests/test_snapshot_v3.py
+```
+
+Keep the pytest exit status. A pipeline ending in `tail` can report success when
+pytest failed. For a short agent transcript, use `--tb=short` or capture the result
+in a private temporary file and return the original status (Bash or Zsh).
+
+```sh
+(
+  log=$(mktemp) || exit 1
+  trap 'rm -f "$log"' EXIT
+  test_rc=0
+  uv run --frozen pytest -q --tb=short >"$log" 2>&1 || test_rc=$?
+  tail -n 25 "$log"
+  exit "$test_rc"
+)
+```
+
+Use a failing node ID for the next iteration. Share the failing test name and short
+trace with other agents so they can reproduce it without replaying the suite.
+Have one agent run the full checks above on the final combined tree. Rerun if that
+tree changes. Keep the Docker and live checks below separate.
+
 Tests are gated by environment variables so the default run is hermetic:
 
 | Gate | Needs | Runs |

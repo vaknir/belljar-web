@@ -499,3 +499,18 @@ def test_chromium_dense_rows_arrive_whole_and_a_listbox_is_not_named_after_its_n
     rows = [line for line in windowed.splitlines() if line.startswith('- ')]
     assert len(rows) == 10 and '... +2 more rows (call read_results)' in windowed
     assert all('arrives at Heathrow Airport at 10:' in row and 'Layover (1 of 1)' in row for row in rows)
+
+
+def test_card_text_stops_after_first_overflow_and_keeps_exact_boundaries():
+    from belljar_web.snapshot import ROW_TEXT_CHARS, card_text
+
+    nodes = validate_snapshot(page([text('t1', 'a' * ROW_TEXT_CHARS), text('t2', 'b')])).nodes
+
+    def bounded():
+        yield from nodes
+        raise AssertionError('text beyond overflow should not be rendered')
+
+    assert card_text(nodes[:1]) == 'a' * ROW_TEXT_CHARS
+    assert card_text(bounded()) == 'a' * ROW_TEXT_CHARS + '…'
+    assert card_text(bounded(), ROW_TEXT_CHARS + 3) == 'a' * ROW_TEXT_CHARS + ' · …'
+    assert card_text(nodes, ROW_TEXT_CHARS + 4) == 'a' * ROW_TEXT_CHARS + ' · b'
