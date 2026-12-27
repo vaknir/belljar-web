@@ -245,7 +245,7 @@ def _article_lines(visible, *, skip_to_h1=True):
         yield line
 
 
-def _matches(snapshot, visible, fields, groups, query, *, mark_lists=False, table_groups=frozenset(), header_map=None):
+def _matches(snapshot, visible, fields, groups, query, *, skip=0, mark_lists=False, table_groups=frozenset(), header_map=None):
     if "article" in fields:
         yield from _article_lines(visible, skip_to_h1=not query.from_heading)
         return
@@ -258,6 +258,9 @@ def _matches(snapshot, visible, fields, groups, query, *, mark_lists=False, tabl
         for group, items in result_groups(visible, groups).items():
             for index in sorted(items):
                 grouped.update(n.id for n in items[index])
+                if skip:
+                    skip -= 1
+                    continue
                 members = items[index]
                 marker = f"[list {group} item {index+1}] " if mark_lists and any(n.card_runs for n in members) else ""
                 yield marker + full_row([_without_value(n) for n in members], snapshot.url)
@@ -270,6 +273,9 @@ def _matches(snapshot, visible, fields, groups, query, *, mark_lists=False, tabl
                 continue
         elif not ("controls" in fields or ("links" in fields and node.role == "link")
                   or ("buttons" in fields and node.role == "button")):
+            continue
+        if skip:
+            skip -= 1
             continue
         clean = _without_value(node)
         line = render_node(clean, page_url=snapshot.url, indent=False,
@@ -434,9 +440,14 @@ def extract_snapshot(snapshot: Snapshot, query: Extract, *, groups: tuple[int, .
         remaining -= len(header_line) + 1
     else:
         header_line = None
-    for line in _matches(snapshot, visible, fields, groups, query, mark_lists=card_parts and not needle and not terms,
+    # Article and table projections can suppress rows during formatting. Filters
+    # also depend on the rendered line. Only skip early for structural selections.
+    filtered = bool(needle or terms)
+    if not filtered and not fields.intersection({"article", "table"}):
+        skipped = query.offset
+    for line in _matches(snapshot, visible, fields, groups, query, skip=skipped, mark_lists=card_parts and not filtered,
                          table_groups=table_groups, header_map=header_map):
-        if not matches_filter(line):
+        if filtered and not matches_filter(line):
             continue
         if skipped < query.offset:
             skipped += 1

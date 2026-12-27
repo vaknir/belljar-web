@@ -939,12 +939,20 @@ def card_text(nodes: Iterable[Node], limit: int | None = None) -> str:
     heading levels and icons included), without their own ids, joined and capped. Page text, escaped; a "[e7]" the page
     wrote cannot pass for a ref (its bracket becomes "(")."""
     words = []
+    cap = ROW_TEXT_CHARS if limit is None else limit
+    size = 0
     for n in nodes:
         if n.kind != "t" or n.frame_host is not None or not (n.text or n.icons):
             continue
         line = render_node(n, indent=False)
-        words.append(_REF_LOOKALIKE.sub("(", line.removeprefix(f"[{n.id}] ")))
-    words = [w for w in words if w]
+        word = _REF_LOOKALIKE.sub("(", line.removeprefix(f"[{n.id}] "))
+        if not word:
+            continue
+        size += len(word) + (3 if words else 0)
+        words.append(word)
+        # Keep the first overflowing field for the existing word/ellipsis rules.
+        if size > cap:
+            break
     joined = " · ".join(words)
     if limit is None:
         return joined[:ROW_TEXT_CHARS] + ("…" if len(joined) > ROW_TEXT_CHARS else "")
@@ -1051,16 +1059,21 @@ def full_row(nodes: list[Node], page_url: str, total: int = ROW_FULL_CHARS) -> s
     """One card in full, in at most ``total`` characters: its first control's whole name, the other controls, then as many of its texts
     as fit (whole ones). For read_results and for the row a delta reports as changed (an itinerary the agent just expanded)."""
     refs = _row_refs(nodes, page_url, lead=total, limit=total)
-    wanted = len(card_text(nodes, total))
+    text = card_text(nodes, total)
+    if not refs:
+        return f"- {text}"
+    wanted = len(text)
     if wanted and len(refs) + wanted + 5 > total:
         # Too much for one row: the card's own texts (the legs of an itinerary) come before the long names of its secondary controls,
         # which shrink first (their refs stay). The controls keep at least half of the row.
         refs = _row_refs(nodes, page_url, lead=total, limit=max(total - wanted - 5, total // 2))
     room = total - len(refs) - 5
-    words = card_text(nodes, room) if room > 20 else ""
+    words = ""
+    if room > 20:
+        words = text if wanted <= room and not text.endswith("…") else card_text(nodes, room)
     if refs and words:
         return f"- {refs} ({words})"
-    return f"- {refs or card_text(nodes, total)}"
+    return f"- {refs}"
 
 
 def _items(nodes: Iterable[Node], group: int) -> dict[int, list[Node]]:
