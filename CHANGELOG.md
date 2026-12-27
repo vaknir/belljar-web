@@ -9,7 +9,7 @@ All notable changes to this project are documented here. The format follows
 - Accepted redundant text and heading selections for literal term searches. Other conflicting filters still fail validation.
 - Updated the research skill and the offline inspector prerequisite check.
 
-## [1.6.2] - 2026-12-27
+## [1.6.2] - 2026-12-27 (not published)
 
 Includes the 1.6.0 and 1.6.1 changes below.
 

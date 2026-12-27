@@ -19,7 +19,7 @@ belljar doctor --reader
 
 For Reader-only upgrades use `belljar update --reader`. Use `belljar rollback --reader` to verify and activate the previous installation offline. The target needs Reader support and prepared helpers. If any client requires Chromium, use normal updates and rollback with Docker.
 
-Reader exposes static `fetch` and the optional search interface. Reader setup does not start a search engine. Page JavaScript, interactive sessions and sign-in are unavailable. A `may_need_javascript` hint means a static read may be insufficient. Its absence cannot guarantee completeness. To switch to Chromium, start Docker and run setup again with the optimized profile. Review the proposed client entry before using `--replace`.
+Reader exposes static `research`, `fetch` and the optional search interface. Reader setup does not start a search engine. Page JavaScript, interactive sessions and sign-in are unavailable. A `may_need_javascript` hint means a static read may be insufficient. Its absence cannot guarantee completeness. To switch to Chromium, start Docker and run setup again with the optimized profile. Review the proposed client entry before using `--replace`.
 
 ### Reader setup fails behind a VPN or proxy
 
@@ -64,11 +64,18 @@ Other choices use the same wheel and create a private Python environment with uv
 
 - For npm, run `npm install -g belljar-web` and then `belljar setup --client codex --profile optimized`.
 
-Check the [latest release](https://github.com/vaknir/belljar-web/releases/latest) before choosing a version. The examples below match this source tree and require the corresponding release to have been published.
+For current package pins, use the [published installation guide](https://belljar.dev/install.md). For other formats, use the filenames and checksums from the [latest public release](https://github.com/vaknir/belljar-web/releases/latest).
+
+<details>
+<summary>Distribution examples for source version 1.6.2</summary>
+
+These examples require a published 1.6.2 release. The development branch can be ahead of the package registries.
 
 - To pin a package, use `belljar-web==1.6.2` with uv or `belljar-web@1.6.2` with npm.
 - For Debian or Ubuntu, verify the downloaded file against the release checksums and run `sudo apt install ./belljar-web_1.6.2_all.deb`. The package expects Node.js 20+ from a package visible to apt.
 - For a portable copy, verify and extract `belljar-1.6.2.tar.gz` and run `./belljar-1.6.2/belljar.cjs setup --client codex`.
+
+</details>
 
 Run setup without sudo. Replace `codex` with your client. Use `--prepare-only` to download dependencies without configuring a client. Standard browser setup downloads the release's browser by digest, checks the protocol in isolation, installs the locked JS helpers with npm lifecycle scripts disabled, then downloads the public Retire.js feed. Run setup again to refresh the feed within seven days. Use `--skip-feed` if offline and accept reduced script analysis. Without a preinstalled image, npm packages and Python dependencies, setup still needs internet access.
 
