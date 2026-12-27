@@ -3,7 +3,8 @@
 
 # Belljar Web
 
-Belljar is a local [MCP](https://modelcontextprotocol.io) server that lets your agent read and use public websites.
+Ask your agent to compare rows in a live table, check a listing or find the passage behind an answer.
+Belljar Web is a local [MCP](https://modelcontextprotocol.io) server that gives the agent a separate browser for public websites.
 JavaScript runs in a disposable Chromium container, separate from your browser, cookies and signed-in accounts.
 Belljar blocks requests to private network addresses.
 
@@ -20,12 +21,12 @@ Belljar blocks requests to private network addresses.
 
 On macOS or Linux, install [uv](https://docs.astral.sh/uv/) and Node.js 24 with npm. For isolated Chromium, install and start Docker. For static sites, [use Reader without Docker](#read-without-docker).
 
-Choose one installer. Replace `codex` with your client and keep the default `optimized` profile.
+Choose one installer for the latest published release. Replace `codex` with your client and keep the default `optimized` profile.
 
 **PyPI**
 
 ```sh
-uv tool install --python '>=3.13.15,<3.14' belljar-web==1.6.2
+uv tool install --python '>=3.13.15,<3.14' belljar-web
 belljar setup --client codex --profile optimized
 belljar doctor
 ```
@@ -33,10 +34,13 @@ belljar doctor
 **npm**
 
 ```sh
-npm install -g belljar-web@1.6.2
+npm install -g belljar-web
 belljar setup --client codex --profile optimized
 belljar doctor
 ```
+
+For a reproducible install, check the [published releases](https://github.com/vaknir/belljar-web/releases/latest) first.
+The source tree can be ahead of the registries. Use the source version pins (`belljar-web==1.6.2` for uv or `belljar-web@1.6.2` for npm) only after that version is published.
 
 See the [installation guide](https://github.com/vaknir/belljar-web/blob/main/docs/install.md) for more formats, updates and removal.
 
@@ -76,7 +80,7 @@ Expect **Example Domain** and the link. Then try “Read the Python tutorial at 
 | `optimized` (default) | Basic plus interactive sessions, compact replies, layout-aware snapshots, site tools, adaptive waits and direct same-site navigation. |
 | `advanced` | Optimized with optional sign-in and human handoff. Each requires explicit opt-in. |
 
-Upgrading from an earlier release? After installing 1.6.2, rerun `belljar install codex --profile optimized` for your client and restart it to enable same-site navigation. Existing client settings stay unchanged until you reconfigure them.
+Upgrading from an earlier release? After upgrading, rerun `belljar install codex --profile optimized` for your client and restart it to enable same-site navigation. Existing client settings stay unchanged until you reconfigure them.
 
 If the tool is missing, run `belljar status --json` and check the client entry. Run `belljar doctor` for the browser or `belljar doctor --reader` for Reader.
 
