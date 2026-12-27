@@ -1,10 +1,12 @@
-const test = require('node:test');
+const {test} = require('./virtual_clock.cjs');
 const assert = require('node:assert/strict');
 const {waitReady, recheck} = require('../sandbox/readiness.cjs');
 
-test('a stalled probe cannot exceed the remaining action budget', {timeout: 1000}, async () => {
+test('a stalled probe cannot exceed the remaining action budget', async () => {
   const stats = {};
+  const start = Date.now();
   await recheck({evaluate: () => new Promise(()=>{})}, stats, () => false, 50);
+  assert.ok(Date.now() - start <= 60);
   assert.equal(stats.content_may_be_incomplete, true);
   assert.equal(stats.content_rechecked, undefined);
 });

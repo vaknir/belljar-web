@@ -1,6 +1,6 @@
 // Unit tests for sandbox/session_guards.cjs and the pure parts of sandbox/session_act.cjs.
 // The browser-facing behaviour is covered end to end by tests/test_session_e2e.py.
-const test = require('node:test');
+const {test} = require('./virtual_clock.cjs');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const g = require(path.join(__dirname, '../sandbox/session_guards.cjs'));

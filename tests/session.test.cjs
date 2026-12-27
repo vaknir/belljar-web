@@ -265,7 +265,8 @@ test('a result frame over the 2,000,000 byte cap is truncated with output_limit,
   await h.handle.session.shutdown(0);
 });
 
-test('protocol errors end the session: bad seq, replayed seq, unknown op, concurrent frame, frame before open', async () => {
+test('protocol errors end the session: bad seq, replayed seq, unknown op, concurrent frame, frame before open', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']});  // or the session's own exit timer keeps this process alive for seconds
   for (const frames of [[{op: 'act', seq: 2}], [{op: 'act', seq: 1}, {op: 'act', seq: 1}], [{op: 'wat', seq: 1}],
     [{op: 'act', seq: '1'}], [{op: 'act'}]]) {
     const h = harness();
@@ -274,8 +275,10 @@ test('protocol errors end the session: bad seq, replayed seq, unknown op, concur
     assert.ok(h.sent.some(m => m.op === 'error'), JSON.stringify(frames));
     assert.deepEqual(h.exits, [1]);
   }
-  const early = harness({snapshot: () => new Promise(() => {})});  // open never completes
-  await early.settle();
+  let opening = false;
+  const early = harness({snapshot: () => { opening = true; return new Promise(() => {}); }});  // open never completes
+  await early.settle(() => opening);
+  assert.ok(opening);
   await early.handle.onFrame({op: 'act', seq: 1});
   assert.ok(early.sent.some(m => m.op === 'error'));
   assert.deepEqual(early.exits, [1]);
@@ -312,7 +315,8 @@ test('(b) the in-container wall timer exits at wall_ms + 30 s whatever the host 
   assert.equal(h.browser.closed || true, true);
 });
 
-test('request budget: aborts the overflowing request, announces exhaustion once', async () => {
+test('request budget: aborts the overflowing request, announces exhaustion once', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']});  // or the session's own exit timer keeps this process alive for seconds
   const h = harness();
   await h.settle(() => h.written.length);
   const req = (url = 'https://example.com/x', method = 'GET') => {
@@ -342,7 +346,8 @@ test('request budget: aborts the overflowing request, announces exhaustion once'
   await h.handle.session.shutdown(0);
 });
 
-test('redirect hops are counted against the request budget even though route never sees them', async () => {
+test('redirect hops are counted against the request budget even though route never sees them', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']});  // or the session's own exit timer keeps this process alive for seconds
   const h = harness();
   await h.settle(() => h.written.length);
   const before = h.handle.session.network.requests;
