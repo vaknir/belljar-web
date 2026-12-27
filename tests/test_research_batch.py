@@ -1,10 +1,19 @@
 import json
 
+import pytest
+
+from belljar_web import session_tools
 from tests import test_session_tools as fixtures
 from tests.test_compact import call, client_for
 from tests.test_session_tools import URL, node, snap, text
 
 harness = fixtures.harness
+
+
+@pytest.fixture
+def no_navigation_pause(monkeypatch):
+    """The real 2 s between two navigations is covered by test_site_navigate.py; a batch need not sit through it here."""
+    monkeypatch.setattr(session_tools, 'NAVIGATE_INTERVAL_S', 0)
 
 
 async def test_full_label_and_safe_records(use_settings, harness):
@@ -32,7 +41,7 @@ async def test_no_stale_click_replay(use_settings, harness):
     assert result['recovery']['replayed'] is False and 'e9' in result['snapshot']['text']
 
 
-async def test_batch_stops_at_boundary(use_settings, harness):
+async def test_batch_stops_at_boundary(use_settings, harness, no_navigation_pause):
     use_settings(BELLJAR_COMPACT='1', BELLJAR_SESSIONS='1', BELLJAR_SITE_NAVIGATE='1')
     service, container = harness(script=[{'snapshot':snap([text('t1','Fare $125')], URL+'a', doc=2)}])
     service.navigate_flag = True
@@ -69,7 +78,7 @@ async def test_batch_refuses_connected_and_payment_states(use_settings, harness)
         assert not container.acts()
 
 
-async def test_batch_progress_preserves_budget_and_session_guard(use_settings, harness):
+async def test_batch_progress_preserves_budget_and_session_guard(use_settings, harness, no_navigation_pause):
     from unittest.mock import AsyncMock
 
     from belljar_web.session_output import Extract
