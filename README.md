@@ -27,7 +27,7 @@ Choose one installer for the latest published release. Replace `codex` with your
 **PyPI**
 
 ```sh
-uv tool install --python '>=3.13.15,<3.14' belljar-web
+uv tool install --python '>=3.13.15,<3.14' belljar-web==1.6.2
 belljar setup --client codex --profile optimized
 belljar doctor
 ```
@@ -35,20 +35,19 @@ belljar doctor
 **npm**
 
 ```sh
-npm install -g belljar-web
+npm install -g belljar-web@1.6.2
 belljar setup --client codex --profile optimized
 belljar doctor
 ```
 
-For exact version pins, use the [published installation guide](https://belljar.dev/install.md).
-Check the [latest public release](https://github.com/vaknir/belljar-web/releases/latest) before choosing a tag. A Git tag alone does not mean packages are available.
+See the [1.6.2 release](https://github.com/vaknir/belljar-web/releases/tag/v1.6.2) for downloads and checksums. The [published installation guide](https://belljar.dev/install.md) includes setup and verification steps for agents.
 
 See the [installation guide](https://github.com/vaknir/belljar-web/blob/main/docs/install.md) for more formats, updates and removal.
 
 <details>
 <summary>Build the development branch from source</summary>
 
-This checkout targets 1.6.2. Its package pins (`belljar-web==1.6.2` and `belljar-web@1.6.2`) only work after publication.
+The default branch may include unreleased changes.
 For the published source instead, use the [tagged build instructions](https://belljar.dev/how-it-works/#source-steps).
 
 Install Git and close your MCP client first.
