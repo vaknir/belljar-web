@@ -1441,8 +1441,13 @@ async def test_the_deny_port_itself_stops_a_main_document_websocket(lab, monkeyp
     assert 'main-open' not in lab.ran() and lab.sockets() == [], lab.sockets()
     assert not any(host == SOCK for host, _, _ in lab.net.relay), 'no tunnel was ever asked for'
     defences_off(lab, monkeypatch)
-    await visit(lab, tmp_path, '/ws', mode, 4)
-    assert lab.sockets() == ['frame-ws', 'main-ws'], f'positive control: {lab.sockets()}'
+    # On a slow runner the page can close before the frame's socket is dialled. Hits add up over the visits, and only this
+    # control is repeated: the assertions above, with the defences on, get one visit.
+    for _ in range(3):
+        await visit(lab, tmp_path, '/ws', mode, 4)
+        if lab.sockets() == ['frame-ws', 'main-ws']:
+            break
+    assert lab.sockets() == ['frame-ws', 'main-ws'], f'positive control: {lab.sockets()}, ran: {lab.ran()}'
 
 
 # ------------------------------------------------------------------------------------------------ fail closed
