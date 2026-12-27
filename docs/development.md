@@ -55,6 +55,10 @@ uv run ruff check src tests scripts    # lint
 node --test tests/*.test.cjs           # container-side logic: guards, snapshot v2, relay, handoff viewer
 ```
 
+For a full run, `uv run --frozen python scripts/check-all.py` starts lint, the lockfile check, the Node tests and the Python suite in
+twelve parts, four at a time (`--jobs`). It prints one line per check and the end of each failing log, and keeps every full
+log in the folder it names. Use fewer jobs when the machine is short of memory: a Python part can need up to 1 GB.
+
 Tests are gated by environment variables so the default run is hermetic:
 
 | Gate | Needs | Runs |
