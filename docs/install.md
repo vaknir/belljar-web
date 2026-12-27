@@ -55,27 +55,21 @@ Doctor and update use the managed resolver when it is unambiguous. For different
 Install the latest published Belljar Web release with uv or npm. For a source checkout, see the [source instructions](https://github.com/vaknir/belljar-web#quick-start). Use one installation method per machine.
 
 ```sh
-uv tool install --python '>=3.13.15,<3.14' belljar-web
+uv tool install --python '>=3.13.15,<3.14' belljar-web==1.6.2
 belljar setup --client codex --profile optimized
 belljar doctor
 ```
 
 Other choices use the same wheel and create a private Python environment with uv on first launch.
 
-- For npm, run `npm install -g belljar-web` and then `belljar setup --client codex --profile optimized`.
+- For npm, run `npm install -g belljar-web@1.6.2` and then `belljar setup --client codex --profile optimized`.
 
-For current package pins, use the [published installation guide](https://belljar.dev/install.md). For other formats, use the filenames and checksums from the [latest public release](https://github.com/vaknir/belljar-web/releases/latest).
+Download the [1.6.2 release assets and checksums](https://github.com/vaknir/belljar-web/releases/tag/v1.6.2) for other formats.
 
-<details>
-<summary>Distribution examples for source version 1.6.2</summary>
-
-These examples require a published 1.6.2 release. The development branch can be ahead of the package registries.
-
-- To pin a package, use `belljar-web==1.6.2` with uv or `belljar-web@1.6.2` with npm.
 - For Debian or Ubuntu, verify the downloaded file against the release checksums and run `sudo apt install ./belljar-web_1.6.2_all.deb`. The package expects Node.js 20+ from a package visible to apt.
 - For a portable copy, verify and extract `belljar-1.6.2.tar.gz` and run `./belljar-1.6.2/belljar.cjs setup --client codex`.
 
-</details>
+If `belljar --version` still shows an older version, check `command -v belljar`. A previous `belljar update` can keep a managed version active after a package reinstall. To switch that installation, run `belljar update 1.6.2` (add `--reader` for Reader-only setups), verify the version again and restart clients.
 
 Run setup without sudo. Replace `codex` with your client. Use `--prepare-only` to download dependencies without configuring a client. Standard browser setup downloads the release's browser by digest, checks the protocol in isolation, installs the locked JS helpers with npm lifecycle scripts disabled, then downloads the public Retire.js feed. Run setup again to refresh the feed within seven days. Use `--skip-feed` if offline and accept reduced script analysis. Without a preinstalled image, npm packages and Python dependencies, setup still needs internet access.
 

@@ -5,13 +5,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.6.2] - 2026-12-27
+
+Includes the 1.6.0 and 1.6.1 changes below.
+
 - Fixed table searches for labels split between a link and text in the same visible cell. Excluded columns stay excluded.
 - Accepted redundant text and heading selections for literal term searches. Other conflicting filters still fail validation.
 - Updated the research skill and the offline inspector prerequisite check.
-
-## [1.6.2] - 2026-12-27 (not published)
-
-Includes the 1.6.0 and 1.6.1 changes below.
 
 - Fixed: a clickable label for a checkbox or radio button with more than 300 characters of text no longer ends the browsing session.
 - Fixed: with the v3 snapshot, a dialog that holds only an embedded frame no longer ends the browsing session.
