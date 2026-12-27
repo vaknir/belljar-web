@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -89,3 +90,23 @@ async def test_the_hook_blocks_asyncio_too_even_when_the_error_is_swallowed(tmp_
     assert not mark.exists()
     assert no_real_screen == [str(program)]
     no_real_screen.clear()
+
+
+# ---------------------------------------------------------------------------------------------------
+# --part: CI runs the suite as several processes, and no file may fall between them
+# ---------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize('total', [1, 2, 3, 7])
+def test_every_test_file_belongs_to_exactly_one_part(total):
+    import conftest
+
+    config = SimpleNamespace(hook=SimpleNamespace(pytest_deselected=lambda items: None))
+    items = [SimpleNamespace(path=Path(f'test_{name}.py'), nodeid=f'{name}{n}') for name in 'edcba' for n in range(3)]
+    parts = []
+    for index in range(1, total + 1):
+        mine = list(items)
+        conftest._keep_part(config, mine, index, total)
+        parts.append(mine)
+    assert sorted(i.nodeid for part in parts for i in part) == sorted(i.nodeid for i in items)
+    homes = [{i.path for i in part} for part in parts]
+    assert sum(map(len, homes)) == len(set().union(*homes)), 'a file is never split'

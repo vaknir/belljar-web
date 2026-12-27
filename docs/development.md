@@ -69,7 +69,8 @@ BELLJAR_TEST_DOCKER=1 uv run pytest -q
 BELLJAR_TEST_ONLINE=1 BELLJAR_TEST_DOCKER=1 uv run pytest -q tests/test_online.py tests/test_session_e2e.py
 ```
 
-CI runs the offline suite on both Python versions. Four independent runners share the Docker tests.
+CI runs the offline suite on both Python versions, as three processes per runner. `uv run pytest -q --part=2/3` runs one of
+them; start all three at once for a full run in under half the time, at the cost of more memory (up to 1 GB each). Four independent runners share the Docker tests.
 To reproduce a single runner, use its number from the job name, for example
 `BELLJAR_TEST_DOCKER=1 uv run pytest -q --docker-shard=2/4 --durations=10`.
 Use `--docker-shard=1/1` to run all Docker-only tests locally. Each runner needs its own Docker daemon

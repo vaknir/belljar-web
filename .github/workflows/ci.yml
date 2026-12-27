@@ -156,7 +156,22 @@ jobs:
           echo "::error::could not fetch the RetireJS feed"
           exit 1
       # Includes the flag-off byte-identity pins: they are skipped by nothing, so they gate every PR.
-      - run: uv run --frozen pytest -q -rs
+      # Three processes on the one runner: much of the suite's time is spent waiting for child processes it starts.
+      # Every part is waited for, its lines carry its number, and any failing part fails the step (pipefail).
+      - name: Offline suite, in three parts side by side
+        run: |
+          parts=3
+          pids=()
+          for part in $(seq "$parts"); do
+            (uv run --frozen pytest -q -rs --part="$part/$parts" 2>&1 |
+              while IFS= read -r line || [ -n "$line" ]; do printf '[%s] %s\n' "$part" "$line"; done) &
+            pids+=("$!")
+          done
+          failed=0
+          for pid in "${pids[@]}"; do
+            wait "$pid" || failed=1
+          done
+          exit "$failed"
       - name: Check text formatting properties with generated inputs
         if: matrix.python == '3.13.18'
         run: |

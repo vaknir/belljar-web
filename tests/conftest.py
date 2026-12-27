@@ -46,18 +46,40 @@ def docker_required():
 def pytest_addoption(parser):
     parser.addoption('--docker-shard', metavar='N/TOTAL',
                      help='Run one partition of the Docker-only suite (one-based, e.g. 1/4).')
+    parser.addoption('--part', metavar='N/TOTAL',
+                     help='Run one partition of the collected test files (one-based, e.g. 1/3). CI runs all parts at once.')
 
 
-def pytest_collection_modifyitems(config, items):
-    shard = config.getoption('--docker-shard')
-    if shard is None:
-        return
+def _partition(config, option):
+    value = config.getoption(option)
+    if value is None:
+        return None
     try:
-        index, total = map(int, shard.split('/'))
+        index, total = map(int, value.split('/'))
         if not 1 <= index <= total:
             raise ValueError
     except ValueError:
-        raise pytest.UsageError('--docker-shard must be N/TOTAL with 1 <= N <= TOTAL') from None
+        raise pytest.UsageError(f'{option} must be N/TOTAL with 1 <= N <= TOTAL') from None
+    return index, total
+
+
+def _keep_part(config, items, index, total):
+    """Whole files, so module fixtures and caches are built once. Every file belongs to exactly one part."""
+    files = {path: number for number, path in enumerate(sorted({item.path for item in items}))}
+    selected = [item for item in items if files[item.path] % total == index - 1]
+    config.hook.pytest_deselected(items=[item for item in items if files[item.path] % total != index - 1])
+    items[:] = selected
+
+
+def pytest_collection_modifyitems(config, items):
+    part, shard = _partition(config, '--part'), _partition(config, '--docker-shard')
+    if part is not None and shard is not None:
+        raise pytest.UsageError('--part and --docker-shard cannot be combined')
+    if part is not None:
+        _keep_part(config, items, *part)
+    if shard is None:
+        return
+    index, total = shard
 
     # Keep each expensive module-scoped snapshot fixture on one runner. Spread
     # independent browser launches across runners in deterministic collection order.

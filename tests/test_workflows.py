@@ -2,6 +2,7 @@
 condition is an assumption these tests cannot check."""
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -51,6 +52,19 @@ def test_ci_assigns_every_docker_partition_and_requires_the_matrix():
     step = next(step for step in docker['steps'] if '--docker-shard' in step.get('run', ''))
     assert step['env']['SHARD'] == '${{ matrix.shard }}/${{ strategy.job-total }}'
     assert step['env']['BELLJAR_TEST_DOCKER'] == '1'
+
+
+@pytest.mark.parametrize('broken', [None, 1, 2, 3])
+def test_the_offline_suite_runs_every_part_and_any_failing_part_fails_the_step(tmp_path, broken):
+    step = next(s for s in FILES['ci.yml']['jobs']['python']['steps'] if '--part=' in s.get('run', ''))
+    fake = tmp_path / 'uv'
+    fake.write_text(f'#!/bin/sh\necho "ran $*"\ncase "$*" in *--part={broken}/*) exit 1;; esac\n')
+    fake.chmod(0o755)
+    done = subprocess.run(['bash', '-eo', 'pipefail', '-c', step['run']], capture_output=True, text=True, check=False,
+                          env={'PATH': f'{tmp_path}{os.pathsep}{os.environ["PATH"]}'})
+    assert done.returncode == (0 if broken is None else 1)
+    assert sorted(re.findall(r'^\[(\d)\] ran .*--part=(\d/\d)', done.stdout, re.MULTILINE)) == [
+        ('1', '1/3'), ('2', '2/3'), ('3', '3/3')], 'the output of every part is shown'
 
 
 def test_release_secrets_are_only_exposed_to_explicit_protected_signing():
