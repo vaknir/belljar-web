@@ -985,6 +985,9 @@ class SessionTransport:
 # ---------------------------------------------------------------------------------------------
 # Docker plumbing (injectable for tests).
 
+EXIT_SWEEP_S = 2
+
+
 class DockerCLI:
     async def _run(self, *args, timeout=15):
         try:
@@ -995,9 +998,11 @@ class DockerCLI:
         try:
             out, _ = await asyncio.wait_for(proc.communicate(), timeout)
         except TimeoutError:
-            with contextlib.suppress(ProcessLookupError):
-                proc.kill()
             return None
+        finally:  # timed out or cancelled: a CLI waiting for a stuck daemon would otherwise outlive this server
+            if proc.returncode is None:
+                with contextlib.suppress(ProcessLookupError):
+                    proc.kill()
         return out.decode(errors='replace') if proc.returncode == 0 else None
 
     async def session_containers(self):
@@ -1521,5 +1526,9 @@ class SessionManager:
         """MCP exit: close the live session, then sweep our own leftovers."""
         if self.session is not None:
             await self.session.transport.terminate('shutdown')
-        await self.sweep()
+        # Best effort and short: the next server or session sweeps too, and a client that has to kill a server waiting
+        # here for a stuck daemon would leave the `docker` process behind.
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(EXIT_SWEEP_S):
+                await self.sweep()
 

@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- A Docker daemon that does not answer no longer keeps the server from starting, and the sweep for leftover containers at exit waits for it at most two seconds.
+
 ## [1.6.1] - 2026-12-25
 
 - Updated the pinned `libc6` and `libc-bin` security fix in both browser images to `2.39-0ubuntu8.14`, so they build again.
