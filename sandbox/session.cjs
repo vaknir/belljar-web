@@ -159,8 +159,10 @@ function validateStart(m) {
 // Truncation is reported (snapshot.truncated, snapshot.omitted, error_kind:'output_limit') and
 // never crashes the session. Returns the JSON text.
 function capFrame(frame, cap = FRAME_CAP) {
+  // The usual frame fits. Return the exact bytes we measured.
+  const encoded = JSON.stringify(frame);
+  if (Buffer.byteLength(encoded) <= cap) return encoded;
   const size = () => Buffer.byteLength(JSON.stringify(frame));
-  if (size() <= cap) return JSON.stringify(frame);
   const snap = frame.snapshot;
   frame.error_kind ??= 'output_limit';
   snap.truncated = true;
