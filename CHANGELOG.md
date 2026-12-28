@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- Shortened the quick start, put installation first in the guide, and said plainly that some sites refuse automated browsers.
+
 ## [1.6.2] - 2026-12-27
 
 Includes the 1.6.0 and 1.6.1 changes below.
