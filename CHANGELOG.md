@@ -5,6 +5,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- Updated FastMCP to 4.2.12, which fixes [GHSA-fv6q-rxqh-729h](https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-fv6q-rxqh-729h).
+  The flaw is in FastMCP's OAuth client with saved logins. Belljar does not use that client.
+- Fixed: the dependency audit crashed on an advisory that names one exact version (`= 4.2.11`).
+
 ## [1.6.2] - 2026-12-27
 
 Includes the 1.6.0 and 1.6.1 changes below.
