@@ -290,7 +290,8 @@ async def test_the_dialog_shows_the_code_first_and_cancel_is_the_default(monkeyp
     (program, flag, script, message), = calls
     assert (program, flag) == ('/usr/bin/osascript', '-e')
     assert 'buttons {"Cancel", "Open"} default button "Cancel" cancel button "Cancel" giving up after 40' in script
-    assert message.startswith('Request code: ABC-DEF\n') and 'booking.com' in message and '“some-client”' in message
+    lines = message.splitlines()
+    assert lines[0] == 'Request code: ABC-DEF' and 'Open booking.com with your saved sign-in?' in lines and '“some-client”' in lines[-1]
     assert 'booking.com' not in script and 'some-client' not in script, 'nothing variable is in the executable source'
 
 
