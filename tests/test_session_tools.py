@@ -2480,6 +2480,18 @@ async def test_an_idp_rejection_is_reported_from_the_container_or_the_page_text_
         assert end['handoff']['idp_rejected_browser'] is True, 'the host-side regex backs the container up'
 
 
+async def choose_open(site, request_code, client_name):
+    """A user who approves every open of a saved sign-in."""
+    return 'Open'
+
+
+async def open_approved(service, url=URL):
+    """browse_open of a saved sign-in as an agent does it: get the request code, then call again (see test_open_approval.py)."""
+    first = await service.open(url)
+    assert first['reason'] == 'request_code', first
+    return await service.open(url)
+
+
 async def test_saved_connection_is_imported_before_navigation_and_remains_readonly(harness, tmp_path, use_settings):
     from belljar_web.connections import ConnectionStore
     from belljar_web.desktop_login import Connections
@@ -2488,9 +2500,9 @@ async def test_saved_connection_is_imported_before_navigation_and_remains_readon
          'expires': -1, 'httpOnly': True, 'secure': True, 'sameSite': 'Lax'}
     vault.save('shop.example', [c], remember=False)
     service, container = harness()
-    service.connections = Connections(vault)
+    service.connections = Connections(vault, ask_to_open=choose_open, steps=service.human_steps)
     use_settings(BELLJAR_SESSIONS='1', BELLJAR_SESSION_AUTH_MODE='standard')
-    opened = await service.open(URL)
+    opened = await open_approved(service)
     assert container.frames[0]['connection_cookies'] == [c]
     assert service._states[opened['session_id']].authenticated
     assert opened['connection'] == {'site': 'shop.example', 'auth_mode': 'readonly'}
@@ -2534,13 +2546,13 @@ async def test_failed_open_clears_connection_cookie_scrubber(harness, tmp_path):
          'expires': -1, 'httpOnly': True, 'secure': True, 'sameSite': 'Lax'}
     vault.save('shop.example', [c], remember=False)
     service, _ = harness()
-    service.connections = Connections(vault)
+    service.connections = Connections(vault, ask_to_open=choose_open, steps=service.human_steps)
 
     async def fail_open(*args, **kwargs):
         raise SessionUnavailable('image_missing')
 
     service.manager.open = fail_open
-    result = await service.open(URL)
+    result = await open_approved(service)
     assert result['status'] == 'unavailable'
     assert not service.scrubber
     await service.aclose()

@@ -706,8 +706,9 @@ paths" means the browser path and `render=false`. The case names in brackets are
   `state/session.lock` of its own checkout. A current server **of the same checkout** counts it as one slot, and while a
   current session of that checkout runs, the old server cannot start one. An old server in **another** checkout is not
   seen at all. No old server does a memory check, takes an admission turn, the human-step lock or a connection hold,
-  shows a request code, records when it waits for a secret, or honours revocation. So while one is running: two human
-  steps can be shown at once (one without a code); it can type a secret file made for another agent;
+  shows a request code, records when it waits for a secret, or honours revocation. No server from before the approval
+  dialog (1.6.2 and earlier) asks before it opens a saved sign-in. So while one is running: two human
+  steps can be shown at once (one without a code); a saved sign-in can be opened without your approval; it can type a secret file made for another agent;
   `browse_disconnect` in a current server can report `disconnected` while the old one still holds that site's cookies;
   and its sweep, which caps every session at 16 minutes, can remove a newer session that a handoff extended. Restart
   every Belljar server after upgrading.
@@ -771,6 +772,13 @@ paths" means the browser path and `render=false`. The case names in brackets are
 - **R-S36. Short waits on the event loop.** The connection vault and the secret request record are protected by locks held
   for a few file operations. A server waits for them without yielding, up to about 2 s (vault) or 0.5 s (record), then
   fails closed. A hung or stopped process that holds one delays other servers' calls by that much.
+- **R-S53. What approving an open does not cover.** The [approval dialog](connected-accounts.md#approving-each-open) stands
+  between an agent's Belljar tools and a saved sign-in. It is not a boundary against a program that runs as the same OS
+  user, an agent with a shell included: that can read the cookies and their key, click the dialog, change Belljar's code
+  or draw its own dialog. One approval covers every page of the site until the session closes, not only the address the
+  agent asked for. The client's name in the dialog is what the client says about itself; only the code and the site come from
+  Belljar. An agent can make two unanswered dialogs appear in 10 minutes; restarting its server resets that count. If the
+  server is killed, its dialog can stay up to 40 seconds, and answering it does nothing.
 - **Dead ends** (fail closed; the user completes the step, or uses the handoff): step-ups after a login, e-mail-code
   logins, formless SPA logins, two-step SPA logins in one document, an interstitial before 2FA.
 - Same-document navigations (`pushState`, hash) are not page commits.
@@ -915,7 +923,7 @@ address that is this computer's own is refused when a handoff starts (`remote_un
 Connected accounts (`BELLJAR_CONNECTIONS=1`, experimental) introduce a human-only **host Chrome process**, outside the Docker
 isolation boundary, plus optional encrypted per-site cookie persistence. The agent browser remains
 containerized. Read [connected-accounts.md](connected-accounts.md) for the trust boundaries,
-local key storage, expiry, disconnect semantics and read-only limits. The option is off by default;
+local key storage, the approval of each open, expiry, disconnect semantics and read-only limits. The option is off by default;
 the default no-profile/no-persistence claims do not apply to an explicitly remembered connection.
 The native companion's public-only proxy is not a network namespace: a host/browser compromise
 has the host user's privileges. This feature is experimental and not externally audited.

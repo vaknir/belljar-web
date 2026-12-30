@@ -358,7 +358,8 @@ session runs on the machine; the ceiling holds whatever the processes' settings 
   only prints `/proc/meminfo`. Too little: `unavailable`, `reason: insufficient_memory`. Cannot be measured:
   `reason: memory_unmeasurable`. Nothing is reserved ([R-S28](security-model.md#session-mode)).
 - **One human step at a time** on the machine: a handoff in any delivery mode (the private phone sign-in is part of it),
-  a native secret prompt, or a desktop login window. Another is refused (`human_step_busy`) before it spends any of the
+  a native secret prompt, a desktop login window, or the [approval](connected-accounts.md#approving-each-open) of an open
+  with a saved sign-in. Another is refused (`human_step_busy`) before it spends any of the
   session's handoff or prompt allowance, and the decision stays usable. The step is freed when the handoff has ended or
   the dialog has closed **and the dialog's process is confirmed dead** (it is killed if withdrawing it hangs), whether or
   not the agent has read the outcome, and when the server process dies.
@@ -387,10 +388,13 @@ random code (like `K7M-Q2R`) that nothing from a page or a tool argument can inf
   instruction: write the code to the user in the chat **before** starting a password prompt, secret request, handoff or
   sign-in window.
 - **Every Belljar surface shows it:** the native secret prompt and handoff dialog (first lines), the handoff viewer's
-  trusted bar and its private phone sign-in form, the elicitation message, and both desktop sign-in dialogs.
+  trusted bar and its private phone sign-in form, the elicitation message, both desktop sign-in dialogs, and the approval
+  dialog for a saved sign-in.
 - **Desktop sign-in** uses the code of the latest login decision for that site. If there was none, the first
   `browse_connect` only returns `needs_user_decision`, `reason: request_code`, with a new code and opens nothing; the
   agent tells the user and calls again.
+- **Opening a saved sign-in** works the same way: the first `browse_open` only returns the code, each dialog has a new one,
+  and you [approve each open](connected-accounts.md#approving-each-open).
 - **What you do:** type only if the window shows the code that the chat you mean to sign in for gave you. Otherwise
   choose Cancel. See [R-S33](security-model.md#session-mode) for what this does not cover.
 

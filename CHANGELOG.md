@@ -5,6 +5,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- **Changed (connected accounts, macOS): Belljar now asks you every time an agent opens a site with a saved sign-in**, whether you
+  chose Remember or Use once. Before, any connected agent could open it without asking for up to seven days. The first
+  `browse_open` returns `needs_user_decision`, `reason: request_code`, and opens nothing. The next one shows a Mac dialog for 40
+  seconds, and only **Open** opens the site, once. Cancel, no answer or a busy screen opens nothing. Unattended jobs that use a
+  saved sign-in stop working. Sites without one open as before. Restart every running Belljar server after upgrading: an old
+  one still opens saved sign-ins without asking. The dialog does not stop an agent that can run commands on your Mac
+  ([limits](docs/connected-accounts.md#approving-each-open)).
+
 ## [1.6.2] - 2026-12-27
 
 Includes the 1.6.0 and 1.6.1 changes below.

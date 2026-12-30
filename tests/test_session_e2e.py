@@ -725,6 +725,7 @@ async def test_s3_short_and_host_like_secrets_keep_the_session_working(tmp_path,
 
 async def test_connection_cookie_import_redaction_readonly_reopen_and_disconnect(tmp_path, monkeypatch):
     from session_harness import HITS_JS, page
+    from test_session_tools import choose_open, open_approved
 
     from belljar_web.connections import ConnectionStore
     from belljar_web.desktop_login import Connections
@@ -740,10 +741,10 @@ async def test_connection_cookie_import_redaction_readonly_reopen_and_disconnect
     vault.save('example.com', [{'name':'sid','value':'SYNTHETIC_CONNECTION','domain':'.example.com','path':'/',
         'expires':-1,'httpOnly':False,'secure':True,'sameSite':'Lax'}], remember=True)
     svc = make_service(tmp_path)
-    svc.connections = Connections(vault)
+    svc.connections = Connections(vault, ask_to_open=choose_open)
     frames = record_container_frames(monkeypatch)
     try:
-        result = await svc.open(SITE + '/fx/connected')
+        result = await open_approved(svc, SITE + '/fx/connected')
         assert result['status'] == 'ok', result
         assert 'connection received' in snapshot_text(result)
         assert 'POST blocked' in snapshot_text(result)
@@ -751,7 +752,7 @@ async def test_connection_cookie_import_redaction_readonly_reopen_and_disconnect
         assert 'SYNTHETIC_CONNECTION' not in '\n'.join(frames)
         assert 'POST /fx/mutation' not in snapshot_text(result)
         await svc.close(result['session_id'])
-        again = await svc.open(SITE + '/fx/connected')
+        again = await open_approved(svc, SITE + '/fx/connected')
         assert 'connection received' in snapshot_text(again)
         assert 'POST blocked' in snapshot_text(again)
         assert (await svc.disconnect('example.com'))['status'] == 'disconnected'

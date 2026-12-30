@@ -74,6 +74,11 @@ CONNECT_CODE_MESSAGE = (
     'Nothing is open yet. Request code: {code}. Write this code to the user in this chat now and tell them that a sign-in '
     'window for {site} will show it, and to use it only if the code is exactly this one. After you have told them, call '
     'browse_connect again with the same URL.')
+OPEN_CODE_MESSAGE = (
+    'Nothing is open yet. {site} has a saved sign-in, and the user approves every open of it. Request code: {code}. Write this '
+    'code to the user in this chat now and tell them that a Belljar dialog for {site} will show it, and to choose Open only if '
+    'the code is exactly this one. After you have told them, call browse_open again with the same URL. The dialog closes by '
+    'itself after {seconds} seconds.')
 
 
 # ---------------------------------------------------------------------------------------------
