@@ -12,6 +12,9 @@ All notable changes to this project are documented here. The format follows
   saved sign-in stop working. Sites without one open as before. Restart every running Belljar server after upgrading: an old
   one still opens saved sign-ins without asking. The dialog does not stop an agent that can run commands on your Mac
   ([limits](docs/connected-accounts.md#approving-each-open)).
+- Updated FastMCP to 4.2.12, which fixes [GHSA-fv6q-rxqh-729h](https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-fv6q-rxqh-729h).
+  The flaw is in FastMCP's OAuth client with saved logins. Belljar does not use that client.
+- Fixed: the dependency audit crashed on an advisory that names one exact version (`= 4.2.11`).
 
 ## [1.6.2] - 2026-12-27
 
