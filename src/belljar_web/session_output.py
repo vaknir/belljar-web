@@ -251,20 +251,25 @@ def _window(text, start, stop, deleted):
     return opening + text[start:stop].strip() + closing
 
 
+_PIECE = re.compile(r"\w+|[^\w\s~]")
+
+
 def _stretch(folded, short, needle):
-    """Where a phrase of ``short`` stands in the passage: (start, stop), or None. ``short`` is the text of the ordinary view, which is
-    the passage without the words of its links. Going through both word by word never gets ahead of the phrase."""
-    start = short.find(needle) if needle else -1
-    if start < 0:
+    """Where a phrase of the ordinary view stands in the passage: (start, stop), or None. ``short`` has what that view shows: in its first
+    line the passage without the words of its links, and then the words of each link. Spaces and marks of deleted text can differ.
+    Going through the first line piece by piece finds every piece where it stands or before."""
+    pieces = _PIECE.findall(needle)
+    if not pieces or needle not in short:
         return None
+    if loose := re.search(r"[\s~]*".join(map(re.escape, pieces)), folded):
+        return loose.span()
+    own = short.partition("\n")[0]
     at = 0
-    for word in short[:start].split():
+    for word in _PIECE.findall(own[:max(0, own.find(needle))]):
         found = folded.find(word, at)
-        if found < 0:
-            break
-        at = found + len(word)
+        at = found + len(word) if found >= 0 else at
     first = None
-    for word in needle.split():
+    for word in pieces:
         found = folded.find(word, at)
         if found < 0:
             return None
@@ -321,8 +326,9 @@ def _short_record(line, room):
 _LEAD = re.compile(r"(?:(?:\[t\d+\]|#{1,6}) )?")   # what a line says before its words: a ref, or the level of a heading
 _REF = re.compile(r'(?:\[|\{"ref":")(t\d+)\b')   # of a text line, or of its record
 _EDIT = re.compile(r"\s*\[\s*edit\s*\]\s*$", re.IGNORECASE)
-_EMPTY = re.compile(r"\s*\[\s*\]\s*$")   # what is left of it where "edit" is a link and only the heading's own text is read
-_ANCHOR = re.compile(r"^\s*(?:[#¶§]|🔗\ufe0f?)\s*|\s*(?:[#¶§]|🔗\ufe0f?|\bpermalink)\s*$", re.IGNORECASE)
+_EMPTY = re.compile(r"\s*\[\s*\]\s*$")   # what is left of it, in any language, where only the heading's own text is read ...
+_FILLED = re.compile(r"\s*\[\s*[^\]\s]")   # ... and what stands there on the page. "string[]" has nothing in its brackets.
+_ANCHOR = re.compile(r"^\s*(?:[#¶§]|🔗\ufe0f?)\s*|\s*(?:[#¶§]|🔗\ufe0f?|\bperma(?:nent )?link)\s*$", re.IGNORECASE)
 
 
 def _headed(nodes, heading):
@@ -340,7 +346,8 @@ def _headed(nodes, heading):
             continue
         shown, plain = _spaces(shown.casefold()), _spaces(plain.casefold())
         words = _EDIT.sub("", shown)
-        own = plain if words == shown else _EMPTY.sub("", plain)
+        own = _EMPTY.sub("", plain)
+        own = own if shown.startswith(own) and _FILLED.match(shown, len(own)) else plain
         bare = _ANCHOR.sub("", words)
         signed = own == bare and own != words   # the sign is a link, not a part of the name
         rank = (0 if own == bare == wanted or (not signed and wanted in (shown, words)) else 1 if wanted in (shown, words)
@@ -411,7 +418,7 @@ def _table_rows(snapshot, visible, *, table_groups=frozenset(), header_map=None,
                 if n.kind == "t" and n.text_cut:
                     uncut[piece] = piece.removesuffix(CUT)
                 if n.id in short_texts:
-                    short[piece] = escape_text(short_texts[n.id]).replace("|", "/")
+                    short[piece] = escape_text(" ".join(short_texts[n.id])).replace("|", "/")
                 if n.cell is not None:
                     only_said = only_said and n.id in said
                     bucket = by_col.setdefault(n.cell, [])
@@ -510,7 +517,7 @@ def _matches(snapshot, visible, fields, groups, query, *, skip=0, mark_lists=Fal
                 yield marker + full_row([_without_value(n) for n in members], snapshot.url)
         if "text" not in fields:
             return
-        visible = reading_nodes(n for n in visible if n.id not in grouped)   # rows keep the words of their own nodes
+        visible = reading_nodes((n for n in visible if n.id not in grouped), said=short_texts)   # rows keep the words of their own nodes
     for node in visible:
         if node.kind == "t" or ("text" in fields and _reads_as_text(node)):
             if "text" not in fields and not ("headings" in fields and _is_heading(node)):
@@ -557,21 +564,26 @@ def extract_snapshot(snapshot: Snapshot, query: Extract, *, groups: tuple[int, .
     if "results" in fields and not groups:
         meta["results_unavailable"] = True
     visible = view_nodes(snapshot)
-    # The ordinary view shows a paragraph without the words of its links. What an agent read there is found, too.
-    short_texts = {n.id: _spaces(n.text.casefold()) for n in visible if n.passage}
+    # The ordinary view shows a paragraph without the words of its links, and the links on lines of their own. What an agent read there
+    # is found, too: reading_nodes adds the words of the links.
+    short_texts = {n.id: [n.text] for n in visible if n.passage}
+
+    def as_shown(ident):
+        return _spaces("\n".join(short_texts.get(ident, ())).casefold())
+
     if not query.refs and (unreadable := unreadable_rows(visible, snapshot.url)):
         meta["unreadable_rows"] = unreadable
         meta["hint"] = (f"Found {unreadable} rows or list items whose contents could not be read. This is not an empty page. "
                         "Report the gap and never infer the values.")
     if query.terms:
         # Only classified, visible, scrubbed evidence. No form values or link destinations.
-        nodes = [n for n in reading_nodes(visible, links=False) if n.role == "link" or _reads_as_text(n)]
+        nodes = [n for n in reading_nodes(visible, links=False, said=short_texts) if n.role == "link" or _reads_as_text(n)]
         labels = [_spaces((n.text if n.kind == "t" else n.name).casefold())
                   for n in nodes]
         if card_parts:
             nodes = [_card_view(n) for n in nodes]
         needles = [_spaces(term.casefold()) for term in query.terms]
-        shorts = [short_texts.get(n.id, "") for n in nodes]
+        shorts = [as_shown(n.id) for n in nodes]
         found = [[i for i, label in enumerate(labels) if needle in label or needle in shorts[i]][:FINDS] for needle in needles]
         positions = [at[0] if at else None for at in found]
         hits = list(dict.fromkeys(at[0] for at in found if at))
@@ -698,7 +710,7 @@ def extract_snapshot(snapshot: Snapshot, query: Extract, *, groups: tuple[int, .
         if any(len(n.name) >= 500 for n in visible):
             meta["label_may_be_clipped"] = True
     elif "results" not in fields:
-        visible = reading_nodes(visible, links=not fields.intersection({"article", "table"}), cells=table)
+        visible = reading_nodes(visible, links=not fields.intersection({"article", "table"}), cells=table, said=short_texts)
     said = _said_by_row(visible) if table else frozenset()
     marks = {n.id: "".join(f" {group}" for group in _icon_groups(n)) for n in visible if n.kind == "t"}
     # Keep literal matching on the original names for filters spanning fragments.
@@ -713,7 +725,7 @@ def extract_snapshot(snapshot: Snapshot, query: Extract, *, groups: tuple[int, .
     filtered = bool(needle or terms)
     if not filtered and not fields.intersection({"article", "table"}):
         skipped = query.offset
-    by_line = {_article_line(n): short_texts[n.id] for n in visible if n.id in short_texts} if filtered and "article" in fields else {}
+    by_line = {_article_line(n): as_shown(n.id) for n in visible if n.id in short_texts} if filtered and "article" in fields else {}
     limit = ARTICLE_LINES if "article" in fields and "limit" not in query.model_fields_set else query.limit
     needles = [_spaces(word) for word in (needle, *terms) if word]
     for line in _matches(snapshot, visible, fields, groups, query, skip=skipped, mark_lists=card_parts and not filtered,
@@ -722,7 +734,7 @@ def extract_snapshot(snapshot: Snapshot, query: Extract, *, groups: tuple[int, .
         short = ""
         if filtered and not table:
             ref = _REF.match(line)
-            short = by_line.get(line, "") if "article" in fields else short_texts.get(ref[1], "") if ref else ""
+            short = by_line.get(line, "") if "article" in fields else as_shown(ref[1]) if ref else ""
             if not matches_filter(line, short):
                 continue
         if skipped < query.offset:

@@ -273,7 +273,7 @@ function judgePassages(snapshot, paths, D, passagePaths) {
       for (let dot = path.indexOf('.'); dot > 0 && !below; dot = path.indexOf('.', dot + 1)) below = barriers.has(path.slice(0, dot));
       if (below) continue;
     }
-    const i = pathOf.get(path), found = i !== undefined && D.tagOf(i) === node.tag;
+    const i = pathOf.get(path), found = i !== undefined && D.tagOf(i) === node.tag.toLowerCase();
     if (found) known++; else lost++;
     if (node.passage) held.push([node, found ? i : -1]);
   }
@@ -671,7 +671,7 @@ function annotate(snapshot, paths, dom, ax, {redact = value => value, framePaths
     // Below a shadow host the two trees are ordered differently: not joinable, and not drift either.
     for (const barrier of D.barriers) if (barrier === '' || path.startsWith(barrier + '.')) return;
     const i = D.pathOf.get(path);
-    if (i === undefined || D.tagOf(i) !== node.tag) {mismatched++; return;}
+    if (i === undefined || D.tagOf(i) !== node.tag.toLowerCase()) {mismatched++; return;}
     joined.push({index, path, i});
   });
   if (joined.length + mismatched > 0 && mismatched / (joined.length + mismatched) > MAX_DRIFT) throw new Degraded('drift');
@@ -696,12 +696,13 @@ function annotate(snapshot, paths, dom, ax, {redact = value => value, framePaths
     // What a web component in the overlay holds counts too, although it cannot be joined.
     const all = [...light.barriers], hosts = all.filter(within), held = new Set(joined.map(j => j.index));
     const below = (path, some) => some.some(host => host === '' || path.startsWith(host + '.'));
-    // A node outside every component that is not where v2 saw it: the page changed in between, and no path proves anything. Then
-    // nothing is marked either.
+    // A node or frame outside every component that is not where v2 saw it: the page changed in between, and no path proves anything.
+    // Then nothing is marked either, and the agent sees the whole page.
     const moved = snapshot.nodes.some((node, index) => node.frame === 0 && !node.frame_host && !held.has(index) &&
-      typeof paths.get(node.id) === 'string' && !below(paths.get(node.id), all));
+      typeof paths.get(node.id) === 'string' && !below(paths.get(node.id), all)) ||
+      [...framePaths.values(), ...markerPaths.values()].some(path => typeof path === 'string' && !below(path, all) &&
+        !['iframe', 'frame'].includes(D.tagOf(light.pathOf.get(path))));
     const known = (index, path) => held.has(index) || below(path, hosts);
-    const isFrame = path => below(path, hosts) || ['iframe', 'frame'].includes(D.tagOf(light.pathOf.get(path)));
     let inside = 0;
     // What a frame inside the overlay holds (a sign-in form in a same-site iframe, a CAPTCHA's frame marker) belongs to
     // it too: judged by the path of the main-frame <iframe> it sits in. Never for a cross-site frame's content (v2 does
@@ -710,7 +711,7 @@ function annotate(snapshot, paths, dom, ax, {redact = value => value, framePaths
       if (drop.has(index)) return;
       const own = node.frame === 0 && !node.frame_host;
       const path = own ? paths.get(node.id) : node.frame_host ? markerPaths.get(node.id) : framePaths.get(node.frame);
-      if (!moved && typeof path === 'string' && within(path) && (own ? known(index, path) : isFrame(path))) {node.ov = true; inside++;}
+      if (!moved && typeof path === 'string' && within(path) && (!own || known(index, path))) {node.ov = true; inside++;}
     });
     // A node marked `ov` without an overlay makes the host reject the snapshot, so a frame's content counts too.
     if (inside) overlayOut = {role: overlay.kind, name: String(redact(String(overlay.name))).slice(0, 200)};

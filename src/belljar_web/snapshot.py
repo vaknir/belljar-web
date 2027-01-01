@@ -827,14 +827,23 @@ def whole_words(text: str) -> str:
     return f"\0{chr(0).join(words)}\0" if words else ""
 
 
-def reading_nodes(nodes: Iterable[Node], *, links: bool = True, cells: bool = False) -> list[Node]:
+def reading_nodes(nodes: Iterable[Node], *, links: bool = True, cells: bool = False,
+                  said: dict[str, list[str]] | None = None) -> list[Node]:
     """Copies for reading, in the same order: a text node says its whole passage, and a text node whose words stand in another one's
     passage is not repeated. ``links=False`` leaves out such links too, unless their name says more than the page shows. ``cells=True``
-    is for a table: words that stand in another column, or in a row that has no column itself, are kept in their own cell."""
+    is for a table: words that stand in another column, or in a row that has no column itself, are kept in their own cell.
+    ``said`` gets, by the id of the node with the passage, the words of each node that stand in it: spaces and marks can differ there."""
     nodes = list(nodes)
     whole = {(n.id, cells and n.cell): whole_words(n.passage) for n in nodes if n.passage}
-    return [whole_text(n) for n in nodes if (holder := whole.get((n.within, cells and n.cell))) is None
-            or (n.kind == "e" and (links or whole_words(n.name) not in holder))]
+    kept = []
+    for n in nodes:
+        holder = whole.get((n.within, cells and n.cell))
+        repeated = holder is not None and (n.kind == "t" or whole_words(n.name) in holder)
+        if repeated and said is not None:
+            said.setdefault(n.within, []).append(n.text if n.kind == "t" else n.name)
+        if not repeated or (links and n.kind == "e"):
+            kept.append(whole_text(n))
+    return kept
 
 
 def _cut(text: str, limit: int) -> str:

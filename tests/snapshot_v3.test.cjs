@@ -356,6 +356,9 @@ test('a dialog that stands in or below a web component, or came after the list o
       [['e80', 'a', '60.0.0', {name: 'menu 0'}], ['t81', 'p', '61', {text: 'end'}]]],
     ['the same, in front of a frame', [el('dialog', {attrs, box, style, paint: 50}, title, button), el('div', {box: [0, 1900, 900, 30]}, el('iframe', {box: [0, 1900, 900, 30]}))],
       [['t80', 'iframe', '', {text: '', frame_host: 'ads.test'}]], {markerPaths: new Map([['t80', '60.0']])}],
+    ['a line was put before the frame that the dialog holds', el('dialog', {attrs, box, style, paint: 50}, title, el('p', {box: [310, 250, 300, 20], paint: 51}),
+      el('iframe', {box: [310, 300, 300, 100], paint: 51})),
+      [['t80', 'h2', '60.0', {text: 'Delete account?'}], ['e81', 'input', '', {name: 'Password', frame: 1}]], {framePaths: new Map([[1, '60.1']])}],
     ['a line was put into the dialog in between', el('dialog', {attrs, box, style, paint: 50}, el('p', {box: [310, 250, 300, 20], text: {value: 'Wrong password'}, paint: 51}), title, button,
       el('button', {box: [420, 340, 80, 30], paint: 51})),
       [['t80', 'h2', '60.0', {text: 'Delete account?'}], ['e81', 'button', '60.1', {name: 'Delete'}], ['e82', 'button', '60.2', {name: 'Cancel'}]]],
@@ -364,6 +367,14 @@ test('a dialog that stands in or below a web component, or came after the list o
     const layout = v3.annotate(snapshot, paths, dom([...lines, ...[last].flat()]), {nodes: []}, options);
     assert.deepEqual([layout.overlay, snapshot.nodes.filter(n => n.ov).map(n => n.id)], [null, []], why);
   }
+});
+
+test('a name with a capital letter is still the same element', () => {
+  const tree = dom([el('x-É', {box: [10, 10, 300, 20], text: {value: 'Café'}, paint: 1}),
+    el('dialog', {attrs: {open: ''}, box: [300, 200, 400, 400], style: {position: 'fixed'}, paint: 50}, el('h2', {box: [310, 210, 300, 30], text: {value: 'Delete?'}, paint: 51}))]);
+  const {snapshot, paths} = v2snap([['t1', 'x-É', '0', {text: 'Café'}], ['t2', 'h2', '1.0', {text: 'Delete?'}]]);
+  assert.equal(v3.annotate(snapshot, paths, tree, {nodes: []}).overlay?.role, 'dialog');
+  assert.deepEqual(snapshot.nodes.filter(n => n.ov).map(n => n.id), ['t2']);
 });
 
 test('words clipped by a fixed, half scrolling or far outer link are hidden; words that escape or can be scrolled to are not', () => {

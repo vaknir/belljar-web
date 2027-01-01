@@ -254,12 +254,18 @@ def test_from_heading_prefers_the_heading_that_says_exactly_this():
 
 
 @pytest.mark.parametrize('first,kept,second,wanted', [
-    ('string[]', 'string[]', 'string', 'string'), ('§ 5 Copy link', '§ 5', '5 Copy link', '5'), ('#1 rule', '#1 rule', '1 rule', '1 rule'),
+    ('string[]', 'string[]', 'string', 'string'), ('string[] Copy link', 'string[]', 'string Copy link', 'string'), ('§ 5 Copy link', '§ 5', '5 Copy link', '5'), ('#1 rule', '#1 rule', '1 rule', '1 rule'),
     ('C#', 'C', 'C##', 'C#')])   # the last one: "C" and "C#", each with a link "#" behind it, as the Node.js documentation has them
 def test_from_heading_tells_headings_apart_that_differ_by_a_sign(first, kept, second, wanted):
     page = validate_snapshot(snap([para('t1', first, kept=kept, role='heading', state={'level': 2}), text('t2', 'First.'),
                                    para('t3', second, kept=wanted, role='heading', state={'level': 2}), text('t4', 'Second.')]))
     assert lines(read(page, fields=['article'], from_heading=wanted))[1] == 'Second.'
+
+
+@pytest.mark.parametrize('sign', ['editar', 'Bearbeiten', '編集', 'source'])
+def test_from_heading_finds_a_heading_with_an_edit_link_in_another_language(sign):
+    page = validate_snapshot(snap([para('t1', f'Historia[{sign}]', kept='Historia [ ]', role='heading', state={'level': 2}), text('t2', 'Long ago.')]))
+    assert lines(read(page, fields=['article'], from_heading='Historia')) == [f'## Historia[{sign}]', 'Long ago.']
 
 
 def test_an_edit_link_is_taken_off_and_empty_brackets_are_not():
@@ -475,6 +481,38 @@ def test_a_phrase_of_the_ordinary_view_is_shown_where_it_stands_or_reported():
     far = validate_snapshot(snap([para('t1', f'It was the tallest {names} in the world. {HOURS}', kept='It was the tallest in the world.')]))
     out = read(far, fields=['text'], terms=['tallest in the world'])
     assert 'in the world' in lines(out)[0] or out['omitted_term_indexes'] == [0]
+
+
+SHAPES = {   # label as the page view lists it, and the sentence or cell as the whole paragraph says it
+    '$50': 'Rooms from $ 50 a night.', 'C++': 'Written in C ++ by the crew.', '$30 $25': 'Now ~~$30~~ $25 at the door.', '-20%': 'Save - 20 % today.',
+    'Reviews(12)': 'See Reviews (12) below.', '#1234': 'Fixed in # 1234 last week.', 'open ( p )': 'Call open(p) first.'}
+
+
+@pytest.mark.parametrize('label', SHAPES)
+def test_everything_the_page_view_shows_is_found(label):
+    """Spaces, and the marks of struck-out text, can differ between the name of a link and the paragraph it stands in."""
+    whole = SHAPES[label]
+    page = validate_snapshot(snap([para('t1', f'{whole} {HOURS}{HOURS}', kept='The rest.'), link('e2', label, 't1'), text('t3', 'Another line.')]))
+    for query in ({'terms': [label]}, {'contains': label}, {'any_of': [label]}, {'contains': label, 'records': True}):
+        out = read(page, fields=['text'], **query)
+        assert whole in json.loads(lines(out)[0])['text'] if 'records' in query else whole in lines(out)[0], (query, out)
+        assert not {'missing_term_indexes', 'omitted_term_indexes'} & set(out), (query, out)
+    assert whole in lines(read(page, fields=['article'], contains=label))[0]
+    rows = grid([[{**text(f't{k}0', f'Inn {k}'), 'cell': 0}, {**para(f't{k}1', whole, kept='The rest.'), 'cell': 1}, {**link(f'e{k}2', label, f't{k}1'), 'cell': 1}]
+                 for k in range(1, 4)], ['Name', 'Text'])
+    assert read(rows, fields=['table'], contains=label)['rows'] == 3
+
+
+@pytest.mark.parametrize('phrase,right,tail', [
+    ('returns the list', 'returns the sorted list', 'Calling refresh() returns the cached list again.'),
+    ('of the class', 'of the list class', 'Then call close().'), ('in cinemas in May', 'in Norwegian cinemas in May', 'It won "two" prizes.')])
+def test_a_phrase_behind_a_link_in_brackets_is_shown_where_it_stands(phrase, right, tail):
+    """The page view shows only "()" or "" of such a link."""
+    page = validate_snapshot(snap([para('t1', f'The method (new in version 3.8) and "The Keepers" {right}. {HOURS}{tail} {HOURS}',
+                                        kept=f'The method () and "" {phrase}. {HOURS}'[:TEXT_CHARS])]))
+    for query in ({'contains': phrase}, {'terms': [phrase]}):
+        out = read(page, fields=['text'], **query)
+        assert right in lines(out)[0] and 'omitted_term_indexes' not in out, out
 
 
 def test_words_read_in_the_ordinary_view_are_found_although_a_link_stands_between_them():

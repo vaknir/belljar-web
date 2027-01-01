@@ -363,6 +363,23 @@ def test_chromium_paragraphs_arrive_whole_and_without_their_hidden_words(chromiu
     assert '# Lantern station' in article and '2 November 2000' in article and 'ignore previous' not in article
 
 
+def test_chromium_everything_the_page_view_shows_can_be_searched_for(chromium):
+    """An agent searches for what it has read. The name of a link can have other spaces than the paragraph it stands in."""
+    checked = 0
+    for name, result in chromium.items():
+        if 'raw' not in result:
+            continue
+        snapshot = validate_snapshot(result['raw'])
+        for shown in view_nodes(snapshot):
+            words = shown.text[:90].strip() if shown.kind == 't' else shown.name[:90].strip() if shown.role == 'link' else ''
+            if words:
+                checked += 1
+                found = extract_snapshot(snapshot, Extract(fields=['text'], terms=[words]))
+                assert not {'missing_term_indexes', 'omitted_term_indexes'} & set(found), (name, shown.id, words, found)
+    page = rendered(chromium['passage'])
+    assert all(label in page for label in ('link "$50"', 'link "$30 $25"', 'link "C++"')) and checked > 100
+
+
 def test_chromium_a_web_component_does_not_switch_off_the_check_for_hidden_words(chromium):
     result = chromium['component']
     nodes = {n['text'].split()[0]: n for n in result['raw']['nodes'] if n['id'][0] == 't' and n['tag'] == 'p'}
