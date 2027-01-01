@@ -33,6 +33,10 @@ without stopping the action; it is counted in `network.background_posts_dropped`
 own sentence. A commit-shaped address or host (cart, checkout, order, pay, reservation, booking), typing, keys, selects and
 submits, and every session that is signed in, connected or has had a handoff stay `commit` decisions.
 
+Belljar never saves a file. When a click or the page itself starts a download, the container cancels it and the result has
+`cancelled_downloads` (how many since the last time it was said) and a fixed `cancelled_downloads_hint`. The action itself still
+counts as done. `network.downloads_cancelled` is the total for the session. An image from before this counter gives no hint.
+
 ## Tools and actions
 
 - `browse_open(url)` starts this server's one session (wall and idle limits [below](#limits)) and returns a full snapshot.
@@ -68,7 +72,7 @@ Every result carries a `status`:
 |---|---|
 | `ok` | all actions ran |
 | `action_failed` | an action failed (`error_kind` such as `stale_ref`, `ref_changed`, `obscured`, `timeout`, `field_forbidden`, `error_page`); the rest are `skipped` |
-| `needs_user_decision` | a guard stopped the batch and the user must decide: `payment`, `commit`, `unverified_control`, `login`, `otp`, `consent`, `external_navigation`, `account_action`, `captcha`, `sso` (a step-up decision carries `step_up: true`). Stop and ask the user. |
+| `needs_user_decision` | a guard stopped the batch and the user must decide: `payment`, `commit`, `unverified_control`, `login`, `otp`, `consent`, `external_navigation`, `account_action`, `captcha`, `sso` (a step-up decision carries `step_up: true`). Stop and ask the user. After `commit` there is nothing to approve: the request was not sent, Belljar cannot send it later, and the user finishes that step on the site. `captcha` is for a page that is a CAPTCHA wall. A CAPTCHA box inside a longer page does not stop the batch and has no handoff: the user finishes that step on the site. |
 | `blocked` | refused (for example a CAPTCHA page when handoff is off: `reason: "captcha"`) |
 | `budget_exhausted` | a hard budget ended the session |
 | `session_expired`, `session_not_found`, `session_busy` | session lifecycle. `session_busy` may carry a fixed `hint` ([two sessions](#two-sessions-on-one-machine)) |
@@ -228,7 +232,7 @@ The container executes; the host decides, one action at a time, against the snap
   ask the user. Open shadow roots are scanned (not entered) for one fact: a payment field in there makes the page a payment
   page, and a scan that hits its bound (300,000 elements) fails closed as if it had found one. **Closed** shadow roots are not
   scanned at all ([R-S16](security-model.md#session-mode)).
-- **CAPTCHA.** A CAPTCHA page returns `blocked` with `reason: "captcha"`. There is no solver. With
+- **CAPTCHA.** A page that is a CAPTCHA wall returns `blocked` with `reason: "captcha"`. A CAPTCHA box inside a longer page does not. There is no solver. With
   `handoff` in `BELLJAR_LOGIN` it is a `needs_user_decision` `captcha` and the user solves it in a live view.
 
 ## Login and secrets
@@ -513,7 +517,7 @@ call before any action. Inspect the refreshed list before retrying. An explicit 
 When a catalog version matches, compact replies omit routine traffic and timing counters. Failures, warnings,
 remaining budgets and action outcomes stay visible. Omit the version to request telemetry again.
 
-Use `fields: ["results"]` alone to select rows from the lists covered by `page.read_results` in document order.
+Use `fields: ["results"]` alone to select rows from the lists covered by `page.read_results`. Both return the same rows in the same order: lists that look like results first, then menus, filters and link strips. Lists of one kind keep the order of the page. The order is judged from the shape of the rows, so check that the first rows are what you wanted.
 The same filter, limit and offset apply. A literal filter can distinguish flights from other repeated items.
 If no results tool is available, the response sets `results_unavailable`. Choose another field or request the
 ordinary view in that case. For any extraction, `include_links` adds the first visible link matching each

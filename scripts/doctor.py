@@ -49,8 +49,11 @@ def check_node() -> CheckResult:
         return CheckResult("node", "fail", "node not found on PATH", "Install Node.js (24 recommended) and ensure `node` is on PATH.")
     try:
         out = subprocess.run([node, "--version"], capture_output=True, text=True, timeout=5, check=True)
-        return CheckResult("node", "ok", f"{out.stdout.strip()} ({node})")
-    except (OSError, subprocess.SubprocessError):
+        version = out.stdout.strip()
+        if int(version.lstrip("v").split(".")[0]) < 20:
+            return CheckResult("node", "fail", f"{version} ({node}) is older than 20", "Install Node.js 20 or newer (24 recommended).")
+        return CheckResult("node", "ok", f"{version} ({node})")
+    except (OSError, ValueError, subprocess.SubprocessError):
         return CheckResult("node", "fail", f"node failed at {node}", "Reinstall Node.js or fix PATH.")
 
 
@@ -106,8 +109,12 @@ def check_docker(root: Path = ROOT) -> list[CheckResult]:
     if not image_file.exists():
         results.append(CheckResult("sandbox_image", "fail", "state/online-image.txt missing", "Run `sh scripts/setup-render.sh && sh scripts/setup-online.sh`."))
         return results
-    image = image_file.read_text(encoding="utf-8").strip()
-    inspect = subprocess.run([docker, "image", "inspect", image, "--format", "{{.Id}}"], capture_output=True, text=True, timeout=8, check=False)
+    try:
+        image = image_file.read_text(encoding="utf-8").strip()
+        inspect = subprocess.run([docker, "image", "inspect", image, "--format", "{{.Id}}"], capture_output=True, text=True, timeout=8, check=False)
+    except (OSError, ValueError, subprocess.SubprocessError):   # a damaged file, or a Docker that does not answer
+        results.append(CheckResult("sandbox_image", "fail", "The pinned image could not be checked", "Run `sh scripts/setup-online.sh`."))
+        return results
     if inspect.returncode != 0 or inspect.stdout.strip() != image:
         results.append(CheckResult("sandbox_image", "fail", f"Pinned image {image[:19]}... not present locally", "Run `sh scripts/setup-online.sh`."))
     else:
@@ -199,23 +206,32 @@ def build_mcp_config(
 
 
 def run_checks(root: Path = ROOT, *, reader: bool = False) -> list[CheckResult]:
+    node = check_node()
+    # The reader works without Node.js. Only its script inspection is off, and with it the two parts that serve it.
+    inspection = not reader or node.status == "ok"
+    # Not --prepare-only: the client entry holds the PATH, and it was written without the folder of this Node.js.
+    again = "belljar setup --profile reader --client <your client> again with the same options and restart the client."
+    if not inspection:
+        node = replace(node, status="warn", detail=f"{node.detail}. Script inspection is off, reading works",
+                       hint=f"Optional: install Node.js 20 or newer, then run {again}")
     results = [
         check_settings(),
         check_python(),
-        check_node(),
+        node,
         check_psl(root),
-        check_retire_feed(root),
+        *([check_retire_feed(root)] if inspection else []),
         *([] if reader else [*check_docker(root), check_searxng()]),
         check_secret_dir(),
     ]
     if runtime.INSTALLED:
-        if not (runtime.WORK / "node_modules/acorn/package.json").is_file():
-            results.append(CheckResult("helpers", "fail", "JS helpers missing", "Run belljar setup."))
+        if inspection and not (runtime.WORK / "node_modules/acorn/package.json").is_file():
+            results.append(CheckResult("helpers", "warn" if reader else "fail", "JS helpers missing", "Run belljar setup."))
         for index, check in enumerate(results):
             if check.name in {"retire_feed","sandbox_image","searxng"} and check.hint:
                 results[index] = replace(check, hint="Run belljar setup" + (" --search" if check.name == "searxng" else ""))
     if reader:
-        results = [replace(check, hint="Run belljar setup --profile reader --prepare-only")
+        helpers = any(check.name == "helpers" for check in results)
+        results = [replace(check, hint=f"Run {again}" if helpers else "Run belljar setup --profile reader --prepare-only")
                    if check.hint and check.name in {"helpers", "retire_feed"} else check for check in results]
     return results
 

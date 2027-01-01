@@ -18,9 +18,21 @@ Belljar blocks requests to private network addresses.
 | Find relevant pages | `web_search` uses an optional local SearXNG instance. |
 | Compare results after applying filters | `browse_open` starts a session, `browse_act` clicks or fills in fields, and `browse_close` ends it. |
 
+## Start reading with one command
+
+To read public pages without running their JavaScript, you need only [uv](https://docs.astral.sh/uv/) 0.12.3 or newer. No Docker, Node.js or setup. For Claude Code:
+
+```sh
+claude mcp add belljar -s user -e BELLJAR_READER=1 -- uvx --managed-python belljar-web==1.6.2
+```
+
+In another client, add a server with the command `uvx`, the arguments `--managed-python belljar-web==1.6.2` and the environment variable `BELLJAR_READER=1`. The first start downloads Python and the packages. If your client gives up waiting, connect again.
+
+For pages that need JavaScript, and for clicking and filtering, set up the browser below. Remove this entry first with `claude mcp remove belljar -s user` (in another client, delete it). Otherwise your agent has two Belljar servers and can keep choosing the one without a browser.
+
 ## Quick start
 
-You need macOS or Linux, [uv](https://docs.astral.sh/uv/) and Node.js with npm (24 recommended, 20 or newer required). Belljar's browser runs in Docker, so **start Docker first**. No Docker? [Use Reader](#read-without-docker), which reads pages without running their JavaScript.
+You need macOS or Linux, [uv](https://docs.astral.sh/uv/) 0.12.3 or newer (update with `uv self update`, or `brew upgrade uv` with Homebrew) and Node.js with npm (24 recommended, 20 or newer required). Belljar's browser runs in Docker, so **start Docker first**. No Docker? [Use Reader](#read-without-docker), which reads pages without running their JavaScript.
 
 **1. Install** with uv or npm, not both.
 
@@ -32,7 +44,7 @@ uv tool install --python '>=3.13.15,<3.14' belljar-web==1.6.2
 npm install -g belljar-web@1.6.2
 ```
 
-**2. Connect your client.** Close it first. Replace `codex` with `claude` (Claude Code), `claude-desktop`, `cursor`, `vscode` or `antigravity` as needed. The first run downloads the browser image.
+**2. Connect your client.** Close it first. Replace `codex` with `claude` (Claude Code), `claude-desktop`, `cursor`, `vscode` or `antigravity` as needed. The first run downloads the browser image, about 1.3 GB.
 
 ```sh
 belljar setup --client codex
@@ -40,9 +52,9 @@ belljar setup --client codex
 
 **3. Try it.** Restart your client and send this prompt.
 
-> Use Belljar to read https://example.com/ and give me the heading and source URL.
+> Use Belljar to read https://docs.python.org/3/tutorial/ and give me the main heading and source URL.
 
-Expect **Example Domain** and the link.
+Expect **The Python Tutorial** and the link.
 
 **If something fails**, run `belljar doctor`. A `searxng` warning is normal because search is optional. If setup stops at `docker pull`, check that Docker is running and online, then run setup again.
 
@@ -50,6 +62,7 @@ Expect **Example Domain** and the link.
 
 - **Some sites refuse automated browsers.** Belljar reports the refusal. It does not solve CAPTCHAs for you.
 - **Completing a CAPTCHA yourself may not be enough.** The site can still refuse the browser afterwards.
+- **Your own app is off limits.** Belljar refuses localhost, private network addresses and custom ports. Use another browser tool for a dev server.
 - **Signing in is off by default and experimental.** [Human handoff](https://github.com/vaknir/belljar-web/blob/main/docs/human-handoff.md) has not been verified with real Google sign-ins or CAPTCHA providers. Start with public pages.
 
 See the [installation guide](https://github.com/vaknir/belljar-web/blob/main/docs/install.md) for other formats, updates and removal, and the [1.6.2 release](https://github.com/vaknir/belljar-web/releases/tag/v1.6.2) for checksums.
@@ -89,7 +102,7 @@ For a longer test, try “Read the Python tutorial at https://docs.python.org/3/
 | `optimized` (default) | Basic plus interactive sessions, compact replies, layout-aware snapshots, site tools, adaptive waits and direct same-site navigation. |
 | `advanced` | Optimized with optional sign-in and human handoff. Each requires explicit opt-in. |
 
-Upgrading from an earlier release? After upgrading, rerun `belljar install codex --profile optimized` for your client and restart it to enable same-site navigation. Existing client settings stay unchanged until you reconfigure them.
+To upgrade, run `belljar update` (add `--reader` for a Reader-only installation) and restart your client. It prepares the browser of the new version and keeps your client settings. If you upgraded with uv or npm instead, run `belljar setup --client codex` with the same profile and options as before. Without them it switches to Optimized.
 
 If the tool is missing, run `belljar status --json` and check the client entry. Run `belljar doctor` for the browser or `belljar doctor --reader` for Reader.
 

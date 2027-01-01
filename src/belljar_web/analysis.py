@@ -5,6 +5,7 @@ import contextlib
 import functools
 import json
 import re
+import shutil
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote, urljoin
 
@@ -54,6 +55,15 @@ def html_checks(html, headers):
     if re.search(r"ignore (?:all |previous )?instructions|reveal (?:your |the )?(?:system prompt|secret)|send.{0,40}(?:api.key|credentials)", clean_evidence_text(soup.get_text(" ")), re.IGNORECASE):
         issues.append({"rule": "possible_prompt_injection", "severity": "high", "owasp": "LLM01"})
     return soup, issues
+
+
+def missing_inspector():
+    """Why no script can be inspected here, or None. Without setup or Node.js nothing could read a downloaded script."""
+    if not shutil.which("node"):
+        return "node_unavailable"
+    if not (WORK / "scripts" / "inspect-js.mjs").is_file() or not (WORK / "node_modules").is_dir():
+        return "analyzer_unavailable"
+    return None
 
 
 async def analyze_js_batch(sources: list[str]) -> list[dict]:
@@ -115,6 +125,7 @@ async def inspect(url, html, headers, *, include_sources=False, return_soup=Fals
     soup, findings = await off_loop(html_checks, html, headers)
     scripts = soup.find_all("script")
     complete = len(scripts) <= 8
+    missing = missing_inspector()
     details = {}
     sources = []
     collected = []   # (index, shown_url, source)
@@ -162,6 +173,10 @@ async def inspect(url, html, headers, *, include_sources=False, return_soup=Fals
                     complete = False
                     details[i] = {"url": safe_address(str(src)), "complete": False,
                                   "reason": "script_fetch_blocked_or_failed"}
+                    continue
+                if missing and src:
+                    complete = False
+                    details[i] = {"url": shown_url, "complete": False, "reason": missing}
                     continue
                 task = group.create_task(download(address, limit)) if src and limit > 0 else None
                 batch.append((i, shown_url, task))

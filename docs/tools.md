@@ -56,7 +56,7 @@ Reader is static only. Optimized and Advanced default to isolated Chromium. In t
 | Parameter | Meaning |
 |---|---|
 | `url` | a public URL. With `render=true` it must be **HTTPS**, with no credentials in it and no non-443 port |
-| `render` | `true` (default): isolated browser, JavaScript runs. `false`: static HTTP(S) fetch from Python, no JavaScript, passive HTML and script screening (the host requests the page's scripts to screen them). It applies no CSS, so much more [hidden text](security-model.md#known-gaps-measured-by-the-offline-evaluation) comes through |
+| `render` | `true` (default): isolated browser, JavaScript runs. `false`: static HTTP(S) fetch from Python, no JavaScript, passive HTML and script screening (where the inspection helpers are set up, the host requests the page's scripts to screen them). It applies no CSS, so much more [hidden text](security-model.md#known-gaps-measured-by-the-offline-evaluation) comes through |
 
 Result for `status: "ok"` (abridged):
 
@@ -80,9 +80,19 @@ Result for `status: "ok"` (abridged):
 ```
 
 Other statuses: `blocked` (private or non-HTTPS destination, or a site that requires verification: CAPTCHA, "checking your
-browser"), `unavailable` (no readable content after the bounded wait, sandbox failure, or the image is not built), and HTTP
+browser"), `unavailable` (no readable content, a certificate that could not be verified, or a sandbox failure), and HTTP
 outcomes `authentication_required`, `forbidden`, `not_found`, `rate_limited`, `temporary_error`, `http_error` (with
 `http_status`, `attempts`, `retryable`, `retry_after_seconds`). A failure is not evidence that the content does not exist.
+
+Some failures carry a fixed `hint` with the next step. An address that is refused as written (localhost, a private address, a
+custom port) always gets the same reason and hint. An address refused after a DNS lookup or a redirect has no such hint and can
+give a more specific reason. A static read of a page without any readable text is `unavailable`, not an empty `ok`, and the hint says that the page
+probably needs JavaScript.
+
+If no browser was ever set up for the installed version, `fetch` and `research` read static HTML instead. The result then has
+`rendering: "static"` and a `notice` that page scripts did not run and how to add the browser. A default `fetch` always has it there,
+`research` only when the page would have needed the browser. Any other browser problem, such as
+an outdated image or Docker not running, stays a failure.
 
 ### `web_search(query: str, limit: int = 5)`
 

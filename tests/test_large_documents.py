@@ -40,7 +40,7 @@ def test_a_large_server_rendered_page_reads_whole_when_the_operator_allows_it(li
     code = '''
 import asyncio, json
 from belljar_web import network, server
-async def fetch(url, types, max_bytes, charge, prefix):
+async def fetch(url, types, max_bytes, charge, prefix, https_only):
     page = "<main><p>first</p><script type='application/json'>" + "x" * 2_400_000 + "</script><p>last listing</p></main>"
     class Stream:
         async def iter_chunked(self, size):

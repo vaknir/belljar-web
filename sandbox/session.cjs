@@ -218,7 +218,7 @@ const MAX_REPORTED_SOCKET_HOSTS = 16;
 
 function newNetwork() {
   return {navigation_attempts: 0, requests: 0, blocked_requests: 0, failed_requests: 0,
-    api_responses: 0, api_failures: 0, blocked_methods: 0, page_errors: 0, redirect_hops: 0, stale_state_changes: 0, background_posts_dropped: 0,
+    api_responses: 0, api_failures: 0, blocked_methods: 0, page_errors: 0, redirect_hops: 0, stale_state_changes: 0, background_posts_dropped: 0, downloads_cancelled: 0,
     blocked_redirects: 0,
     wait_limit_reached: false, readable_wait_limit_reached: false};
 }
@@ -387,6 +387,16 @@ class Session {
       : {block: false};
   }
 
+  // No file is ever saved (acceptDownloads is off, the container is discarded). Counted, because a click on a file link looks
+  // like it worked otherwise: the host tells the agent (network.downloads_cancelled, a total for the session). A download of a
+  // new window that never showed a page is reported on its opener, so each one is counted once.
+  watchDownloads(page) {
+    page.on('download', download => {
+      this.network.downloads_cancelled++;
+      download.cancel().catch(() => {});
+    });
+  }
+
   // Chromium forgets that the page was told it is online whenever a DevTools session on the page detaches
   // (net_guard.cjs stateOnline): whoever detaches one calls this afterwards. Resolves false when it cannot be said.
   restateOnline() {
@@ -473,6 +483,7 @@ class Session {
     this.sayOnline = await netGuard.stateOnline(context, page);
     context.on('page', popup => {
       if (popup === page) return;
+      this.watchDownloads(popup);  // also a popup held for the user in a handoff
       // During a handoff with an approved identity provider one popup may be HELD and relayed to the viewer.
       if (this.handoff && this.handoff.wantsPopup()) {
         netGuard.stateOnline(context, popup).catch(() => {});  // the sign-in window the user works in reads "online" too
@@ -484,7 +495,7 @@ class Session {
     page.on('dialog', dialog => dialog.dismiss().catch(() => {}));
     // Uploads stay forbidden: an invisible native file chooser would strand the user (H0 8.4).
     if (this.handoffEnabled) page.on('filechooser', chooser => chooser.setFiles([]).catch(() => {}));
-    page.on('download', download => download.cancel().catch(() => {}));
+    this.watchDownloads(page);
     page.on('pageerror', () => network.page_errors++);
     page.on('requestfailed', request => {
       network.failed_requests++;

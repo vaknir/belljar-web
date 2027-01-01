@@ -5,7 +5,7 @@
 Belljar is a local MCP server for reading, searching and interacting with public websites.
 Your agent uses a disposable browser separate from your personal browser. [Watch the demo](https://belljar.dev/#demo).
 
-Belljar runs locally on macOS and Linux. Install [uv](https://docs.astral.sh/uv/) and Node.js with npm (24 recommended, 20 or newer required). Install and start Docker for Chromium profiles only. The Python host talks to the isolated Chromium container over standard input and output. No Docker socket goes into the browser.
+Belljar runs locally on macOS and Linux, not on Windows. Install [uv](https://docs.astral.sh/uv/) 0.12.3 or newer and Node.js with npm (24 recommended, 20 or newer required). An older uv cannot download the required Python. Update it with `uv self update`, or `brew upgrade uv` with Homebrew. Install and start Docker for Chromium profiles only. Their browser image is a download of about 1.3 GB. The Python host talks to the isolated Chromium container over standard input and output. No Docker socket goes into the browser.
 
 ## Choose one distribution
 
@@ -34,7 +34,9 @@ Run setup without sudo. Replace `codex` with your client. Use `--prepare-only` t
 
 ## Static Reader without Docker
 
-Install the Python or npm package above. Instead of the standard setup and doctor commands, run the following. Close your client before setup and restart it afterwards.
+The shortest way is to let your client start Reader through uv, with no installation or setup. See [one command](https://github.com/vaknir/belljar-web#start-reading-with-one-command). Without setup, Reader does not inspect page scripts.
+
+To install it instead, use the Python or npm package above. In 1.6.2 and earlier this also needs Node.js. Later versions do not need it. Without Node.js 20 or newer and npm, they read pages but do not inspect scripts. Instead of the standard setup and doctor commands, run the following. Close your client before setup and restart it afterwards.
 
 ```sh
 belljar setup --profile reader --client codex --dry-run
@@ -44,7 +46,7 @@ belljar doctor --reader
 
 For Reader-only upgrades use `belljar update --reader`. Use `belljar rollback --reader` to verify and activate the previous installation offline. The target needs Reader support and prepared helpers. If any client requires Chromium, use normal updates and rollback with Docker.
 
-Reader exposes static `research`, `fetch` and the optional search interface. Reader setup does not start a search engine. Page JavaScript, interactive sessions and sign-in are unavailable. A `may_need_javascript` hint means a static read may be insufficient. Its absence cannot guarantee completeness. To switch to Chromium, start Docker and run setup again with the optimized profile. Review the proposed client entry before using `--replace`.
+Reader exposes static `research`, `fetch` and the optional search interface. Reader setup does not start a search engine. Page JavaScript, interactive sessions and sign-in are unavailable. A `may_need_javascript` hint means a static read may be insufficient. Its absence cannot guarantee completeness. To switch to Chromium, start Docker and run setup again with the optimized profile. If you added Reader with the one command, remove that entry first with `claude mcp remove belljar -s user` (in another client, delete it). Review the proposed client entry before using `--replace`.
 
 ## Clients and profiles
 
