@@ -191,7 +191,7 @@ class SecretScrubber:
 
 
 # (frame_host is a hostname the payment-context rule reads: never rewritten.)
-_TEXT_FIELDS = ("name", "desc", "text", "label", "value")
+_TEXT_FIELDS = ("name", "desc", "text", "passage", "label", "value")
 _URL_FIELDS = ("href", "form_action")
 
 

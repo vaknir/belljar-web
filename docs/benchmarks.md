@@ -20,7 +20,21 @@ Read the completion gaps on those pages in the 1.4 and 1.5 studies as a result o
 The [1.4 preview and 1.5.0 studies](https://belljar.dev/benchmarks/) had two more problems:
 
 - **Most tools were switched off.** Agents could use 5 of Playwright MCP's 25 tools, 13 of agent-browser's 36 and 4 of Belljar's 9. `browser_find` and `browser_evaluate`, the Playwright MCP tools that return part of a page, were off. In 22 of 80 Claude Code runs with the other tools, at least one reply was so long that Claude Code saved it to a file the agent could not open, and we counted it in full. So their reply tokens can be higher than what the agent read. All three tools finished the same task in 35 cases. Belljar sent the shortest replies in 31 of them and used the fewest total tokens in 19.
-- **A missing date went unnoticed.** Belljar's replies never showed the day the first crew reached the space station, because it cuts long paragraphs at 300 characters without saying so. The scoring accepted month and year.
+- **A missing date went unnoticed.** Belljar's replies never showed the day the first crew reached the space station, because it cut long paragraphs at 300 characters without saying so. This is fixed in the version after 1.6.2. The scoring accepted month and year.
+
+## Total tokens, with every Playwright MCP tool on
+
+Short replies do not always mean fewer tokens overall. The agent reads the whole conversation again at each step, so the tool list and every extra step count too. On 1 January 2027, Claude Sonnet 5.6 (low effort) answered questions on 16 public pages with three setups on one Mac. Each ran in a fresh Claude Code session, all three at the same moment, three to five times per page. All tools of each server were on. Playwright MCP 0.0.87 ran headless.
+
+| Setup | Total tokens | Steps | Time | Cost | Facts right |
+|---|---:|---:|---:|---:|---:|
+| Belljar 1.6.2 with the first-run fixes | 3.02M | 83 | 263s | $1.29 | 330 of 336 |
+| Belljar with whole paragraphs and shorter replies | 2.04M | 63 | 206s | $0.92 | 336 of 336 |
+| Playwright MCP 0.0.87 | 2.31M | 72 | 172s | $0.98 | 336 of 336 |
+
+Tokens, steps, time and cost are the sums of each page's median. Total tokens include what the client reads again from its cache. One of the 60 runs with the old Belljar stopped early. It counts as it ended.
+
+So the old version used 30% more tokens than Playwright MCP, and the new one 12% fewer. Playwright MCP was faster overall. It also used fewer tokens on a table with a search box (Belljar +40%), a film list that opens on a click (+25%) and a book catalogue over several pages (+50%). This is one model on one Mac, and we chose the pages. Ten of them were also used while we made the changes. The other six were new.
 
 ## Agent-selected tools in the 1.3 preview
 
@@ -208,7 +222,8 @@ separate from the live comparisons above. See [result paging](site-tools.md#read
 ## Local session measurements
 
 On the 38-flight Chromium fixture, one open followed by three five-row reads at offsets 10, 15 and 20 produced
-the following totals. Each compact call acknowledged the preceding catalog version.
+the following totals. Each compact call acknowledged the preceding catalog version. This was measured before replies after the
+first one became shorter.
 
 | View | Open | Three reads | Total returned tokens |
 |---|---:|---:|---:|

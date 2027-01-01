@@ -12,7 +12,8 @@
 //          order at its own centre, and marks the nodes inside it (`ov`);
 //       3. finds repeated cards (>= 3 sibling elements with the same structural skeleton and similar width) and marks
 //          each node with its card (`cg: [group, item]`);
-//       4. marks interactive nodes the layout shows are invisible (`lh`).
+//       4. marks interactive nodes the layout shows are invisible (`lh`);
+//       5. takes back a paragraph's `passage` (reading only) when it says words the layout shows nowhere.
 //   Interactive nodes are only ever MARKED, never dropped: the host's payment and login guards must keep seeing every
 //   control and frame. Modal focus, card folding and row text are drawn by the host renderer (snapshot.py) from these
 //   marks.
@@ -71,13 +72,17 @@ function indexDocument(dom, docIndex = 0) {
   const isElement = i => type[i] === 1 && !pseudo.has(i);
   const children = Array.from({length: n}, () => []);
   for (let i = 0; i < n; i++) if (parent[i] >= 0 && parent[i] < n) children[parent[i]].push(i);
+  // Chromium lists no shadow root. It marks the nodes that stand in one, and their host is the first node above them that does not.
+  const inShadow = new Set(doc.nodes.shadowRootType?.index || []);
+  const isHost = i => !inShadow.has(i) && children[i].some(c => inShadow.has(c));
   // The layout object of each node, and the layout objects of its direct text children.
   const layout = doc.layout || {};
   const layoutOf = new Map();
   (layout.nodeIndex || []).forEach((nodeIdx, l) => layoutOf.set(nodeIdx, l));
-  // <body>: the element child of <html> that v2 walks from.
+  // <body>: the element child of the document's <html> that v2 walks from. A script can put another pair of them elsewhere.
   let body = -1;
-  for (let i = 0; i < n && body < 0; i++) if (tagOf(i) === 'body' && tagOf(parent[i]) === 'html') body = i;
+  for (let i = 0; i < n && body < 0; i++)
+    if (tagOf(i) === 'body' && tagOf(parent[i]) === 'html' && type[parent[parent[i]]] === 9) body = i;
   // Element-child paths from <body>, exactly as snapshot_v2.cjs counts them (element children only: no text, comment,
   // pseudo-element or shadow-root node). Shadow content is under a shadow root, so it gets no path. A SHADOW HOST is a join
   // barrier: Blink lists its children in composed order (shadow content first, light children under their <slot>), so
@@ -89,7 +94,7 @@ function indexDocument(dom, docIndex = 0) {
     const stack = [body];
     while (stack.length) {
       const at = stack.pop();
-      if (children[at].some(c => type[c] === 11)) {barriers.add(path[at]); continue;}
+      if (isHost(at)) {barriers.add(path[at]); continue;}
       let k = 0;
       for (const child of children[at]) {
         if (!isElement(child)) continue;
@@ -105,7 +110,7 @@ function indexDocument(dom, docIndex = 0) {
   const style = (l, name) => (l === undefined ? '' : str(((layout.styles || [])[l] || [])[S[name]]));
   const paint = l => (l === undefined ? -1 : (layout.paintOrders || [])[l] ?? -1);
   const textOpacity = l => (layout.textColorOpacities || [])[l];
-  return {n, parent, type, backend, children, attrs, tagOf, valueOf, isElement, layoutOf, path, pathOf, body, barriers,
+  return {n, parent, type, backend, children, isHost, attrs, tagOf, valueOf, isElement, layoutOf, path, pathOf, body, barriers,
     bounds, style, paint, textOpacity, layoutCount: (layout.nodeIndex || []).length, layout,
     contentWidth: doc.contentWidth, contentHeight: doc.contentHeight};
 }
@@ -190,6 +195,13 @@ function textBoxes(D, i, depth = 0, out = []) {
   return out;
 }
 
+// Why a laid-out text box cannot be read, or null. `owner` is the element that holds the text.
+function textBoxHidden(D, owner, l) {
+  const box = D.bounds(l), opacity = D.textOpacity(l);
+  if (!box || box[2] <= 1 || box[3] <= 1) return 'zero_area';
+  return Number.isFinite(opacity) && opacity < 0.05 ? 'transparent' : boxHidden(D, owner, box);
+}
+
 // A v2 text node (an element with its own text): hidden only on POSITIVE evidence, i.e. every non-blank text box it shows
 // is laid out and unreadable (empty, transparent, off the document, clipped). No laid-out text box at all is "unknown":
 // kept (v2's own checks already removed what is not rendered).
@@ -198,14 +210,36 @@ function textHidden(D, i) {
   if (!boxes.length) return null;
   let reason = null;
   for (const {owner, l} of boxes) {
-    const box = D.bounds(l);
-    const opacity = D.textOpacity(l);
-    const why = !box || box[2] <= 1 || box[3] <= 1 ? 'zero_area'
-      : (Number.isFinite(opacity) && opacity < 0.05) ? 'transparent' : boxHidden(D, owner, box);
+    const why = textBoxHidden(D, owner, l);
     if (!why) return null;  // one readable box is enough
     reason = reason || why;
   }
   return reason;
+}
+
+// Does a passage hold words that the layout shows nowhere? `trace` says which text nodes v2 took them from (snapshot_v2.cjs passageText),
+// and exactly those are judged. One that is not where v2 found it counts as hidden.
+function wordsHidden(D, i, trace) {
+  if (typeof trace !== 'string') return true;
+  const enter = at => {
+    const kids = D.children[at];
+    // Below a shadow host Blink lists the children in another order: nothing there can be looked up.
+    return {at, shadow: D.isHost(at), elements: kids.filter(D.isElement), texts: kids.filter(c => D.type[c] === 3 && D.valueOf(c).trim())};
+  };
+  const stack = [enter(i)];
+  for (const [, move, n] of trace.matchAll(/([>t<])(\d*)/g)) {
+    if (move === '<') {stack.pop(); continue;}
+    const here = stack.at(-1), c = (move === 't' ? here.texts : here.elements)[n];
+    if (c === undefined || here.shadow) return true;
+    if (move === '>') {stack.push(enter(c)); continue;}
+    const l = D.layoutOf.get(c), box = D.bounds(l), own = D.layoutOf.get(here.at), outer = D.bounds(own);
+    if (l === undefined || textBoxHidden(D, here.at, l)) return true;
+    // The element can clip its own words (a text-indent in a small icon link).
+    const [ox, oy = ox] = D.style(own, 'overflow').split(/\s+/);
+    const clips = value => outer && (value === 'hidden' || value === 'clip');
+    if (clips(ox) && !overlaps(box, outer, 'x') || clips(oy) && !overlaps(box, outer, 'y')) return true;
+  }
+  return false;
 }
 
 // An interactive v2 node: only strong evidence marks it (an inline element can have a zero-area box of its own while its
@@ -581,12 +615,13 @@ function findGroups(D, nodePaths) {
 // Joining and annotating
 // ---------------------------------------------------------------------------------------------
 
-// Mutates `snapshot` (a v2 snapshot) and returns its `layout`. `paths`: Map(ref -> path) from collectSnapshot.
-function annotate(snapshot, paths, dom, ax, {redact = value => value, framePaths = new Map(), markerPaths = new Map()} = {}) {
+// Mutates `snapshot` (a v2 snapshot) and returns its `layout`. `paths`: Map(ref -> path) from collectSnapshot, `passagePaths`: Map(ref
+// -> where the words of its passage stand).
+function annotate(snapshot, paths, dom, ax, {redact = value => value, framePaths = new Map(), markerPaths = new Map(),
+  passagePaths = new Map()} = {}) {
   const D = indexDocument(dom, 0);
   if (D.body < 0) throw new Degraded('no_body');
-  const joined = [];
-  let mismatched = 0;
+  const joined = [], lost = new Set();
   snapshot.nodes.forEach((node, index) => {
     if (node.frame !== 0 || node.frame_host) return;
     const path = paths.get(node.id);
@@ -594,10 +629,10 @@ function annotate(snapshot, paths, dom, ax, {redact = value => value, framePaths
     // Below a shadow host the two trees are ordered differently: not joinable, and not drift either.
     for (const barrier of D.barriers) if (barrier === '' || path.startsWith(barrier + '.')) return;
     const i = D.pathOf.get(path);
-    if (i === undefined || D.tagOf(i) !== node.tag) {mismatched++; return;}
+    if (i === undefined || D.tagOf(i) !== node.tag) {lost.add(index); return;}
     joined.push({index, path, i});
   });
-  if (joined.length + mismatched > 0 && mismatched / (joined.length + mismatched) > MAX_DRIFT) throw new Degraded('drift');
+  if (joined.length + lost.size > 0 && lost.size / (joined.length + lost.size) > MAX_DRIFT) throw new Degraded('drift');
   // 1. Hidden text out, hidden controls marked.
   const drop = new Set();
   for (const {index, i} of joined) {
@@ -695,6 +730,11 @@ function annotate(snapshot, paths, dom, ax, {redact = value => value, framePaths
       if (Number.isInteger(group)) node.page_group = group;
     }
   }
+  // 4. A passage that holds hidden words goes, and so does one whose element is not where the layout has it. The plain text stays.
+  snapshot.nodes.forEach((node, index) => {
+    if (node.passage && (lost.has(index) || domOfIndex.has(index) && wordsHidden(D, domOfIndex.get(index), passagePaths.get(node.id))))
+      v2.dropPassage(node);
+  });
   if (drop.size) snapshot.nodes = snapshot.nodes.filter((_, index) => !drop.has(index));
   return {engine: 'v3', overlay: overlayOut, groups: groupsOut, pruned: drop.size, degraded: null};
 }
@@ -729,8 +769,8 @@ async function capture(cdp, ms = CAPTURE_MS) {
 // GlassView: the semantic (v3) snapshot, what the agent sees through the glass.
 // Drop-in for hooks.snapshot when the session asked for v3. `opts` are collectSnapshot's (sameSite, secrets).
 async function collectGlassView(page, session, opts = {}) {
-  const paths = new Map(), framePaths = new Map(), markerPaths = new Map();
-  const snapshot = await v2.collectSnapshot(page, {...opts, paths, framePaths, markerPaths});
+  const paths = new Map(), framePaths = new Map(), markerPaths = new Map(), passagePaths = new Map();
+  const snapshot = await v2.collectSnapshot(page, {...opts, paths, framePaths, markerPaths, passagePaths});
   try {
     // A node-clipped table can still be annotated within the same CDP limits.
     // Never extend the captured node set or clear its truncation flags.
@@ -746,7 +786,7 @@ async function collectGlassView(page, session, opts = {}) {
     if (!counters || !Number.isFinite(counters.nodes) || counters.nodes > MAX_DOM_COUNTER_NODES) throw new Degraded('size');
     const [dom, ax] = await capture(cdp, opts.captureMs ?? CAPTURE_MS);
     const redact = opts.secrets ? v2.makeRedactor(opts.secrets) : (value => value);
-    snapshot.layout = annotate(snapshot, paths, dom, ax, {redact, framePaths, markerPaths});
+    snapshot.layout = annotate(snapshot, paths, dom, ax, {redact, framePaths, markerPaths, passagePaths});
   } catch (error) {
     // Undo whatever annotate() had marked on the nodes before it threw: the v2 snapshot stands as it was.
     for (const node of snapshot.nodes) {delete node.lh; delete node.ov; delete node.cg; delete node.cell; delete node.page_group;}

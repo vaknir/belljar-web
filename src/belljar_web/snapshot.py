@@ -63,6 +63,8 @@ MAX_ROWS = 20           # rows shown per folded list
 ROW_TEXT_CHARS = 300    # the text of one row
 NAME_CHARS = 500        # a node's name as it is stored: the container's cap (snapshot_v2.cjs NAME_CHARS)
 NAME_RENDER_CHARS = 200  # ... and as an ordinary line shows it
+TEXT_CHARS = 300        # a text node's text as it is stored: the container's cap (snapshot_v2.cjs MAX_TEXT)
+PASSAGE_CHARS = 6000    # ... and the whole paragraph behind it (MAX_PASSAGE)
 ROW_NAME_CHARS = 80     # the name of one control inside a folded row
 ROW_LEAD_CHARS = 280    # ... except the row's FIRST control, which usually describes the whole row (a flight: price, airline, both times,
                         # duration, layover); cut at a word, never inside one
@@ -158,6 +160,13 @@ class Node:
     label_control: dict | None = None   # a <label>'s control, as facts (a click on the label clicks it)
     label_unresolved: bool = False
     own_text: str = ""      # what the element says besides its accessible name (visible text, title, shadow-root text): the host judges the union
+    # For reading only, never for a guard, a delta or a ref (the container: snapshot_v2.cjs passageText). `text` is cut at TEXT_CHARS
+    # and leaves out the words of links, which are nodes of their own.
+    text_cut: bool = False
+    passage: str = ""       # the whole paragraph with those words in place, only where it differs from `text`
+    passage_cut: bool = False
+    within: str | None = None       # the id of the text node whose passage holds this node's words
+    title_level: int | None = None  # a link that is all the words of a heading: that heading's level
     field_text: str = ""    # the words of a read-only input or a `div role=textbox|searchbox|combobox|spinbutton`
     box: tuple[int, int, int, int] | None = None
     frame_host: str | None = None
@@ -502,6 +511,12 @@ def _parse_node(raw: object, frames: tuple[Frame, ...], base_url: str, layout: L
     if form is not None:
         form = f"f{frame}:{_int(form, 'node.form', 1, 2**31)}"
     frame_host = _str(raw, "frame_host", 253, "") or None
+    within = raw.get("within")
+    if within is not None and not (isinstance(within, str) and within[:1] == "t" and _ID.match(within)):
+        _fail("node.within: expected t<n>")
+    title_level = raw.get("title_level")
+    if title_level is not None:
+        title_level = _int(title_level, "node.title_level", 1, 6)
     if kind == "e":
         if not tag or not role:
             _fail("interactive node needs tag and role")
@@ -536,7 +551,10 @@ def _parse_node(raw: object, frames: tuple[Frame, ...], base_url: str, layout: L
         _fail("node.cls_state: expected list")
     return Node(
         id=node_id, frame=frame, depth=depth, tag=tag, role=role,
-        name=_str(raw, "name", NAME_CHARS), desc=_str(raw, "desc", 150), text=_str(raw, "text", 300),
+        name=_str(raw, "name", NAME_CHARS), desc=_str(raw, "desc", 150), text=_str(raw, "text", TEXT_CHARS),
+        text_cut=kind == "t" and bool(_opt_bool(raw, "text_cut")), passage=_str(raw, "passage", PASSAGE_CHARS) if kind == "t" else "",
+        passage_cut=kind == "t" and bool(_opt_bool(raw, "passage_cut")), within=within,
+        title_level=title_level if kind == "e" and role == "link" else None,
         value=None if value is None else clean_text(value, 200), filled=filled, state=_state(raw.get("state")), href=href, href_kind=href_kind,
         href_cut=len(raw.get("href") or "") >= HREF_STORED_CHARS,
         icons=_icons(raw.get("icons")),
@@ -790,6 +808,24 @@ def _unfold_sections(nodes: list[Node]) -> list[Node]:
 # Rendering
 # ---------------------------------------------------------------------------------------------
 
+CUT = "…"   # ends a text the snapshot does not hold or show whole
+
+
+def whole_text(node: Node) -> Node:
+    """A copy whose text is the whole passage. The id stays, so a ref means what it meant."""
+    return replace(node, text=node.passage, text_cut=node.passage_cut, passage="") if node.passage else node
+
+
+def reading_nodes(nodes: Iterable[Node], *, links: bool = True, cells: bool = False) -> list[Node]:
+    """Copies for reading, in the same order: a text node says its whole passage, and a text node whose words stand in another one's
+    passage is not repeated. ``links=False`` leaves out such links too, unless their name says more than the page shows. ``cells=True``
+    is for a table: words that stand in another column, or in a row that has no column itself, are kept in their own cell."""
+    nodes = list(nodes)
+    whole = {(n.id, cells and n.cell): n.passage.casefold() for n in nodes if n.passage}
+    return [whole_text(n) for n in nodes if (holder := whole.get((n.within, cells and n.cell))) is None
+            or (n.kind == "e" and (links or n.name.casefold() not in holder))]
+
+
 def _cut(text: str, limit: int) -> str:
     """``text`` in at most ``limit`` characters, cut at a word (never inside one, unless the last word is very long), marked with an
     ellipsis."""
@@ -856,7 +892,7 @@ def render_node(node: Node, *, page_url: str = "", indent: bool = True, href: bo
         if node.frame_host is not None:
             body = f"[frame host={escape_text(node.frame_host)}]"
         else:
-            body = escape_text(node.text)
+            body = escape_text(node.text) + (CUT if node.text_cut else "")
             if node.role == "heading":
                 level = dict(node.state).get("level")
                 body = f"heading({level}) {body}" if level else f"heading {body}"

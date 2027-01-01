@@ -13,7 +13,8 @@ listed in `available_site_tools`. Each entry carries `name`, `description`, `mod
 `input_schema` (strict JSON Schema with `additionalProperties: false`) and `labels_from_page: true`.
 
 With [compact responses](session-mode.md#compact-responses-and-targeted-reads), send the latest `catalog_version`
-back to reuse both lists. Without the compact setting, keep the list for this session when a response says `available_site_tools_unchanged: true`. A new list replaces it.
+back to reuse both lists. After the first reply, tools you already received unchanged come as `site_tool_names`, and
+`browse_extract` with `catalog_version="refresh"` returns all definitions again. Without the compact setting, keep the list for this session when a response says `available_site_tools_unchanged: true`. A new list replaces it.
 If a snapshot has neither field, no synthesized tool applies. If you missed a response, set `snapshot="full"` on your
 next `browse_act` to get the current list again. The server still checks each call against the current page.
 
@@ -82,7 +83,8 @@ result lists. It only chooses a tool's name and description; it never widens wha
 
 `browse_site_tool` builds the tools again from the host's latest snapshot. The named tool must be exactly the one the
 last result advertised (same schema, same refs): otherwise the answer is `site_tool_stale` with the refreshed list, and
-nothing is sent. The arguments are checked against the schema (unknown names, wrong types, values outside an enum,
+nothing is sent. With compact replies, a tool that changes the page also runs only after a reply has shown its current definition:
+otherwise the answer is `site_tool_stale` with `reason: "schema_not_shown"` and the definitions. The arguments are checked against the schema (unknown names, wrong types, values outside an enum,
 control characters: `invalid_request`), compiled to `fill_controls` / `click` actions and handed to `browse_act`'s own
 code path. Every guard, decision, budget and seal applies as if the agent had sent those actions itself; the result has
 the shape of a `browse_act` result plus `site_tool`.

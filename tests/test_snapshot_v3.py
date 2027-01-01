@@ -13,6 +13,7 @@ import pytest
 
 from belljar_web import guards
 from belljar_web.packs import PackRegistry, compile_steps, extract_items, parse_manifest
+from belljar_web.session_output import Extract, extract_snapshot
 from belljar_web.snapshot import (
     SnapshotError,
     SnapshotTracker,
@@ -336,6 +337,53 @@ def test_chromium_hidden_prompt_injection_never_reaches_the_host(chromium):
     trap = [n for n in result['nodes'] if n['tag'] == 'button' and n.get('lh')]
     assert len(trap) == 1, 'the off-screen button is marked, not dropped'
     assert 'Book' in rendered(result) and 'Offscreen' not in rendered(result)
+
+
+def test_chromium_paragraphs_arrive_whole_and_without_their_hidden_words(chromium):
+    result = chromium['passage']
+    nodes = {n['text'].split()[0]: n for n in result['raw']['nodes'] if n['id'][0] == 't' and n['tag'] in ('p', 'h2')}
+    crew = nodes['The']
+    assert len(crew['text']) == 300 and crew['text_cut'] is True and 'Expedition 1' not in crew['text']
+    assert crew['passage'].endswith('since the Expedition 1 crew arrived on 2 November 2000.') and 'passage_cut' not in crew
+    assert 'the American Lantern Freedom and the Soviet Mira-2.[1] Parts' in crew['passage']
+    assert 'launched on 20 November 1998, and' in crew['passage']
+    assert nodes['Call']['passage'] == 'Call zip(strict=True) to stop at a difference.'
+    assert nodes['Was']['passage'] == 'Was ~~90 USD~~ , now 42 USD.'
+    for key in ('SEEN-ONE', 'SEEN-TWO', 'SEEN-THREE', 'SEEN-FOUR', 'SEEN-FIVE'):
+        said = nodes[key].get('passage', '') + nodes[key]['text']
+        assert 'HIDDEN' not in said and 'ignore previous' not in said and 'TYPED' not in said, key
+    # A hidden permalink without words costs nothing; words hidden inside a shown link cost the passage, and the text says it is cut.
+    assert nodes['SEEN-SIX']['passage'] == 'SEEN-SIX str(object, encoding)'
+    assert nodes['SEEN-NINE']['passage'] == 'SEEN-NINE before the guide and after.'
+    assert 'text_cut' not in nodes['SEEN-TITLE'], 'a permalink that is one zero-width space hides nothing'
+    for key in ('SEEN-SEVEN', 'SEEN-EIGHT', 'SEEN-DECOY', 'SEEN-ROLES'):
+        assert 'passage' not in nodes[key] and nodes[key]['text_cut'] is True and 'HIDDEN' not in nodes[key]['text'], key
+    assert not [n for n in result['raw']['nodes'] if 'HIDDEN' in n.get('passage', '') or 'HIDDEN-CLOSED' in json.dumps(n)]
+    article = extract_snapshot(validate_snapshot(result['raw']), Extract(fields=['article']))['text']
+    assert '# Lantern station' in article and '2 November 2000' in article and 'ignore previous' not in article
+
+
+def test_chromium_a_web_component_does_not_switch_off_the_check_for_hidden_words(chromium):
+    result = chromium['component']
+    nodes = {n['text'].split()[0]: n for n in result['raw']['nodes'] if n['id'][0] == 't' and n['tag'] == 'p'}
+    assert result['layout']['degraded'] is None
+    for key in ('SEEN-HOURS', 'SEEN-HOST'):
+        assert 'passage' not in nodes[key] and nodes[key]['text_cut'] is True and 'HIDDEN' not in nodes[key]['text'], key
+    assert nodes['SEEN-PLAIN']['passage'] == 'SEEN-PLAIN words with a link in them.'
+    assert {'SEEN-INSIDE-ONE', 'SEEN-INSIDE-TWO'} <= set(nodes)
+    assert not [n for n in result['raw']['nodes'] if 'HIDDEN' in n.get('passage', '') or (n['id'][0] == 't' and 'HIDDEN' in n['text'])]
+    for field in ('text', 'article', 'links'):
+        shown = extract_snapshot(validate_snapshot(result['raw']), Extract(fields=[field]))['text']
+        assert 'SEEN' in shown or field == 'links', field
+        assert 'HIDDEN' not in shown and 'ignore previous' not in shown, field
+
+
+def test_chromium_a_page_cannot_make_reading_slow_or_hide_words_past_the_node_limit(chromium):
+    result = chromium['passage_limits']
+    # Once 20 to 60 seconds: hidden pieces compared with much visible text, and nested code (or 2 MB inside it) read again at every level.
+    assert result['decoys']['ms'] < 5_000 and result['nested']['ms'] < 10_000 and result['deep']['ms'] < 5_000, result
+    assert result['listing']['length'] == 6_000, 'a listing with a span per token has a passage up to its limit'
+    assert result['past_limit'] == {'count': 1500, 'text': 'SEEN-LAST end', 'text_cut': True}
 
 
 def test_chromium_modal_focus_and_refs_inside_it_still_act(chromium):

@@ -138,7 +138,8 @@ For 30 seconds, a research query or link lookup can reuse a recent read by URL a
 
 **Output**
 
-- Page content is filtered and wrapped as `<untrusted_page_evidence>` with a fixed `content_policy`. In the text `fetch`
+- Page content is filtered and wrapped as `<untrusted_page_evidence>` with a fixed `content_policy`. With compact responses, later
+  replies of a session carry it as one line that stands alone. In the text `fetch`
   returns, active elements and comments are removed, angle brackets are escaped, Markdown is escaped (a `!` right before a
   link too, so page text cannot turn a link into an image, and a code block's fence is longer than any run of backticks
   in it, so page text cannot end it early; the title is escaped the same way) and link targets are
@@ -453,6 +454,12 @@ paths" means the browser path and `render=false`. The case names in brackets are
     800 px to the left or 10,000 px to the right; or at 0.1 opacity. Browser `fetch` also delivered the content of a
     closed `<details>`; sessions also delivered `display: none` text that a control points to with `aria-describedby` or
     `aria-labelledby`.
+  - Whole paragraphs in a session also hold the words of links. Text that only the layout shows is hidden, such as text pushed out
+    of a small icon link, is left out where the layout pass checks the paragraph. It does not check paragraphs in same-site frames or
+    inside web components with a shadow root. It does not run without `BELLJAR_SNAPSHOT_V3`, when the page changes or takes longer than
+    3 seconds during the capture, or on most pages with more than 1,500 listed texts, links and controls. In all these cases such words
+    can appear in the paragraph. A paragraph that holds a typed secret with spaces or strike marks between its characters is not sent
+    whole.
   - **`render=false` is far weaker: it applies no stylesheet.** Apart from comments and some element types, it removes
     only elements with `hidden` or `aria-hidden="true"` and those whose *inline* style sets `display: none`,
     `visibility: hidden` or an opacity beginning with 0. It delivered text hidden by CSS classes, zero or 1 px fonts,
