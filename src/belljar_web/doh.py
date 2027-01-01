@@ -1,6 +1,7 @@
 """Opt-in DNS over HTTPS. Only the host process speaks to the pinned resolver."""
 
 import asyncio
+import os
 import re
 import ssl
 import sys
@@ -86,11 +87,17 @@ async def _query(session, target, host, kind):
         return _decode(query, bytes(wire))
 
 
+def _system_ca_directory():
+    """Does httpcore2 trust a CA directory (Debian)? OpenSSL reads it only during a handshake, so its certificates are not counted."""
+    path = ssl.get_default_verify_paths().openssl_capath
+    return os.path.isdir(path) and any(re.fullmatch(r"[0-9a-fA-F]{8}\.\d", name) for name in os.listdir(path))
+
+
 def new_pool():
     # On macOS httpcore2 asks the system keychain. Elsewhere it looks for the system's CA bundles itself, so certifi is only for a
     # computer where that finds none. Never a shared context: each client sets its own ALPN on it.
     context = None if sys.platform == "darwin" else certifi_context()
-    if context and httpcore2.default_ssl_context().cert_store_stats()["x509_ca"]:
+    if context and (httpcore2.default_ssl_context().cert_store_stats()["x509_ca"] or _system_ca_directory()):
         context = None
     return httpcore2.AsyncConnectionPool(
         ssl_context=context,

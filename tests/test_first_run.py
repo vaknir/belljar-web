@@ -264,7 +264,7 @@ def no_default_trust(monkeypatch):
     real = ssl.create_default_context
     for name in ('SSL_CERT_FILE', 'SSL_CERT_DIR'):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(ssl, 'get_default_verify_paths', lambda: SimpleNamespace(cafile=None, capath=None))
+    monkeypatch.setattr(ssl, 'get_default_verify_paths', lambda: SimpleNamespace(cafile=None, capath=None, openssl_capath='/none'))
     monkeypatch.setattr(ssl, 'create_default_context',
                         lambda cafile=None: real(cafile=cafile) if cafile else ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT))
     network._page_tls.cache_clear()
@@ -335,6 +335,17 @@ async def test_dns_keeps_the_system_bundle_that_its_own_client_finds(no_default_
     monkeypatch.setattr(sys, 'platform', 'linux')
     monkeypatch.setattr(doh.httpcore2, 'default_ssl_context', lambda: system)
     assert doh.new_pool()._ssl_context is None
+
+
+@pytest.mark.parametrize("entry,kept", [("5ed36f99.0", True), ("ca-bundle.crt", False)])
+def test_dns_keeps_the_system_directory_when_the_variable_is_empty(no_default_trust, monkeypatch, tmp_path, entry, kept):
+    """SSL_CERT_DIR="" from a client's settings: httpcore2 still reads Debian's directory, whose certificates no count shows in advance."""
+    (tmp_path / entry).touch()
+    monkeypatch.setenv('SSL_CERT_DIR', '')
+    monkeypatch.setattr(sys, 'platform', 'linux')
+    monkeypatch.setattr(ssl, 'get_default_verify_paths', lambda: ssl.DefaultVerifyPaths(None, None, 'SSL_CERT_FILE', '/none', 'SSL_CERT_DIR', str(tmp_path)))
+    monkeypatch.setattr(doh.httpcore2, 'default_ssl_context', lambda: ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT))
+    assert (doh.new_pool()._ssl_context is None) == kept
 
 
 def refused_certificate():
