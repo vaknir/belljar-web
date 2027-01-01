@@ -458,7 +458,9 @@ paths" means the browser path and `render=false`. The case names in brackets are
     of a small icon link, is left out where the layout pass checks the paragraph. It does not check paragraphs in same-site frames or
     inside web components with a shadow root. It does not run without `BELLJAR_SNAPSHOT_V3`, when the page changes or takes longer than
     3 seconds during the capture, or on most pages with more than 1,500 listed texts, links and controls. In all these cases such words
-    can appear in the paragraph. A paragraph that holds a typed secret with spaces or strike marks between its characters is not sent
+    can appear in the paragraph. A text of which only a part shows comes whole, such as one that a fixed height or a line limit cuts
+    off. Words hidden by `clip-path`, a mask, `contain: paint`, `clip: rect(1px, 1px, 1px, 1px)` or the back of a turned element are
+    not recognised as hidden. A paragraph that holds a typed secret with spaces or strike marks between its characters is not sent
     whole.
   - **`render=false` is far weaker: it applies no stylesheet.** Apart from comments and some element types, it removes
     only elements with `hidden` or `aria-hidden="true"` and those whose *inline* style sets `display: none`,

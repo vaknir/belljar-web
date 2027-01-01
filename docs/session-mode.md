@@ -515,6 +515,8 @@ To read only matching content on open or after a batch, supply an optional `extr
 - Words hidden inside a link can appear in a paragraph where the layout pass does not check it: in same-site frames, inside web
   components with a shadow root, without `BELLJAR_SNAPSHOT_V3`, when the page changes or takes too long during the capture, and on most
   pages with more than 1,500 listed texts, links and controls.
+- A text of which only a part shows comes whole, such as a teaser that a fixed height or a line limit cuts off.
+- A search also finds the words as the ordinary view shows them, without the words of the links between them.
 - With `terms`, `contains`, `any_of` or `query`, a paragraph longer than 1,500 characters is shown around the words you searched for.
   With many `terms` the parts are shorter. Up to three places are shown per term. A short label
   such as “Orbital period” comes with the text and links next to it. `omitted_term_indexes` names terms that are on the page and not in

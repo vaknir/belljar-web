@@ -30,13 +30,13 @@ Short replies do not always mean fewer tokens overall. The agent reads the whole
 |---|---:|---:|---:|---:|
 | 1.6.2 with the first-run fixes | 3 to 5 | 3.02M | 2.31M | +30% |
 | Whole paragraphs and shorter replies, first build | 3 to 5 | 2.04M | 2.31M | -12% |
-| The same, final code | 3 | 2.23M | 2.33M | **-4%** |
+| The same, after a first round of fixes | 3 | 2.23M | 2.33M | **-4%** |
 
-The first two rows come from the same rounds. Each total is the sum of every page's median and includes what the client reads again from its cache.
+The first two rows come from the same rounds. Each total is the sum of every page's median and includes what the client reads again from its cache. More fixes, to dialogs, tables and searches, came after the last row and were not measured again.
 
-With the final code the two are close. In those rounds:
+With the later build the two are close. In those rounds:
 
-- Belljar needed 68 steps and Playwright MCP 73. The cost was the same, at $0.98 and $0.96.
+- Belljar needed 68 steps and Playwright MCP 73. The cost was about the same, at $0.98 and $0.96.
 - **Playwright MCP was faster**, at 179s against 222s.
 - Each had one run that ended before the agent wrote its answer. All other answers were right.
 - Belljar used fewer tokens on 12 pages, mostly documents and plain lists.

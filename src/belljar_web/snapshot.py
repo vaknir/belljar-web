@@ -816,14 +816,19 @@ def whole_text(node: Node) -> Node:
     return replace(node, text=node.passage, text_cut=node.passage_cut, passage="") if node.passage else node
 
 
+def bare_words(text: str) -> str:
+    """Words as they compare with the same words elsewhere, whatever stands between them: spaces, or the marks of struck-out text."""
+    return re.sub(r"[\s~]+", "", text.casefold())
+
+
 def reading_nodes(nodes: Iterable[Node], *, links: bool = True, cells: bool = False) -> list[Node]:
     """Copies for reading, in the same order: a text node says its whole passage, and a text node whose words stand in another one's
     passage is not repeated. ``links=False`` leaves out such links too, unless their name says more than the page shows. ``cells=True``
     is for a table: words that stand in another column, or in a row that has no column itself, are kept in their own cell."""
     nodes = list(nodes)
-    whole = {(n.id, cells and n.cell): n.passage.casefold() for n in nodes if n.passage}
+    whole = {(n.id, cells and n.cell): bare_words(n.passage) for n in nodes if n.passage}
     return [whole_text(n) for n in nodes if (holder := whole.get((n.within, cells and n.cell))) is None
-            or (n.kind == "e" and (links or n.name.casefold() not in holder))]
+            or (n.kind == "e" and (links or bare_words(n.name) not in holder))]
 
 
 def _cut(text: str, limit: int) -> str:

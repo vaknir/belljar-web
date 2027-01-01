@@ -28,6 +28,7 @@ from .snapshot import (
     _icon_groups,
     _is_heading,
     _wrap,
+    bare_words,
     escape_text,
     full_row,
     reading_nodes,
@@ -217,7 +218,7 @@ def _deleted(text):
     collector writes them (" ~~old~~ "). Any other ~~ is the page's own, as in "10:00~~18:00". In a passage that was cut the last
     mark can be missing."""
     parts, opened = [], None
-    for mark in re.finditer("~~", text):
+    for mark in re.finditer("~{2,}", text):   # "~~$ 3,000~~~": the page's own sign stands beside the mark
         start, stop = mark.span()
         before, after = text[start - 1:start] if start else " ", text[stop:stop + 1] or " "
         if before.isspace() and not after.isspace():
@@ -250,13 +251,16 @@ def _window(text, start, stop, deleted):
     return opening + text[start:stop].strip() + closing
 
 
-def _excerpt(text, needles, room):
+def _excerpt(text, needles, room, short=""):
     """The parts of a passage longer than ``room`` around the words searched for, in order, with the cut mark wherever something is
-    left out. ``needles`` are casefolded."""
+    left out. ``needles`` are casefolded. One that only stands in ``short``, the text of the ordinary view, is shown by the beginning."""
     if len(text) <= room:
         return text
     folded, origin = _folded(text)
-    spots = sorted({origin[at] for needle in needles if needle and (at := folded.find(needle)) >= 0}) or [0]
+    spots = {origin[at] for needle in needles if needle and (at := folded.find(needle)) >= 0}
+    if not spots or any(needle in short and needle not in folded for needle in needles):
+        spots.add(0)
+    spots = sorted(spots)
     room = max(room, EXCERPT_WORD * len(spots))
     if len(text) <= room:
         return text
@@ -290,13 +294,16 @@ def _short_record(line, room):
 
 
 _LEAD = re.compile(r"(?:(?:\[t\d+\]|#{1,6}) )?")   # what a line says before its words: a ref, or the level of a heading
-_ANCHOR = re.compile(r"\s*(?:[#¶§🔗]|\[edit\])\s*$", re.IGNORECASE)
+_REF = re.compile(r'(?:\[|\{"ref":")(t\d+)\b')   # of a text line, or of its record
+_EDIT = re.compile(r"\s*\[\s*(?:edit)?\s*\]\s*$", re.IGNORECASE)   # "[ ]" where "edit" is a link and only the own text is read
+_ANCHOR = re.compile(r"^\s*[#¶§🔗]\s*|\s*(?:[#¶§🔗]|\bpermalink)\s*$", re.IGNORECASE)
 
 
 def _headed(nodes, heading):
-    """The nodes from the heading that says exactly this, or None. A heading can be a link, hold one, or end in its own anchor sign.
-    One that only says it without its links, code or sign ("Python" of "Python 2.7", "C" of "C#") counts where no other one does."""
-    wanted, best, first = _spaces(heading.casefold()), 3, None
+    """The nodes from the heading that says exactly this, or None. A heading can be a link or hold one. An edit link, or a link that is
+    only an anchor sign, is not part of what it says. One that says it without other links or code ("Python" of "Python 2.7"), or
+    without a sign of its own ("C" of "C#"), counts where no other one does."""
+    wanted, best, first = _spaces(heading.casefold()), 2, None
     for i, node in enumerate(nodes):
         if _is_heading(node):
             shown, plain = node.passage or node.text, node.text
@@ -305,8 +312,9 @@ def _headed(nodes, heading):
         else:
             continue
         shown, plain = _spaces(shown.casefold()), _spaces(plain.casefold())
-        bare = _ANCHOR.sub("", shown)
-        rank = (0 if shown == wanted else 1 if plain == bare == wanted else 2 if wanted in (plain, bare, _ANCHOR.sub("", plain)) else 3)
+        words, own = _EDIT.sub("", shown), _EDIT.sub("", plain)
+        bare = _ANCHOR.sub("", words)
+        rank = 0 if wanted in (shown, words) or own == bare == wanted else 1 if wanted in (plain, own, bare, _ANCHOR.sub("", own)) else 2
         if rank < best:
             best, first = rank, i
         if not rank:
@@ -334,15 +342,19 @@ def _cell_piece(node):
 def _said_by_row(nodes):
     """The refs in a column whose words also stand in the text of their row. Cells that are spans have no column: their words, and those
     of the links in them, are the row's own."""
-    rows = {n.id: _spaces(n.text.casefold()) for n in nodes if n.kind == "t" and n.card is not None and n.cell is None}
-    return frozenset(n.id for n in nodes if n.cell is not None and n.within in rows and _spaces(n.name.casefold()) in rows[n.within])
+    rows = {n.id: bare_words(n.text) for n in nodes if n.kind == "t" and n.card is not None and n.cell is None}
+    return frozenset(n.id for n in nodes if n.cell is not None and n.within in rows and bare_words(n.name) in rows[n.within])
 
 
 def _table_rows(snapshot, visible, *, table_groups=frozenset(), header_map=None, wanted_columns=(), match=None, said=frozenset()):
     header_map = header_map or {}
     wanted = [c.casefold() for c in wanted_columns]
+    columns = {}   # how many the table shows, for a row whose last cells are empty
+    for n in visible:
+        if n.card is not None and n.cell is not None:
+            columns[n.frame, n.card[0]] = max(columns.get((n.frame, n.card[0]), 0), n.cell + 1)
     # Never infer rows across frame, layout group or card boundaries.
-    for (_, card), group_nodes in groupby(visible, key=lambda n: (n.frame, n.card)):
+    for (frame, card), group_nodes in groupby(visible, key=lambda n: (n.frame, n.card)):
         if card is None:
             continue
         nodes = list(group_nodes)
@@ -381,8 +393,9 @@ def _table_rows(snapshot, visible, *, table_groups=frozenset(), header_map=None,
                     if picked:
                         indices = picked
                 parts = [by_col.get(i, ()) for i in indices]
-                if unindexed and not wanted:
-                    parts.append(unindexed)   # words without a column stand after the last one, never under a header
+                if unindexed and not wanted:   # words without a column stand after the last one, never under a header
+                    parts += [()] * (columns[frame, group_id] - len(parts))
+                    parts.append(unindexed)
                 if not any(parts):
                     continue
                 line = " | ".join(" · ".join(cell) for cell in parts)
@@ -408,6 +421,20 @@ def _table_rows(snapshot, visible, *, table_groups=frozenset(), header_map=None,
                 yield line
 
 
+def _article_line(node):
+    """What an article says for one node: a heading with its level, or a paragraph. None for anything else."""
+    if not (node.kind == "t" or node.title_level) or node.frame_host is not None or node.sensitive:
+        return None
+    raw = (node.name if node.title_level else node.text).strip()
+    if not raw:
+        return None
+    text = escape_text(raw) + (CUT if node.text_cut else "")
+    if not (_is_heading(node) or node.title_level):
+        return text
+    level = node.title_level or dict(node.state).get("level")
+    return f"{'#' * (level if type(level) is int and 1 <= level <= 6 else 2)} {text}"
+
+
 def _article_lines(visible, *, skip_to_h1=True):
     """Clean read-only prose and headings, skipping top nav chrome before the first H1."""
     nodes = visible
@@ -420,19 +447,8 @@ def _article_lines(visible, *, skip_to_h1=True):
             nodes = nodes[h1:]
     prev = None
     for node in nodes:
-        if not (node.kind == "t" or node.title_level) or node.frame_host is not None or node.sensitive:
-            continue
-        raw = (node.name if node.title_level else node.text).strip()
-        if not raw:
-            continue
-        text = escape_text(raw) + (CUT if node.text_cut else "")
-        if _is_heading(node) or node.title_level:
-            level = node.title_level or dict(node.state).get("level")
-            hashes = "#" * (level if type(level) is int and 1 <= level <= 6 else 2)
-            line = f"{hashes} {text}"
-        else:
-            line = text
-        if line == prev:
+        line = _article_line(node)
+        if line is None or line == prev:
             continue
         prev = line
         yield line
@@ -507,6 +523,8 @@ def extract_snapshot(snapshot: Snapshot, query: Extract, *, groups: tuple[int, .
     if "results" in fields and not groups:
         meta["results_unavailable"] = True
     visible = view_nodes(snapshot)
+    # The ordinary view shows a paragraph without the words of its links. What an agent read there is found, too.
+    short_texts = {n.id: _spaces(n.text.casefold()) for n in visible if n.passage}
     if not query.refs and (unreadable := unreadable_rows(visible, snapshot.url)):
         meta["unreadable_rows"] = unreadable
         meta["hint"] = (f"Found {unreadable} rows or list items whose contents could not be read. This is not an empty page. "
@@ -519,7 +537,8 @@ def extract_snapshot(snapshot: Snapshot, query: Extract, *, groups: tuple[int, .
         if card_parts:
             nodes = [_card_view(n) for n in nodes]
         needles = [_spaces(term.casefold()) for term in query.terms]
-        found = [[i for i, label in enumerate(labels) if needle in label][:FINDS] for needle in needles]
+        shorts = [short_texts.get(n.id, "") for n in nodes]
+        found = [[i for i, label in enumerate(labels) if needle in label or needle in shorts[i]][:FINDS] for needle in needles]
         positions = [at[0] if at else None for at in found]
         hits = list(dict.fromkeys(at[0] for at in found if at))
         again = list(dict.fromkeys(i for at in found for i in at[1:]))
@@ -536,8 +555,12 @@ def extract_snapshot(snapshot: Snapshot, query: Extract, *, groups: tuple[int, .
             node = _without_value(nodes[i])
             words = labels[i]
             if node.kind == "t":
-                node = replace(node, text=_excerpt(node.text, needles, share) if i in wanted else _cut_at(node.text, NEAR_CHARS))
-                words = _folded(node.text)[0]
+                whole = node.text + (CUT if node.text_cut else "")
+                part = _excerpt(whole, needles, share, shorts[i]) if i in wanted else _cut_at(whole, NEAR_CHARS)
+                node = replace(node, text=part, text_cut=False)
+                words = _folded(part)[0]
+                if i in wanted and not part.startswith(CUT):
+                    words += f"\n{shorts[i]}"
             line = render_node(node, indent=False, href=False, name_chars=None)
             if len(indexes) >= query.limit or len(line) + 1 > remaining:
                 meta["truncated"] = True
@@ -653,13 +676,18 @@ def extract_snapshot(snapshot: Snapshot, query: Extract, *, groups: tuple[int, .
     filtered = bool(needle or terms)
     if not filtered and not fields.intersection({"article", "table"}):
         skipped = query.offset
+    by_line = {_article_line(n): short_texts[n.id] for n in visible if n.id in short_texts} if filtered and "article" in fields else {}
     limit = ARTICLE_LINES if "article" in fields and "limit" not in query.model_fields_set else query.limit
     needles = [_spaces(word) for word in (needle, *terms) if word]
     for line in _matches(snapshot, visible, fields, groups, query, skip=skipped, mark_lists=card_parts and not filtered,
                          table_groups=table_groups, header_map=header_map,
                          table_filter=matches_filter if filtered and table else None, said=said):
-        if filtered and not table and not matches_filter(line):
-            continue
+        short = ""
+        if filtered and not table:
+            ref = _REF.match(line)
+            short = by_line.get(line, "") if "article" in fields else short_texts.get(ref[1], "") if ref else ""
+            if not matches_filter(line, short):
+                continue
         if skipped < query.offset:
             skipped += 1
             continue
@@ -668,7 +696,7 @@ def extract_snapshot(snapshot: Snapshot, query: Extract, *, groups: tuple[int, .
         if filtered and words_only and not query.refs and len(line) > EXCERPT_CHARS:
             lead = _LEAD.match(line).group()
             end = marks.get(lead[1:-2], "")   # {state: sold-out} after the words is not one of them
-            line = lead + _excerpt(line[len(lead):len(line) - len(end)], needles, EXCERPT_CHARS) + end
+            line = lead + _excerpt(line[len(lead):len(line) - len(end)], needles, EXCERPT_CHARS, short) + end
         if not lines:
             while links and len(line) + 1 > remaining:   # what was asked for comes before the extra links
                 remaining += len(links.pop()) + 1

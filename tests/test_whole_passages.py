@@ -261,6 +261,15 @@ def test_from_heading_prefers_a_whole_heading_to_a_part_of_an_earlier_one():
     assert lines(read(page, fields=['article'], from_heading='Python 2.7', limit=2)) == ['## Python 2.7', 'Support ended in 2020.']
 
 
+@pytest.mark.parametrize('shown', ['Support #', 'Support¶', '# Support', 'Support Permalink', 'Support [edit]', 'Support [ edit ]'])
+def test_from_heading_does_not_skip_a_heading_for_the_link_beside_its_name(shown):
+    """Documentation puts such a link in every heading. The ordinary view shows both headings with the same words."""
+    kept = 'Support [ ]' if '[ edit' in shown else 'Support'
+    page = validate_snapshot(snap([para('t1', shown, kept=kept, role='heading', state={'level': 2}), text('t2', 'Write to the crew.'),
+                                   heading('t3', 'Support', 4), text('t4', 'Status page')]))
+    assert lines(read(page, fields=['article'], from_heading='Support')) == [f'## {shown}', 'Write to the crew.', '#### Support', 'Status page']
+
+
 def test_a_table_cell_says_its_sentence_once():
     row = {'cg': [0, 0], 'tag': 'td'}
     raw = {**snap([{**para('t1', 'Opened by the Lantern crew', kept='Opened by the crew'), **row, 'cell': 0},
@@ -315,6 +324,19 @@ def test_a_cell_is_never_left_out_because_its_words_stand_inside_another_word():
                 ['City', 'Before', 'Now'])
     assert lines(read(page, fields=['table']))[1:] == [' |  | $50 | Lisbon $500', ' |  | $48 | Madrid $480', ' |  | $42 | Porto $420']
     assert lines(read(page, fields=['table'], columns=['Now'])) == ['Now', '$50', '$48', '$42']
+
+
+def test_words_without_a_column_never_stand_where_an_empty_cell_is():
+    """role=cell for two of three items, no header row reported, and no score for the third player."""
+    page = grid([[{**text(f't{k}0', f'Player {k}'), 'cell': 0}, *([] if k == 3 else [{**text(f't{k}1', f'4{k}'), 'cell': 1}]), text(f't{k}2', f'{k}0 games')]
+                 for k in range(1, 5)], [])
+    assert lines(read(page, fields=['table'])) == ['Player 1 | 41 | 10 games', 'Player 2 | 42 | 20 games', 'Player 3 |  | 30 games', 'Player 4 | 44 | 40 games']
+
+
+def test_a_link_with_a_struck_price_is_not_repeated_after_its_sentence():
+    page = grid([[{**para(f't{k}0', f'From ~~$ 7{k}0~~ $ 5{k}0 per night', kept='From per night'), 'cell': 1},
+                  {**link(f'e{k}1', f'$ 7{k}0 $ 5{k}0', f't{k}0'), 'cell': 1}, {**text(f't{k}2', f'Hotel {k}'), 'cell': 0}] for k in range(1, 4)], ['Hotel', 'Price'])
+    assert lines(read(page, fields=['table']))[1:] == [f'Hotel {k} | From ~~$ 7{k}0~~ $ 5{k}0 per night' for k in range(1, 4)]
 
 
 def test_a_row_is_shown_once_when_its_link_has_a_label_in_other_letters():
@@ -386,11 +408,37 @@ def test_an_excerpt_never_begins_or_ends_inside_a_mark(shift):
     assert '新' not in body or body.index('~~', 2) < body.index('新')
 
 
-def test_deleted_text_that_the_paragraph_was_cut_in_stays_marked():
+@pytest.mark.parametrize('query', [{'contains': 'fee is 50'}, {'terms': ['fee is 50']}])
+def test_deleted_text_that_the_paragraph_was_cut_in_stays_marked(query):
     """The closing mark stood in the part that the snapshot does not hold."""
     page = validate_snapshot(snap([{**para('t1', f'Section 4. ~~{HOURS}The entry fee is 50 euros. {HOURS}'), 'passage_cut': True}]))
+    line, = lines(read(page, fields=['text'], **query))
+    assert line.startswith('[t1] … ~~') and line.endswith('~~ …')
+
+
+def test_a_tilde_of_the_page_beside_a_mark_does_not_hide_it():
+    page = validate_snapshot(snap([para('t1', f'Lamps. ~~{HOURS}The fee is 50 euros. {HOURS}From $ 3,000~~~ Lamps are free now. {HOURS}')]))
     line, = lines(read(page, fields=['text'], contains='fee is 50'))
     assert line.startswith('[t1] … ~~') and line.endswith('~~ …')
+    line, = lines(read(page, fields=['text'], contains='free now'))
+    assert line.startswith('[t1] … ~~') and 'From $ 3,000~~~ Lamps are free now.' in line
+
+
+def test_words_read_in_the_ordinary_view_are_found_although_a_link_stands_between_them():
+    """That view shows "Breakfast costs per person." and the link on a line of its own."""
+    page = validate_snapshot(snap([
+        para('t1', 'Breakfast costs $ 20 per person.', kept='Breakfast costs per person.'), link('e2', '$ 20', 't1'),
+        para('t3', f'The lantern was built in 1891 by the board. {HOURS}{HOURS}The tower is closed.',
+             kept=f'The was built in by the board. {HOURS}'[:TEXT_CHARS]), link('e4', 'lantern', 't3'), link('e5', '1891', 't3')]))
+    for phrase, ident, whole in (('breakfast costs per person', 't1', 'Breakfast costs $ 20 per person.'), ('was built in by', 't3', 'The lantern was built in 1891 by the board.')):
+        for query in ({'contains': phrase}, {'any_of': [phrase]}, {'terms': [phrase]}, {'contains': phrase, 'records': True}):
+            out = read(page, fields=['text'], **query)
+            assert ident in lines(out)[0] and whole in lines(out)[0], (query, out)
+            assert not {'missing_term_indexes', 'omitted_term_indexes'} & set(out)
+        assert whole in lines(read(page, fields=['article'], contains=phrase))[0]
+    both = read(page, fields=['text'], terms=['tower is closed', 'was built in by', 'costs $ 20', 'never said'])
+    assert both['rows'] == 2 and both['missing_term_indexes'] == [3] and 'omitted_term_indexes' not in both
+    assert 'built in 1891' in lines(both)[1] and 'tower is closed' in lines(both)[1]
 
 
 @pytest.mark.parametrize('query', [{'contains': 'Room Lantern'}, {'terms': ['Room Lantern']}])

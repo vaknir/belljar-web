@@ -335,6 +335,29 @@ test('a dialog shows what a web component in it holds', () => {
   assert.deepEqual(snapshot.nodes.filter(n => n.ov).map(n => n.id), ['t80', 't81', 'e82']);
 });
 
+test('a dialog that stands in or below a web component, or came after the list of nodes, marks nothing else in its place', () => {
+  // v2 counts the page's own elements; Chromium lists a component's layers first. The same path is then another element.
+  const lines = Array.from({length: 60}, (_, k) => el('p', {box: [10, 30 * k, 300, 20], text: {value: `page ${k}`}, paint: 1}));
+  const entries = lines.map((_, k) => [`t${k}`, 'p', String(k), {text: `page ${k}`}]);
+  const box = [300, 200, 400, 400], style = {position: 'fixed'}, attrs = {open: ''};
+  const title = el('h2', {box: [310, 210, 300, 30], text: {value: 'Delete account?'}, paint: 51});
+  const warning = el('p', {box: [310, 250, 300, 20], text: {value: 'No undo.'}, paint: 51}), button = el('button', {box: [320, 340, 80, 30], paint: 51});
+  const menu = Array.from({length: 3}, (_, k) => el('a', {box: [10 + 60 * k, 0, 50, 20], text: {value: `menu ${k}`}, paint: 1}));
+  for (const [why, last, more] of [
+    ['the dialog is a layer of the component', el('x-dialog', {box, shadow: {children: [el('dialog', {attrs, box, style, paint: 50}, title, warning, button)]}}),
+      [['t80', 'h2', '60.0', {text: 'Delete account?'}], ['t81', 'p', '60.1', {text: 'No undo.'}], ['e82', 'button', '60.2', {name: 'Delete'}]]],
+    ['the dialog is slotted into an app shell', el('app-shell', {box: [0, 0, 1200, 800], shadow: {children: [el('header', {box: [0, 0, 1200, 20]})]}},
+      el('dialog', {attrs, box, style, paint: 50}, title, button)),
+      [['e80', 'a', '60.1.0', {name: 'menu 0'}], ['t81', 'h2', '60.0.0', {text: 'Delete account?'}]]],
+    ['the dialog was put in front of the footer in between', [el('dialog', {attrs, box, style, paint: 50}, title, button), el('footer', {box: [0, 1900, 900, 30]}, ...menu)],
+      menu.map((_, k) => [`e${80 + k}`, 'a', `60.${k}`, {name: `menu ${k}`}])],
+  ]) {
+    const {snapshot, paths} = v2snap([...entries, ...more]);
+    const layout = v3.annotate(snapshot, paths, dom([...lines, ...[last].flat()]), {nodes: []});
+    assert.deepEqual([layout.overlay, snapshot.nodes.filter(n => n.ov).map(n => n.id)], [null, []], why);
+  }
+});
+
 test('words clipped by a fixed, half scrolling or far outer link are hidden; words that escape or can be scrolled to are not', () => {
   const icon = (style, ...inner) => el('a', {box: [60, 10, 20, 20], style}, ...inner), far = at('span', 200, BAD);
   const nested = (node, count, style) => Array.from({length: count}).reduce(inner => el('b', {box: [200, 10, 50, 20], style}, inner), node);
