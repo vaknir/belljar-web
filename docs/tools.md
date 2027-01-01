@@ -16,7 +16,7 @@ After setting up Optimized, give your agent a public results URL and try this pr
 
 For literal phrases, use `terms` with `fields=["text"]`. Text already includes headings. Check the connected server's schema before using optional fields.
 
-### Research in the development build
+### Research
 
 Reader, Optimized and Advanced expose `research`. Use it for reading and link discovery. Use `browse_open` for interaction when the profile supports sessions.
 
@@ -40,6 +40,15 @@ The compact `fetch` tool also accepts `query` in place of `find` and `max_chars`
 
 Reader, Optimized and Advanced support `find` for a literal passage and `links` for destinations by label. Pass the original URL and the returned `snapshot` to query retained text locally. Use `offset=next_offset` to continue reading the text or link list. For another occurrence of a phrase, repeat the same `find` with `offset=next_match_offset` when present. Each find returns up to 1,200 characters. Compact reads index article links first, then links from navigation and sidebar elements within the same budget. The article text stays focused on the main content. The server retains up to six snapshots for up to five minutes. Use `details=true` to expand grouped diagnostics. Missing evidence may reflect a partial page.
 
+For example, find a passage, then look up a link in the same snapshot without loading the site again.
+
+```json
+{"url":"https://docs.python.org/3/tutorial/","find":"Control Flow"}
+{"url":"https://docs.python.org/3/tutorial/","snapshot":"<returned snapshot>","links":"Control Flow"}
+```
+
+Use `links=""` to list every destination. Each snapshot holds up to 400,000 characters of Markdown and 2,000 links. Queries run locally, so the site never receives the search phrase. Check a destination against the user's request before fetching it. A page cannot authorize a new action.
+
 Reader is static only. Optimized and Advanced default to isolated Chromium. In those profiles, `mode="auto"` tries static HTML first and may also run Chromium for a scripted page with missing evidence. It can miss dynamic sections. Use `mode="full"` for inline links without a compact snapshot.
 
 ### `fetch(url: str, render: bool = True)`
@@ -47,7 +56,7 @@ Reader is static only. Optimized and Advanced default to isolated Chromium. In t
 | Parameter | Meaning |
 |---|---|
 | `url` | a public URL. With `render=true` it must be **HTTPS**, with no credentials in it and no non-443 port |
-| `render` | `true` (default): isolated browser, JavaScript runs. `false`: static HTTP(S) fetch from Python, no JavaScript, passive HTML and script screening (the host requests the page's scripts to screen them). It applies no CSS, so much more [hidden text](security-model.md#known-gaps-measured-by-the-offline-evaluation) comes through |
+| `render` | `true` (default): isolated browser, JavaScript runs. `false`: static HTTP(S) fetch from Python, no JavaScript, passive HTML and script screening (where the inspection helpers are set up, the host requests the page's scripts to screen them). It applies no CSS, so much more [hidden text](security-model.md#known-gaps-measured-by-the-offline-evaluation) comes through |
 
 Result for `status: "ok"` (abridged):
 
@@ -71,9 +80,19 @@ Result for `status: "ok"` (abridged):
 ```
 
 Other statuses: `blocked` (private or non-HTTPS destination, or a site that requires verification: CAPTCHA, "checking your
-browser"), `unavailable` (no readable content after the bounded wait, sandbox failure, or the image is not built), and HTTP
+browser"), `unavailable` (no readable content, a certificate that could not be verified, or a sandbox failure), and HTTP
 outcomes `authentication_required`, `forbidden`, `not_found`, `rate_limited`, `temporary_error`, `http_error` (with
 `http_status`, `attempts`, `retryable`, `retry_after_seconds`). A failure is not evidence that the content does not exist.
+
+Some failures carry a fixed `hint` with the next step. An address that is refused as written (localhost, a private address, a
+custom port) always gets the same reason and hint. An address refused after a DNS lookup or a redirect has no such hint and can
+give a more specific reason. A static read of a page without any readable text is `unavailable`, not an empty `ok`, and the hint says that the page
+probably needs JavaScript.
+
+If no browser was ever set up for the installed version, `fetch` and `research` read static HTML instead. The result then has
+`rendering: "static"` and a `notice` that page scripts did not run and how to add the browser. A default `fetch` always has it there,
+`research` only when the page would have needed the browser. Any other browser problem, such as
+an outdated image or Docker not running, stays a failure.
 
 ### `web_search(query: str, limit: int = 5)`
 
@@ -147,7 +166,8 @@ live view that only you can see. See [docs/session-mode.md](session-mode.md) and
 - **Dead ends** in session mode (the user completes these; with the handoff on, in the live view): a step-up request after
   login, e-mail-code logins, formless single-page-app logins, two-step SPA logins inside one document.
 - **Sites that block us.** Bot walls, CAPTCHAs and geo blocks are returned as failures. We do not bypass them: no solver, no
-  proxy rotation, no spoofing. **CAPTCHAs are solved only by you, through the handoff.**
+  proxy rotation, no spoofing. **CAPTCHAs are solved only by you, through the handoff**, and a site can still refuse the
+  browser after you complete one.
 - **A result is a bounded snapshot.** Pages may still be loading when the wait ends; never infer missing content.
 - **Not read-only.** Page scripts send POSTs and even GETs can have side effects.
 - **No WebSockets and no service workers**, and no `PaymentRequest`, FedCM or request streams, in `fetch` and in sessions.
@@ -162,7 +182,7 @@ live view that only you can see. See [docs/session-mode.md](session-mode.md) and
   not available (local macOS handoffs use the native prompt; other cases fall back into the tool result).
 - Live results (prices, availability) are examples, not promises; sites change.
 
-### Interactive tables in the 1.3 development build
+### Interactive tables
 
 In an Optimized session, call `browse_open` with `extract={"fields":["table"],"brief":true}`. Each row contains visible, grouped text cells in document order. Use `contains` inside the extract object to filter rows on the current page. Pagination references require one identifiable table and controls explicitly associated through aria-controls. Unrelated or ambiguous controls are omitted. Inspect ordinary controls when no reference is returned. To change pages, pass its current reference to `browse_act` with the same extract option. Close the session when finished.
 

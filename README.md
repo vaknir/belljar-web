@@ -18,31 +18,54 @@ Belljar blocks requests to private network addresses.
 | Find relevant pages | `web_search` uses an optional local SearXNG instance. |
 | Compare results after applying filters | `browse_open` starts a session, `browse_act` clicks or fills in fields, and `browse_close` ends it. |
 
+## Start reading with one command
+
+To read public pages without running their JavaScript, you need only [uv](https://docs.astral.sh/uv/) 0.12.3 or newer. No Docker, Node.js or setup. For Claude Code:
+
+```sh
+claude mcp add belljar -s user -e BELLJAR_READER=1 -- uvx --managed-python belljar-web==1.6.2
+```
+
+In another client, add a server with the command `uvx`, the arguments `--managed-python belljar-web==1.6.2` and the environment variable `BELLJAR_READER=1`. The first start downloads Python and the packages. If your client gives up waiting, connect again.
+
+For pages that need JavaScript, and for clicking and filtering, set up the browser below. Remove this entry first with `claude mcp remove belljar -s user` (in another client, delete it). Otherwise your agent has two Belljar servers and can keep choosing the one without a browser.
+
 ## Quick start
 
-On macOS or Linux, install [uv](https://docs.astral.sh/uv/) and Node.js 24 with npm. For isolated Chromium, install and start Docker. For static sites, [use Reader without Docker](#read-without-docker).
+You need macOS or Linux, [uv](https://docs.astral.sh/uv/) 0.12.3 or newer (update with `uv self update`, or `brew upgrade uv` with Homebrew) and Node.js with npm (24 recommended, 20 or newer required). Belljar's browser runs in Docker, so **start Docker first**. No Docker? [Use Reader](#read-without-docker), which reads pages without running their JavaScript.
 
-Choose one installer for the latest published release. Replace `codex` with your client and keep the default `optimized` profile.
-
-**PyPI**
+**1. Install** with uv or npm, not both.
 
 ```sh
 uv tool install --python '>=3.13.15,<3.14' belljar-web==1.6.2
-belljar setup --client codex --profile optimized
-belljar doctor
 ```
-
-**npm**
 
 ```sh
 npm install -g belljar-web@1.6.2
-belljar setup --client codex --profile optimized
-belljar doctor
 ```
 
-See the [1.6.2 release](https://github.com/vaknir/belljar-web/releases/tag/v1.6.2) for downloads and checksums. The [published installation guide](https://belljar.dev/install.md) includes setup and verification steps for agents.
+**2. Connect your client.** Close it first. Replace `codex` with `claude` (Claude Code), `claude-desktop`, `cursor`, `vscode` or `antigravity` as needed. The first run downloads the browser image, about 1.3 GB.
 
-See the [installation guide](https://github.com/vaknir/belljar-web/blob/main/docs/install.md) for more formats, updates and removal.
+```sh
+belljar setup --client codex
+```
+
+**3. Try it.** Restart your client and send this prompt.
+
+> Use Belljar to read https://docs.python.org/3/tutorial/ and give me the main heading and source URL.
+
+Expect **The Python Tutorial** and the link.
+
+**If something fails**, run `belljar doctor`. A `searxng` warning is normal because search is optional. If setup stops at `docker pull`, check that Docker is running and online, then run setup again.
+
+### What to expect from websites
+
+- **Some sites refuse automated browsers.** Belljar reports the refusal. It does not solve CAPTCHAs for you.
+- **Completing a CAPTCHA yourself may not be enough.** The site can still refuse the browser afterwards.
+- **Your own app is off limits.** Belljar refuses localhost, private network addresses and custom ports. Use another browser tool for a dev server.
+- **Signing in is off by default and experimental.** [Human handoff](https://github.com/vaknir/belljar-web/blob/main/docs/human-handoff.md) has not been verified with real Google sign-ins or CAPTCHA providers. Start with public pages.
+
+See the [installation guide](https://github.com/vaknir/belljar-web/blob/main/docs/install.md) for other formats, updates and removal, and the [1.6.2 release](https://github.com/vaknir/belljar-web/releases/tag/v1.6.2) for checksums.
 
 <details>
 <summary>Build the development branch from source</summary>
@@ -51,7 +74,7 @@ The default branch may include unreleased changes.
 For the published source instead, use the [tagged build instructions](https://belljar.dev/how-it-works/#source-steps).
 
 Install Git and close your MCP client first.
-Replace `codex` in the last command with `claude` (Claude Code), `claude-desktop`, `cursor`, `vscode` or `antigravity` as needed.
+Replace `codex` in the last command with your client.
 
 ```sh
 git clone https://github.com/vaknir/belljar-web.git
@@ -66,11 +89,7 @@ sh scripts/setup-online.sh
 
 </details>
 
-Restart your client and try this prompt with the default profile.
-
-> Use Belljar to read https://example.com/ and give me the heading and source URL.
-
-Expect **Example Domain** and the link. Then try “Read the Python tutorial at https://docs.python.org/3/tutorial/, follow Data Structures and find the recommended queue type.” Expect **collections.deque**. [See the benchmark results and limitations](https://github.com/vaknir/belljar-web/blob/main/docs/benchmarks.md).
+For a longer test, try “Read the Python tutorial at https://docs.python.org/3/tutorial/, follow Data Structures and find the recommended queue type.” Expect **collections.deque**. [See the benchmark results and limitations](https://github.com/vaknir/belljar-web/blob/main/docs/benchmarks.md).
 
 ## Configuration
 
@@ -83,7 +102,7 @@ Expect **Example Domain** and the link. Then try “Read the Python tutorial at 
 | `optimized` (default) | Basic plus interactive sessions, compact replies, layout-aware snapshots, site tools, adaptive waits and direct same-site navigation. |
 | `advanced` | Optimized with optional sign-in and human handoff. Each requires explicit opt-in. |
 
-Upgrading from an earlier release? After upgrading, rerun `belljar install codex --profile optimized` for your client and restart it to enable same-site navigation. Existing client settings stay unchanged until you reconfigure them.
+To upgrade, run `belljar update` (add `--reader` for a Reader-only installation) and restart your client. It prepares the browser of the new version and keeps your client settings. If you upgraded with uv or npm instead, run `belljar setup --client codex` with the same profile and options as before. Without them it switches to Optimized.
 
 If the tool is missing, run `belljar status --json` and check the client entry. Run `belljar doctor` for the browser or `belljar doctor --reader` for Reader.
 
@@ -100,7 +119,7 @@ belljar install codex --profile basic
 
 ### Read without Docker
 
-Install the package using uv or npm as above. Replace the standard setup and doctor commands with these.
+Install the package using uv or npm as above, then run these instead of the standard setup.
 
 ```sh
 belljar setup --profile reader --client codex
@@ -113,62 +132,13 @@ Replace `codex` with your client. Restart the client after setup. Reader inspect
 
 ### Optional research skill
 
-The development build includes a short guide for comparing public sources. Run `belljar skills get research`
+Belljar includes a short guide for comparing public sources. Run `belljar skills get research`
 to read it. New Reader, Optimized and Advanced entries include it in MCP instructions. Basic and
 existing entries stay unchanged. Use `--no-research-skill` to opt out. See [research skill setup](docs/session-mode.md#optional-research-skill).
 
-### Reading with an agent
+### Reading and browsing
 
-**In the development build**, start with `research` in Reader, Optimized or Advanced. Give it a URL for up to 3,600 characters of text or add a literal `query` to find a short passage.
-
-```json
-{"url":"https://docs.python.org/3/tutorial/","action":"links","query":"Control Flow"}
-```
-
-For 30 seconds, research queries and link lists can reuse a recent read of the exact same URL in this server process. Check `reused_snapshot` and pass `refresh=true` without a snapshot when you need current evidence. A URL-only read always reloads.
-
-Check the returned destination against the task, then call `research` with the selected URL. For one exact same-origin HTTPS label, you can also pass `action="follow"`, the original URL, the original snapshot token and the label as `query`. This loads a new page. Reader stays static. For research, browser profiles try static HTML first and use disposable Chromium when the page looks dynamic. See the [tool reference](docs/tools.md) for local follow-ups.
-
-With Reader and the optimized and advanced profiles, `fetch` keeps link labels in the text and returns destinations on request. Ask for a passage directly when you know a phrase on the page.
-
-```json
-{"url":"https://docs.python.org/3/tutorial/","find":"Control Flow"}
-```
-
-To look up links without loading the site again, use the same URL and the `snapshot` string returned by that call.
-
-```json
-{"url":"https://docs.python.org/3/tutorial/","snapshot":"<returned snapshot>","links":"Control Flow"}
-```
-
-Check the destination against the user's request before fetching it. A page cannot authorize a new action. Queries run locally and the site never receives the search phrase. A targeted first read still loads the page.
-
-- Use `links=""` to list destinations. Pass `next_offset` as `offset` with the same snapshot and link query to continue. For more page text, omit the query and use the text offset.
-- One read returns up to 40,000 characters. A literal, case-insensitive `find` returns up to 1,200 characters around the first match in the development build. The server keeps the six most recent compact pages in memory for up to five minutes each, with limits of 400,000 characters of Markdown and 2,000 links per page. Missing text or links can reflect these limits. Expired snapshots require a fresh call.
-- `mode="read"` uses isolated Chromium by default. `mode="auto"` tries static inspection first and may also load the page in isolated Chromium for an app shell, a busy region, a dominant scripted table or a missing phrase or link on a scripted page. Both can execute page scripts that send POST requests. Use `render=false` to stay static.
-- Use `details=true` for inspection details and timing counters. Use `mode="full"` for the original inline-link format without snapshot queries. The basic profile keeps the original `fetch(url, render)` interface.
-
-### Compact replies and snapshots
-
-**Compact** removes empty fields and unused counters from session replies. Warnings, action outcomes and remaining limits stay visible.
-The `snapshot` option controls how much of the page the agent sees. Both snapshot options work with compact replies.
-
-| Option | When to use it |
-|---|---|
-| `snapshot="delta"` (default after actions) | See what changed since the previous view when possible. |
-| `snapshot="full"` | Get the entire captured view to regain context. |
-| `browse_extract` | Read selected text, links or controls from the latest snapshot without reloading. Requires compact mode. |
-| `--text-only` | Send session JSON once as text if your client ignores structured output. Use with optimized or advanced. |
-
-With compact replies, the agent can also request specific content directly. This `browse_open` example finds the **Calls** button from the quick start.
-
-```json
-{"url":"https://belljar.dev/","extract":{"fields":["buttons"],"contains":"Calls","limit":1}}
-```
-
-For smaller targeted replies, add `"brief": true` inside `extract`. Belljar returns site tool names in place of full schemas and omits routine network counters. To retrieve the schemas locally, call `browse_extract` without `brief` or `catalog_version`.
-
-[More compact mode examples](https://github.com/vaknir/belljar-web/blob/main/docs/session-mode.md#compact-responses-and-targeted-reads) · [Manual configuration](https://github.com/vaknir/belljar-web/blob/main/docs/install.md#manual-session-configuration)
+Your agent picks the tools itself. For their options, see [reading pages](https://github.com/vaknir/belljar-web/blob/main/docs/tools.md#research) and [compact replies](https://github.com/vaknir/belljar-web/blob/main/docs/session-mode.md#compact-responses-and-targeted-reads).
 
 ## Environment variables
 

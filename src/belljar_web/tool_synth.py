@@ -29,8 +29,11 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
+from collections import Counter
 from dataclasses import dataclass, field
 from html import escape
+from statistics import median_high
 
 from . import guards
 from .evidence import defuse
@@ -536,9 +539,64 @@ def synthesize_tools(snapshot: Snapshot, classification: PageClassification, *, 
     return tools[:MAX_TOOLS]
 
 
-def result_groups(nodes, group_ids) -> dict[int, dict[int, list[Node]]]:
-    """Index visible cards in the same group order for both result readers."""
-    # Layout groups are ranked by coverage, which can place a long list before its featured rows.
+# How much a typical row of a list says, judged from its shape and never from particular words. Lists are read in this order.
+CONTENT = 0             # words, a price, a long title, several numbers or cells: a result
+BRIEF = 1               # a short name with one number or a second control: a score, a tab with a counter, a menu entry with its toggle
+NAMES = 2               # short names only: a menu, a filter, a strip of links
+NAME_WIDTH = 30         # a menu entry is a short name, a title usually is not (columns on screen: a wide CJK character takes two)
+COLUMN_NAMES = 3        # a row with this many names of its own is a menu column ("Help" over six links), not a card with its buttons
+_COUNT = re.compile(r"(?i)[(\[]?(?:\d+(?:[.,٬\s]\d{3})*|\d+(?:[.,]\d)?\s?[km])\+?[)\]]?")   # 93, (1,204), 1.2k; never a price or 4.5
+_CLOCK = re.compile(r"(?<!\d)\d{1,2}[:h]\d{2}(?!\d)")
+
+
+def _shown_name(node: Node) -> str:
+    """A control's name as the page shows it: a longer accessible name can wrap the visible words ("Filter by author": "Author")."""
+    name, own = node.name.casefold(), node.own_text.casefold()
+    return own if own and own in name else name
+
+
+def _width(text: str) -> int:
+    return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
+
+
+def _priced(text: str) -> bool:
+    return any(c.isdecimal() for c in text) and any(unicodedata.category(c) == "Sc" for c in text)
+
+
+def _is_value(name: str) -> bool:
+    """A time, a size or a count ("17:05 IMAX", "19h40", "EU 41") is no menu entry. "Nova 17" and "Brand (120)" are."""
+    return _CLOCK.search(name) is not None or (any(c.isdecimal() for c in name) and sum(c.isalpha() for c in name) < 3)
+
+
+def _row_rank(row: list[Node], names: set[str], repeated: set[str]) -> int:
+    if any(_width(name) > NAME_WIDTH for name in names):
+        return CONTENT
+    # A text that only repeats a name of the row ("Acme" under "Acme logo") or draws a separator adds nothing.
+    said = "\n".join(names)
+    texts = [(i, n.text) for i, n in enumerate(row) if n.kind == "t" and n.frame_host is None
+             and any(c.isalnum() for c in n.text) and n.text.casefold() not in said]
+    words = [(i, text) for i, text in texts if not _COUNT.fullmatch(text)]
+    own = sum(name not in repeated and not _is_value(name) for name in names)
+    titled = len(words) == 1 and words[0][0] == 0 and _width(words[0][1]) <= NAME_WIDTH
+    priced = any(_priced(name) for name in names)
+    if len({n.cell for n in row if n.cell is not None and (n.name or n.text)}) > 1 or (priced and len(names) > 1):
+        return CONTENT
+    if own >= COLUMN_NAMES and (titled or not words):
+        return NAMES
+    if words or len(texts) > 1:
+        return CONTENT
+    return NAMES if len(names) + len(texts) <= 1 and not priced else BRIEF
+
+
+def _list_rank(items: dict[int, list[Node]]) -> int:
+    """The rank of the list's middle row. Between two it is the later one: half a list of bare names is enough for a menu."""
+    rows = [(row, {_shown_name(n) for n in row if n.kind == "e" and n.name}) for row in items.values()]
+    seen = Counter(name for _row, names in rows for name in names)
+    repeated = {name for name, count in seen.items() if count > 1}   # the same button in several rows belongs to cards, not to a menu
+    return median_high(_row_rank(row, names, repeated) for row, names in rows)
+
+
+def _cards(nodes, group_ids) -> dict[int, dict[int, list[Node]]]:
     allowed = set(group_ids)
     groups: dict[int, dict[int, list[Node]]] = {}
     for node in nodes:
@@ -549,20 +607,26 @@ def result_groups(nodes, group_ids) -> dict[int, dict[int, list[Node]]]:
     return groups
 
 
+def result_groups(snapshot: Snapshot, group_ids, nodes=None) -> dict[int, dict[int, list[Node]]]:
+    """Visible cards by list, in the one order both result readers use: the page's results first, its menus and link strips last.
+    Every list stays, whatever its rank. Lists of one rank keep the order of the page (layout ids are ranked by coverage, which can
+    place a long list before its featured rows). ``nodes``: the part of the page to read. The order always comes from the whole
+    snapshot, so that offsets mean the same in every call on it."""
+    whole = _cards(snapshot.nodes, group_ids)
+    order = sorted(whole, key=lambda group: _list_rank(whole[group]))
+    groups = whole if nodes is None else _cards(nodes, group_ids)
+    return {group: groups[group] for group in order if group in groups}
+
+
 def read_result_page(tool: SynthesizedTool, snapshot: Snapshot, *, offset: int = 0, limit: int = MAX_NODES,
                      cut_notice: str = "[cut: continue with snapshot.next_cursor]") -> tuple[str, int, int | None]:
     """Render whole rows in list order. Offsets count visible rows across groups, never headers or hidden nodes."""
-    groups = result_groups(snapshot.nodes, tool.group_ids)
+    groups = result_groups(snapshot, tool.group_ids)
     sizes = dict(snapshot.layout.groups) if snapshot.layout else {}
     remaining = RESULTS_CHARS - len(_wrap(snapshot.url, [])) - len(cut_notice) - 1
     lines: list[str] = []
     skip, rows = offset, 0
-    # Keep simple link/button strips (navigation, filters) accessible after multi-node lists.
-    # Stable sorting preserves display order within each class, independent of list size.
-    def simple_strip(pair):
-        return all(len(row) == 1 and row[0].kind == "e" for row in pair[1].values())
-
-    for group, items in sorted(groups.items(), key=simple_strip):
+    for group, items in groups.items():
         if skip >= len(items):
             skip -= len(items)
             continue

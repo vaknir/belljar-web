@@ -70,6 +70,23 @@ STALE_IMAGE_REASON = ('The browser image is older than this server and has fewer
                       'Run belljar setup or, from source, sh scripts/setup-online.sh')
 
 
+# The next step where no browser was ever set up. The version matters, as each one keeps its own browser image.
+ADD_BROWSER = (
+    'To add the browser, the user can run belljar setup --prepare-only '
+    f'(without an installed belljar: uvx --from belljar-web=={runtime.VERSION} belljar setup --prepare-only, '
+    'or from source: sh scripts/setup-render.sh && sh scripts/setup-online.sh). '
+    'Each Belljar version needs its own browser, so this also appears after an upgrade until setup has run again.'
+)
+
+
+class BrowserNotSetUp(Blocked):
+    """No browser image was ever set up here. The one failure after which the reading tools use static HTML instead."""
+
+
+class InvalidPin(Blocked):
+    """The file that pins the browser image is damaged: a broken installation, never the fault of an address."""
+
+
 class StaleImage(Blocked):
     """The pinned image does not speak this server's protocol version."""
 
@@ -166,12 +183,23 @@ def docker_command(name, image, *, labels=(), memory_mb=1024, oom_score_adj=None
 def pinned_image():
     """The pinned online image id, or None when setup-online.sh has not been run."""
     image_file = (runtime.WORK if runtime.INSTALLED else ROOT) / 'state/online-image.txt'
-    if not image_file.exists():
-        return None
-    image = image_file.read_text().strip()
+    try:
+        if not image_file.exists():
+            return None
+        image = image_file.read_text().strip()
+    except (OSError, UnicodeDecodeError):   # its text can name a local path
+        raise InvalidPin('Invalid pinned online image') from None
     if not re.fullmatch(r'sha256:[0-9a-f]{64}', image):
-        raise Blocked('Invalid pinned online image')
+        raise InvalidPin('Invalid pinned online image')
     return image
+
+
+def browser_pinned():
+    """Whether a browser was ever set up here. Never raises: a damaged pin is a browser with a problem, not a missing one."""
+    try:
+        return pinned_image() is not None
+    except InvalidPin:
+        return True
 
 
 def _readable(html, headers, final_url, compact=False):
@@ -194,7 +222,7 @@ async def render(url, compact=False):
         raise Blocked('Online browsing requires HTTPS')
     image = pinned_image()
     if image is None:
-        return {'status': 'unavailable', 'reason': 'Run belljar setup or, from source, sh scripts/setup-online.sh'}
+        raise BrowserNotSetUp('Run belljar setup or, from source, sh scripts/setup-online.sh')
     name = 'belljar-web-online-' + uuid.uuid4().hex
     command = docker_command(name, image)
     proc = await asyncio.create_subprocess_exec(*command, stdin=asyncio.subprocess.PIPE,

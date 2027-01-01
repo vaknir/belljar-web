@@ -202,6 +202,11 @@ def _pack_manifest_problems(directory: str) -> list[tuple[str, str]]:
     return []
 
 
+def operator_trust() -> bool:
+    """Whether the operator chose the CA certificates (OpenSSL's own two variables), whatever is found at that path."""
+    return any(os.environ.get(name) for name in ('SSL_CERT_FILE', 'SSL_CERT_DIR'))
+
+
 def load(env: Mapping[str, str] | None = None, *, platform: str | None = None) -> Settings:
     """Parse and validate. Pure apart from reading `env` (default: this process's); raises ``ConfigError``."""
     env = os.environ if env is None else env

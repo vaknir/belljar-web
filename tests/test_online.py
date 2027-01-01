@@ -76,7 +76,8 @@ async def test_tunnel_rechecks_every_resolved_address(monkeypatch):
 
 async def test_online_missing_image_fails_closed(monkeypatch, tmp_path):
     monkeypatch.setattr(online, 'ROOT', tmp_path)
-    assert (await online.render('https://example.com'))['status'] == 'unavailable'
+    with pytest.raises(online.BrowserNotSetUp):
+        await online.render('https://example.com')
 
 
 @pytest.mark.skipif(os.environ.get('BELLJAR_TEST_ONLINE') != '1', reason='Explicit live browser test')

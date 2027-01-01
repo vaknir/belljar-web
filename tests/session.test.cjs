@@ -497,6 +497,30 @@ test('popups: closed, same-site https followed in the main page, anything else o
   await h.handle.session.shutdown(0);
 });
 
+test('downloads: cancelled and counted once each, from the page and from a new window, also one held for the user', async () => {
+  const h = harness();
+  await h.settle(() => h.written.length);
+  assert.equal(h.written[0].network.downloads_cancelled, 0);
+  const cancelled = [];
+  const download = (name, fails) => ({cancel: async () => { cancelled.push(name); if (fails) throw new Error('already gone'); }});
+  h.page.emit('download', download('main'));
+  await h.handle.onFrame({op: 'snapshot', seq: 1});
+  assert.equal(h.written[1].network.downloads_cancelled, 1);
+  const popup = () => Object.assign(new EventEmitter(), {url: () => 'about:blank', close: async () => {}});
+  const window1 = popup();
+  h.context.emit('page', window1);
+  window1.emit('download', download('popup', true));
+  const s = h.handle.session, held = popup();
+  s.handoff = {wantsPopup: () => true, holdPopup: async () => {}};
+  h.context.emit('page', held);
+  s.handoff = null;
+  held.emit('download', download('held'));
+  await h.handle.onFrame({op: 'snapshot', seq: 2});
+  assert.equal(h.written[2].network.downloads_cancelled, 3);
+  assert.deepEqual(cancelled, ['main', 'popup', 'held']);
+  await s.shutdown(0);
+});
+
 test('redirect gate: only a Document request of the main frame is a main-frame hop (live bug: Etihad pixel redirect)', async () => {
   const seen = [];
   const cdp = Object.assign(new EventEmitter(), {sent: [], send: async function (method, params) {

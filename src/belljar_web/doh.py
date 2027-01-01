@@ -2,11 +2,13 @@
 
 import asyncio
 import re
+import ssl
+import sys
 from contextlib import nullcontext
 
 import httpcore2
 
-from .network import LOCAL_SUFFIXES, Blocked, public_ip
+from .network import LOCAL_SUFFIXES, Blocked, certifi_context, public_ip
 
 PROVIDERS = {
     "cloudflare": ("cloudflare-dns.com", "1.1.1.1"),
@@ -14,6 +16,8 @@ PROVIDERS = {
     "quad9": ("dns.quad9.net", "9.9.9.9"),
 }
 _ERROR = "DNS over HTTPS failed. Check the configured resolver and network policy."
+_UNTRUSTED = ("DNS over HTTPS failed. The resolver's certificate could not be verified. "
+              "Check the configured resolver and any proxy on this network.")
 _MEDIA = "application/dns-message"
 _LABEL = re.compile(r"[a-zA-Z0-9_-]{1,63}")
 
@@ -83,7 +87,13 @@ async def _query(session, target, host, kind):
 
 
 def new_pool():
+    # On macOS httpcore2 asks the system keychain. Elsewhere it looks for the system's CA bundles itself, so certifi is only for a
+    # computer where that finds none. Never a shared context: each client sets its own ALPN on it.
+    context = None if sys.platform == "darwin" else certifi_context()
+    if context and httpcore2.default_ssl_context().cert_store_stats()["x509_ca"]:
+        context = None
     return httpcore2.AsyncConnectionPool(
+        ssl_context=context,
         http2=True, max_connections=4, max_keepalive_connections=2, keepalive_expiry=10, retries=0,
     )
 
@@ -108,5 +118,6 @@ async def resolve(host, target, *, pool=None):
     except Blocked:
         raise
     except (httpcore2.NetworkError, httpcore2.ProtocolError, httpcore2.TimeoutException,
-            OSError, TimeoutError, dns.exception.DNSException, ValueError):
-        raise Blocked(_ERROR) from None
+            OSError, TimeoutError, dns.exception.DNSException, ValueError) as exc:
+        untrusted = any(isinstance(e, ssl.SSLCertVerificationError) for e in (exc, exc.__cause__))
+        raise Blocked(_UNTRUSTED if untrusted else _ERROR) from None

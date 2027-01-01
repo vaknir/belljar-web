@@ -12,9 +12,33 @@ All notable changes to this project are documented here. The format follows
   saved sign-in stop working. Sites without one open as before. Restart every running Belljar server after upgrading: an old
   one still opens saved sign-ins without asking. The dialog does not stop an agent that can run commands on your Mac
   ([limits](docs/connected-accounts.md#approving-each-open)).
+- Shortened the quick start, put installation first in the guide, and said plainly that some sites refuse automated browsers.
 - Updated FastMCP to 4.2.12, which fixes [GHSA-fv6q-rxqh-729h](https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-fv6q-rxqh-729h).
   The flaw is in FastMCP's OAuth client with saved logins. Belljar does not use that client.
 - Fixed: the dependency audit crashed on an advisory that names one exact version (`= 4.2.11`).
+
+First run:
+
+- A server whose browser was not set up for the installed version, including right after a package upgrade, now reads public pages as static HTML until `belljar setup` has run. It says so in `notice`. Before, `uvx belljar-web` without settings connected, but a default `fetch` failed on every page. An outdated image, a Docker problem or a refusal stays a failure. `browse_open` now says how to add the browser.
+- Reading works with Python from python.org on macOS, which ships without CA certificates. Belljar then uses the `certifi` bundle, now a direct dependency. System certificates still come first, and a path in `SSL_CERT_FILE` or `SSL_CERT_DIR` is never replaced, even if it is wrong. Verification is always on, and a certificate that fails it has its own reason.
+- `belljar setup --profile reader` and `belljar doctor --reader` no longer need Node.js. Without Node.js 20 or newer and npm, script inspection is off and setup says so. Belljar no longer requests page scripts where it cannot inspect them. Browser profiles still need it, and `belljar doctor` now reports an older version as a failure.
+- The npm launcher tells a missing uv from one that is too old to download the required Python (0.12.3 or newer).
+- `belljar setup` says that the browser is a download of about 1.3 GB. Missing or stopped Docker, failed downloads and a browser that does not start end in a plain message with the next step.
+
+Clearer results:
+
+- Listings start with the results. `extract={"fields":["results"]}` and `page.read_results` now share one order, with menus, filters and link strips after the content. An offset that skipped a menu now skips results.
+- Pages laid out with tables, such as Hacker News, list their real rows instead of one row holding everything. Needs the new browser image.
+- Bot walls such as Reddit's "Prove your humanity" are reported as `blocked` in every reading tool. Articles about CAPTCHAs are no longer refused because of a word in their title. A short page whose title, or one part of it such as the part before a dash, is a typical challenge title still is. In a session, a CAPTCHA box inside a longer page no longer stops the batch or offers a handoff.
+- A static read of a page without readable text is `unavailable` with a hint. Before, it was `ok` and empty.
+- A cancelled file download is reported in `cancelled_downloads` with a hint, in place of a plain success. Needs the new browser image.
+- A stopped form submission no longer suggests asking the user for approval, because Belljar cannot send the request afterwards.
+- Addresses refused up front, including localhost, come with one fixed explanation. Refused payment and sign-in hosts say that public documentation there can be read with the reading tools.
+
+Documentation:
+
+- Corrected the benchmarks: the other browsers ran headless, which explains the completion gaps we reported on Yad2, Booking.com and Google Flights. Most of their tools were switched off, and a date that Belljar left out went unnoticed. See [the correction](docs/benchmarks.md#correction-the-other-browsers-ran-headless).
+- Replaced `example.com` as the first test, because that page no longer has a heading.
 
 ## [1.6.2] - 2026-12-27
 

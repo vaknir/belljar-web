@@ -7,6 +7,23 @@ const {homedir} = require('node:os');
 const {createHash} = require('node:crypto');
 const {spawn, spawnSync} = require('node:child_process');
 
+const PYTHON = '3.13.15';
+const UV_KNOWS_PYTHON = [0, 12, 3];   // the first uv release that can download it
+
+// Why uv failed, in words a person can act on. An old uv still works where that Python is already installed, so its
+// version is only looked at after a failure.
+function uvFailure(error, step) {
+  if (error?.code === 'ENOENT')
+    return 'uv is not installed, or not on PATH. Install it from https://docs.astral.sh/uv/ and start Belljar again';
+  const found = /^uv (\d+)\.(\d+)\.(\d+)/.exec(spawnSync('uv', ['--version'], {encoding: 'utf8', timeout: 10000}).stdout ?? '');
+  const older = found && UV_KNOWS_PYTHON.map((n, i) => found[i + 1] - n).find(n => n !== 0) < 0;
+  if (step === 'venv' && older)
+    return `uv ${found.slice(1).join('.')} is too old to install Python ${PYTHON}. Run "uv self update" ` +
+      `(or "brew upgrade uv" with Homebrew) to get uv ${UV_KNOWS_PYTHON.join('.')} or newer, and start Belljar again`;
+  return (step === 'venv' ? `uv could not prepare Python ${PYTHON} or newer` : 'uv could not install the Belljar packages') +
+    '. Check the connection and the message above, and start Belljar again';
+}
+
 function prepare() {
   const {wheel, sha256} = require('./wheel.json');
   const file = join(__dirname, wheel);
@@ -34,9 +51,9 @@ function prepare() {
       if (installed()) return binary;
       function uv(...args) {
         const p = spawnSync('uv', ['--no-config', ...args], {stdio: ['ignore', 2, 2], timeout: 600000});
-        if (p.error || p.status !== 0) throw new Error('Install uv and check the Python installation above');
+        if (p.error || p.status !== 0) throw new Error(uvFailure(p.error, args[0]));
       }
-      uv('venv', '--allow-existing', '--python', '>=3.13.15,<3.14', dest);
+      uv('venv', '--allow-existing', '--python', `>=${PYTHON},<3.14`, dest);
       uv('pip', 'install', '--only-binary', ':all:', '--python', join(dest, 'bin', 'python'), file);
       fs.writeFileSync(ready, '', {flag: 'wx', mode: 0o600});
     } finally {

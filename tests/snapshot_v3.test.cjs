@@ -436,6 +436,64 @@ test('semantic tables keep rows with mixed inner markup together, tag cell colum
   ]);
 });
 
+// A page laid out with tables, as Hacker News is: one outer table whose rows are the header, all the stories and the footer.
+const wide = (tag, ...children) => el(tag, {box: [0, 0, 1000, 20]}, ...children);
+const tableOf = (...rows) => wide('table', wide('tbody', ...rows));
+const rowOf = (...cells) => wide('tr', ...cells.map(cell => wide('td', ...[cell].flat())));
+const shown = (tag, value) => el(tag, {box: [0, 0, 200, 20], text: {value}});
+function annotated(...bodyChildren) {
+  const entries = [];
+  const visit = (node, at) => {
+    const value = node.text?.value;
+    if (value) entries.push(node.tag === 'a' ? [`e${entries.length}`, 'a', at, {name: value, role: 'link'}]
+      : [`t${entries.length}`, node.tag, at, {text: value}]);
+    node.children.forEach((child, i) => visit(child, `${at}.${i}`));
+  };
+  bodyChildren.forEach((child, i) => visit(child, String(i)));
+  const {snapshot, paths} = v2snap(entries);
+  return {snapshot, layout: v3.annotate(snapshot, paths, dom(bodyChildren), {nodes: []})};
+}
+const bar = name => tableOf(rowOf(shown('a', name), shown('a', 'login')));
+
+test('the rows of a layout table are not the results: the table of stories inside it is', () => {
+  const stories = Array.from({length: 12}, (_, i) => [
+    rowOf(shown('span', `${i + 1}.`), shown('a', `Story ${i + 1}`), shown('a', `site${i}.example`)),
+    rowOf([shown('span', `${i} points`), shown('a', `${i} comments`)]),
+  ]).flat();
+  const {snapshot, layout} = annotated(tableOf(rowOf(bar('new')), rowOf(tableOf(...stories)), rowOf(bar('guidelines'))));
+  assert.deepEqual(layout.groups.map(g => [g.items, g.table]), [[12, true], [12, true]]);
+  const cards = snapshot.nodes.filter(n => n.name?.startsWith('Story')).map(n => n.cg);
+  assert.deepEqual(cards, Array.from({length: 12}, (_, i) => [0, i]), 'every story is a row of its own');
+  assert.ok(snapshot.nodes.filter(n => ['new', 'guidelines', 'login'].includes(n.name)).every(n => !n.cg));
+  // A single link in each part of the page is no proof of a list.
+  const plain = annotated(tableOf(rowOf(shown('a', 'logo')), rowOf([tableOf(...stories), shown('a', 'More')]), rowOf(shown('a', 'contact'))));
+  assert.deepEqual(plain.layout.groups.map(g => g.items), [12, 12]);
+});
+
+test('a data table keeps its rows when one of them is long or holds a small table', () => {
+  const lines = Array.from({length: 12}, (_, i) => shown('p', `Line ${i}`));
+  const long = annotated(tableOf(rowOf(shown('a', 'One')), rowOf(lines), rowOf(shown('a', 'Three'))));
+  assert.deepEqual(long.layout.groups.map(g => g.items), [3]);
+  const details = tableOf(...['Size', 'Weight', 'Color'].map(name => rowOf(shown('span', name), shown('span', 'value'))));
+  const mixed = annotated(tableOf(...Array.from({length: 6}, (_, i) =>
+    rowOf([shown('a', `Lamp ${i}`), shown('span', `${i}9 USD`), ...(i ? [] : [details])]))));
+  assert.deepEqual(mixed.layout.groups.map(g => g.items), [6]);
+  // One row opened up to a large table of its own: the lamps are still the list.
+  const sizes = tableOf(...Array.from({length: 30}, (_, i) => rowOf(shown('span', `Size ${i}`), shown('span', `${i} cm`))));
+  for (const open of [0, 3]) {
+    const expanded = annotated(tableOf(...Array.from({length: 5}, (_, i) =>
+      rowOf([shown('a', `Lamp ${i}`), shown('span', `${i}9 USD`), ...(i === open ? [sizes] : [])]))));
+    assert.deepEqual(expanded.layout.groups.map(g => g.items), [5]);
+    assert.deepEqual(expanded.snapshot.nodes.filter(n => n.name?.startsWith('Lamp')).map(n => n.cg), [0, 1, 2, 3, 4].map(i => [0, i]));
+    // The opened row can say more than its neighbours, and they can say something it does not.
+    const richer = annotated(tableOf(...Array.from({length: 5}, (_, i) => rowOf([shown('a', `Lamp ${i}`), shown('span', `${i}9 USD`),
+      ...(i === open ? [shown('a', 'Hide sizes'), sizes] : [shown('span', 'was 99 USD')])]))));
+    assert.deepEqual(richer.layout.groups.map(g => g.items), [5]);
+    const links = annotated(tableOf(...Array.from({length: 5}, (_, i) => rowOf([shown('a', `Lamp ${i}`), ...(i === open ? [sizes] : [])]))));
+    assert.deepEqual(links.layout.groups.map(g => g.items), [5]);
+  }
+});
+
 test('node-limited cell snapshots keep the truncation flag and CDP safety checks', async t => {
   restoreV2(t);
   const {snapshot, paths} = v2snap([['t1', 'td', '0', {text:'value'}]]);

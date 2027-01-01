@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -104,3 +105,19 @@ def test_reader_doctor_skips_browser_and_generates_static_config(monkeypatch, ca
     env = report["mcp_config"]["mcpServers"]["belljar_web"]["env"]
     assert config.load(env).reader and not config.load(env).sessions
     assert not {"docker","sandbox_image","searxng"} & {c["name"] for c in report["checks"]}
+
+
+@pytest.mark.parametrize("pin,error", [(b"\xff\xfe\x00bad", None), (b"\x00\x00", ValueError), (b"sha256:0", subprocess.TimeoutExpired)])
+def test_doctor_reports_an_image_it_cannot_check(monkeypatch, tmp_path, pin, error):
+    """It is the first step when something fails, so it must not fail itself."""
+    def run(command, **options):
+        if command[1] == "image":
+            raise error("bad") if error is ValueError else error(command, 8)
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(doctor.shutil, "which", lambda name: "/usr/bin/" + name)
+    monkeypatch.setattr(doctor.subprocess, "run", run)
+    (tmp_path / "state").mkdir()
+    (tmp_path / "state/online-image.txt").write_bytes(pin)
+    checks = {check.name: check for check in doctor.check_docker(tmp_path)}
+    assert checks["docker"].status == "ok" and checks["sandbox_image"].status == "fail" and checks["sandbox_image"].hint
