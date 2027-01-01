@@ -33,7 +33,6 @@ This protects the wrapper's boundary only. It does nothing about what the text i
 
 import re
 import unicodedata
-from bisect import bisect_right
 from functools import lru_cache
 from urllib.parse import quote
 
@@ -59,8 +58,6 @@ _HAS_LESS_THAN = re.compile(f'[{"".join(LESS_THAN)}]')
 # Default-ignorable code points outside category Cf: variation selectors, fillers, the combining grapheme joiner.
 _IGNORABLE = ((0x034F, 0x034F), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F), (0x2065, 0x2065),
               (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0xE0000, 0xE0FFF))
-# Linear: a gap cannot contain another '<', so no position of the mask is walked twice.
-_GAP = re.compile(r'<\.*')
 # Skipped when reading: format characters, combining marks, surrogates, private-use and unassigned code points.
 _UNREAD = frozenset({'Cf', 'Mn', 'Me', 'Mc', 'Cs', 'Co', 'Cn'})
 # The controls a reader sees as space. Every other control is skipped like an invisible character.
@@ -92,63 +89,45 @@ def _read_as(char: str) -> str:
     return ''.join(item for item in folded if not _unread(item))
 
 
-# Precomputed ASCII fast-path: (folded_char, mask_char) for ord < 128.
-_ASCII_TABLE = tuple(
-    (_read_as(chr(i)), '<' if _read_as(chr(i)) == '<' else ('x' if (chr(i).isalnum() or chr(i) == '_') else '.'))
-    for i in range(128)
-)
-
-
 def _tag_starts(pieces: list) -> set:
     """``(piece, index)`` of every less-than sign that starts a wrapper tag, the pieces read one after the other as
-    they are serialised. A piece is a string, or None for a number, true, false or null. Linear in the total length."""
-    if not any(piece is not None and _HAS_LESS_THAN.search(piece) for piece in pieces):
-        return set()
-    reading, mask, source = [], [], []
-    ascii_table = _ASCII_TABLE
-    for number, piece in enumerate(pieces):
-        if piece is None:  # digits and letters: they end any gap
-            reading.append('0')
-            mask.append('x')
-            source.append(None)
-            continue
-        for index, char in enumerate(piece):
-            code = ord(char)
-            if code < 128:
-                folded, mask_ch = ascii_table[code]
-                if not folded:
-                    continue
-                reading.append(folded)
-                mask.append(mask_ch)
-                source.append((number, index))
-                continue
+    they are serialised. A piece is a string, or None for a number, true, false or null.
+
+    Only what follows a less-than sign is read: its gap, then as many characters as the name has. Neither part reads
+    past another less-than sign, so no character is read twice and the walk is linear in the total length."""
+    return {(number, found.start())
+            for number, piece in enumerate(pieces) if piece is not None
+            for found in _HAS_LESS_THAN.finditer(piece) if _starts_tag(pieces, number, found.start() + 1)}
+
+
+def _starts_tag(pieces: list, number: int, index: int) -> bool:
+    """Does the tag name follow, from ``index`` of piece ``number`` on, after nothing but gap characters?"""
+    reading = []
+    gap = None  # how much of the reading is gap, once something has ended it
+    while number < len(pieces):
+        piece = pieces[number]
+        if piece is None:  # digits and letters: they end any gap and are never part of the name
+            break
+        for at in range(index, len(piece)):
+            char = piece[at]
             folded = _read_as(char)
             if not folded:
                 continue
+            if '<' in folded:
+                number = len(pieces)
+                break
             # Only a plain ASCII letter, digit or '_' makes the '<' before it the start of another name.
-            plain = char.isascii() and (char.isalnum() or char == '_')
-            for item in folded:
-                reading.append(item)
-                mask.append('<' if item == '<' else 'x' if plain else '.')
-                source.append((number, index))
-        reading.append('"')  # the punctuation between two serialised strings: part of a gap, never of the name
-        mask.append('.')
-        source.append(None)
-    text = ''.join(reading)
-    names = []
-    at = text.find(TAG)
-    while at >= 0:
-        names.append(at)
-        at = text.find(TAG, at + 1)
-    if not names:
-        return set()
-    starts = set()
-    for gap in _GAP.finditer(''.join(mask)):
-        # The name may begin right after the gap or anywhere inside it (fullwidth letters are gap characters too).
-        following = bisect_right(names, gap.start())
-        if following < len(names) and names[following] <= gap.end():
-            starts.add(source[gap.start()])
-    return starts
+            if gap is None and char.isascii() and (char.isalnum() or char == '_'):
+                gap = len(reading)
+            reading.extend(folded)
+            if gap is not None and len(reading) >= gap + len(TAG):
+                number = len(pieces)
+                break
+        else:
+            reading.append('"')  # the punctuation between two serialised strings: part of a gap, never of the name
+            number, index = number + 1, 0
+    # The name may begin right after the gap or anywhere inside it (fullwidth letters are gap characters too).
+    return 0 <= ''.join(reading).find(TAG) <= (len(reading) if gap is None else gap)
 
 
 def _rewrite(text: str, found: list, address: range) -> str:
