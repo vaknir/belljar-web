@@ -163,6 +163,11 @@ function capFrame(frame, cap = FRAME_CAP) {
   if (Buffer.byteLength(encoded) <= cap) return encoded;
   const size = () => Buffer.byteLength(JSON.stringify(frame));
   const snap = frame.snapshot;
+  // Passages are for reading only: they go before any node does, and losing them is not a truncated page.
+  if (snap.nodes?.some(node => node.passage !== undefined)) {
+    snap.nodes.forEach(v2.dropPassage);
+    if (size() <= cap) return JSON.stringify(frame);
+  }
   frame.error_kind ??= 'output_limit';
   snap.truncated = true;
   const nodes = snap.nodes ?? [], html = snap.html;

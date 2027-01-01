@@ -16,6 +16,8 @@ const {createVisibility} = require('./visibility.cjs');
 
 const MAX_NODES = 1500;
 const MAX_TEXT = 300;
+const MAX_PASSAGE = 6000;          // the whole paragraph behind a `text`, for reading only (see passageText)
+const MAX_PASSAGES = 300_000;      // ... and all of them in one snapshot
 const MAX_FRAMES = 6;
 const MAX_FRAME_DEPTH = 3;
 const MAX_FRAME_BYTES = 1_900_000; // headroom under the 2,000,000-byte frame cap
@@ -57,8 +59,7 @@ function createDescriber(V) {
   // controls. A variation selector or a filler between the letters of a secret must not stop the match.
   const INVISIBLE = /[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffc\u{13430}-\u{1343f}\u{1bca0}-\u{1bca3}\u{1d173}-\u{1d17a}\u{e0000}-\u{e0fff}]/gu;
   const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
-  const scrub = value => {
-    const patterns = world().redact;
+  const scrub = (value, patterns = world().redact) => {
     if (!patterns.length || !value) return value;
     let out = String(value).normalize('NFKC').replace(INVISIBLE, '').replace(CONTROL, ' ').replace(/\s/g, ' ');
     // The marker itself is part of the alternation (first), so scrubbing is IDEMPOTENT: a second pass over
@@ -356,10 +357,19 @@ function createDescriber(V) {
 
   // ---- directly owned text; inline children merge in ----
   const ownCache = new Map();
-  function ownText(el, ancestorStruck) {
-    if (ancestorStruck === undefined && ownCache.has(el)) return ownCache.get(el);
+  const spaceOnly = el => kids(el).some(node => node.nodeType === 3 && node.data !== '' && !node.data.trim());
+  let gaps = 0;   // how many such spaces ownText has added
+  // A typed code shown in two groups ("123<span>&nbsp;</span>456") is still that code. `close` are the words of `value` without such
+  // added spaces. It is searched as if the spaces inside a secret were optional, so it finds all that was found in `value`. When it finds
+  // more, this is the redacted text, else `value`.
+  const withoutSplitSecret = (value, close) => {
+    const found = scrub(close, world().redactClose), squash = text => text.replace(/\s/g, '');
+    return found.includes('[redacted]') && squash(found) !== squash(value) ? found.replace(/\s+/g, ' ').trim() : value;
+  };
+  function ownText(el, ancestorStruck, close = false) {
+    if (ancestorStruck === undefined && !close && ownCache.has(el)) return ownCache.get(el);
     const assessment = V.assess(el);
-    const struckHere = ancestorStruck || assessment.struck;
+    const struckHere = ancestorStruck || assessment.struck, had = gaps;
     let out = '';
     for (const node of kids(el)) {
       if (node.nodeType === 3) {
@@ -370,15 +380,126 @@ function createDescriber(V) {
         if (!INLINE.has(t) || SKIP.has(t) || structuralRole(node)) continue;
         const child = V.assess(node);
         if (child.removed || isIconCandidate(node)) continue;
-        const inner = norm(ownText(node, struckHere));
-        out += inner && child.struck && !struckHere ? ' ~~' + inner + '~~ ' : inner ? ' ' + inner + ' ' : '';
+        const inner = norm(ownText(node, struckHere, close));
+        // An element that holds only the space between two words ("20<span>&nbsp;</span>November") is that space.
+        if (inner) out += child.struck && !struckHere ? ' ~~' + inner + '~~ ' : ' ' + inner + ' ';
+        else if (!close && spaceOnly(node)) {out += ' '; gaps++;}
       }
     }
-    const text = norm(out);
-    if (ancestorStruck === undefined) ownCache.set(el, text);
+    if (ancestorStruck !== undefined || close) return close ? out : norm(out);
+    let text = norm(out);
+    if (gaps > had && world().redact.length) text = withoutSplitSecret(text, ownText(el, undefined, true));
+    ownCache.set(el, text);
     return text;
   }
   const isMerged = el => INLINE.has(tag(el)) && !structuralRole(el) && !isIconCandidate(el);
+
+  // ---- the whole passage, for reading ----
+  // ownText leaves out what has a node of its own: a link, and phrasing outside INLINE (<code>). A sentence then reads "The station
+  // combines the American and the Soviet .". The passage is every visible word in reading order, spaced as the page spaces it. It
+  // is a second field: guards, deltas and refs keep reading `text`.
+  const PHRASING = new Set([...INLINE, 'code','kbd','samp','var','q','cite','dfn','s','del','ins','data','tt','font','a']);
+  const PASSAGE_CHILDREN = 12_000;
+  const edge = value => parseFloat(value) > 0;
+  const inPassage = node => {
+    const role = structuralRole(node);
+    return role ? role === 'link' && !has(node, 'contenteditable') : PHRASING.has(tag(node));   // typed text in a link is not page text
+  };
+  // Does an element hold words that its `text` leaves out? After a look at its first children it is assumed to.
+  const leavesOut = (el, look = {n: 50}) => kids(el).some(node => node.nodeType === 1 && inPassage(node) &&
+    (look.n-- <= 0 || !INLINE.has(tag(node)) || structuralRole(node) || leavesOut(node, look)));
+  // A text node's words, null when they are hidden. Measured once: every element around it can ask.
+  const wordsIn = new WeakMap();
+  const visibleWords = (node, assessment) => {
+    if (!wordsIn.has(node)) wordsIn.set(node, assessment.textHidden(node) ? null : node.data.replace(/\s+/g, ' '));
+    return wordsIn.get(node);
+  };
+  // `read` is one reading of one passage. It stops for good at read.max characters (`full`), or after read.n children or 150 levels (`cut`).
+  //   said    never more than the characters read so far take in the passage
+  //   spent   never less, so what ends at `spent` <= the passage's length stands in it
+  //   inside  element -> [spent at its start, at its end] of those whose words were read
+  //   trace   where the words stand, for the layout pass (snapshot_v3.cjs wordsHidden): ">2" goes into the element's child element 2,
+  //           "t0" is its text child 0 (blank ones are not counted), "<" goes back
+  function passageText(el, read, ancestorStruck = false, depth = 0) {
+    if (depth > 150) {read.cut = true; return '';}   // as deep as the page is walked
+    const assessment = V.assess(el), struckHere = ancestorStruck || assessment.struck, {trace} = read;
+    let out = '', elements = 0, texts = 0;
+    const add = (piece, extra = 0) => {out += piece; read.spent += extra;};
+    for (const node of kids(el)) {
+      if (read.said > read.max) read.full = true;
+      if (read.full || read.cut) break;
+      if (read.n-- <= 0) {read.cut = true; break;}
+      if (node.nodeType === 3) {
+        // The space between two inline pieces can be a text node of its own, which has no visible box to judge.
+        if (!node.data.trim()) {add(' ', 1); continue;}
+        const at = texts++, words = visibleWords(node, assessment);
+        if (words === null) continue;
+        // A lone zero-width space has no box and no word.
+        if (words.replace(INVISIBLE, '').trim()) trace.push('t' + at);
+        add(words.slice(0, read.max + 1), words.length);
+        if (words.length > read.max + 1) read.full = true;
+        read.said += words.trim().length;
+      } else if (node.nodeType === 1) {
+        const at = elements++, t = tag(node);
+        if (t === 'br') {add(' ', 1); continue;}
+        if (SKIP.has(t) || !inPassage(node)) continue;
+        const child = V.assess(node);
+        if (child.removed || isIconCandidate(node)) continue;
+        const {style} = child, inline = style.display === 'inline' && (!style.cssFloat || style.cssFloat === 'none');
+        const struck = child.struck && !struckHere ? ' ~~' : '';
+        const before = (inline && !edge(style.marginLeft) && !edge(style.paddingLeft) ? '' : ' ') + struck;
+        const after = (struck && '~~ ') + (inline && !edge(style.marginRight) && !edge(style.paddingRight) ? '' : ' ');
+        const from = trace.length, start = read.spent;
+        trace.push('>' + at);
+        read.spent += before.length;   // it stands before the words of the elements inside, too
+        const inner = passageText(node, read, struckHere, depth + 1);
+        if (trace.length > from + 1) trace.push('<'); else trace.length = from;   // no word in it
+        if (!inner.trim()) {if (inner) add(' ', 1); continue;}
+        add(before + (struck ? inner.trim() : inner) + after, after.length);
+        read.inside.set(node, [start, read.cut || read.full ? Infinity : read.spent]);
+      }
+    }
+    return out;
+  }
+  // Does a typed secret stand in redacted text with spaces or strike marks between its letters, however the page draws them apart?
+  const splitSecretIn = text => [text, text.replace(/~~/g, '')].some(words => {
+    const bare = words.replace(/\s+/g, '');
+    return world().redactBare.some(re => (bare.match(re) || []).some(found => found.toLowerCase() !== '[redacted]'));
+  });
+  // {text, cut, words, trace} of an element whose `text` is not the whole story, {refused} when it has no passage although its `text`
+  // leaves words out, else null. `page`: the characters and children the page's passages have left, and the elements refused before.
+  function passageOf(el, text, maxText, max, page) {
+    if (text.length <= maxText && !kids(el).some(node => node.nodeType === 1)) return null;
+    if (tag(el) === 'details' && !el.open) return null;   // closed: only its summary shows, which has its own node
+    const none = () => (leavesOut(el) ? {refused: true} : null);
+    if (page.refused.has(el) || page.children <= 0) return none();
+    // With typed secrets a little more is read than is kept: where reading stops, the last characters can be the start of one.
+    const {longest = 0} = world(), n = Math.min(PASSAGE_CHILDREN, page.children);
+    const read = {n, max: max + longest, said: 0, spent: 0, cut: false, full: false, inside: new Map(), trace: []};
+    const raw = passageText(el, read), stopped = read.cut || read.full;
+    page.children -= n - Math.max(read.n, 0);
+    if (read.cut && n < PASSAGE_CHILDREN) return none();   // the page's allowance ended in the middle
+    let whole = norm(raw);
+    const changed = longest > 0 && whole !== raw.replace(/\s+/g, ' ').trim();
+    if (longest && splitSecretIn(whole)) return none();
+    if (longest && stopped) {
+      let end = whole.length;
+      for (let left = longest; end > 0 && left > 0; end--) if (!/[\s~]/.test(whole[end - 1])) left--;
+      whole = whole.slice(0, end).trim();
+    }
+    if (stopped && whole.length <= Math.min(text.length, maxText)) return none();   // it says no more than `text` does
+    if (!whole || (whole === text && text.length <= maxText)) return null;
+    const said = whole.slice(0, max), cut = stopped || whole.length > max, words = new Set();
+    const fits = said.length <= page.chars;
+    for (const [node, [start, end]] of read.inside) {
+      // Only what stands in the passage to its last word needs no node of its own for reading. Redaction moves words: then nothing is sure.
+      if (fits && (!cut || (!changed && end <= said.length))) words.add(node);
+      else if (!fits || start <= said.length) page.refused.add(node);   // what was read once is not read again at every level
+    }
+    if (!fits) return none();
+    page.chars -= said.length;
+    return {text: said, cut, words, trace: read.trace.join('')};
+  }
 
   // ---- accessible name (simplified accname 1.2; first non-empty wins) ----
   function labelText(el) {
@@ -854,13 +975,20 @@ function createDescriber(V) {
     return out;
   }
 
-  const setRedaction = patterns => {world().redact = (patterns || []).map(([source, flags]) => new RegExp(source, flags));};
+  const setRedaction = patterns => {
+    world().redact = (patterns || []).map(([source, flags]) => new RegExp(source, flags));
+    // The same secrets with the spaces inside them optional (withoutSplitSecret), and without any space (splitSecretIn).
+    world().redactClose = (patterns || []).map(([source, flags]) => new RegExp(source.replace(/(?<!\(\?:)\\s\+(?!\))/g, '\\s*'), flags));
+    world().redactBare = (patterns || []).map(([source, flags]) => new RegExp(source.replace(/\\s\+/g, '').replaceAll('|(?:)', ''), flags));
+    world().longest = (patterns || []).reduce((sum, [source]) => sum + source.length, 0);   // no secret is longer than its pattern
+  };
   return {world, setRedaction, scrub, scrubUrl, keep, lidOf, tag, kids, attr, has, frameSrc, parentOf, isConnectedOf, SKIP, INLINE, norm, cap,
-    structuralRole, isClickable, ownText, isMerged, isIconCandidate, iconInfo, collectIcons, scanShadow,
+    structuralRole, isClickable, ownText, leavesOut, passageOf, isMerged, isIconCandidate, iconInfo, collectIcons, scanShadow,
     classState, classStateOrRow, describe, hintToken, roleOf, scanForms};
 }
 
-// pageCollect(V, D, {maxNodes, maxText}) -> {token, url, title, nodes, omitted, walkLimited}
+// pageCollect(V, D, {maxNodes, maxText, maxPassage, maxPassages}) -> {token, url, title, nodes, omitted, walkLimited}
+// Without maxPassages there are no passages; 0 means the page's allowance for them is used up.
 function pageCollect(V, D, arg) {
   const {maxNodes, maxText} = arg;
   const paths = arg.paths === true;
@@ -869,6 +997,16 @@ function pageCollect(V, D, arg) {
   const world = D.world();
   const out = [], absorbed = new WeakSet();
   let omitted = 0, visited = 0, walkLimited = false;
+  // Reading only: what this page may still spend on passages, and for each element whose words one holds the node it belongs to.
+  const page = arg.maxPassages === undefined ? null : {chars: arg.maxPassages, children: 200_000, refused: new WeakSet()};
+  const told = new Map();
+  // Words of an element that gets no node of its own are in no passage either: nothing else would say where they come from.
+  const untell = el => {
+    const holder = told.get(el);
+    if (holder?.passage === undefined) return;
+    delete holder.passage; delete holder.passage_cut; delete holder._w;
+    for (const node of out) if (node === holder || node.within === holder.lid && node._l) node.text_cut = true;
+  };
   const push = node => {if (out.length < maxNodes) out.push(node); else omitted++;};
   // Very large listboxes (Etihad's origin typeahead lists 1,532 airports): keep the first
   // `optionLimit` options plus any selected one, collapse the rest into one text node with the
@@ -888,9 +1026,14 @@ function pageCollect(V, D, arg) {
   function walk(el, ctx) {
     // With `paths` (snapshot v3 only) every emitted node carries its element-child path from <body> ("0.3.1"), the key
     // snapshot_v3.cjs joins on with the CDP DOM snapshot. It never leaves the container.
-    const emit = node => {if (paths) node._p = ctx.path; push(node);};
-    if (++visited > 60000) {walkLimited = true; return;}
-    if (ctx.level > 150) {omitted++; return;}
+    const emit = node => {
+      if (paths) node._p = ctx.path;
+      if (told.has(el)) node.within = told.get(el).lid;
+      if (out.length >= maxNodes) untell(el);
+      push(node);
+    };
+    if (++visited > 60000) {walkLimited = true; untell(el); return;}
+    if (ctx.level > 150) {omitted++; untell(el); return;}
     const t = D.tag(el);
     if (D.SKIP.has(t)) return;
     const assessment = V.assess(el);
@@ -917,8 +1060,10 @@ function pageCollect(V, D, arg) {
     }
     const clickable = !role && !ctx.inInteractive && D.isClickable(el, assessment);
     let next = ctx;
+    let title = ctx.title;  // the level of the heading this element sits in, when the heading has no words outside its link
     if (role || clickable) {
       const node = D.describe(el, {depth: ctx.depth, clickable, struck, cardParts: arg.cardParts});
+      if (title && role === 'link') node.title_level = title;
       node.icons = D.collectIcons(el, absorbed, true);
       if (D.isIconCandidate(el)) {const own = D.iconInfo(el); if (own) node.icons.unshift(own); node.icons.length = Math.min(node.icons.length, 3);}
       if (!node.icons.length) delete node.icons;
@@ -929,6 +1074,17 @@ function pageCollect(V, D, arg) {
       const text = D.ownText(el);
       if (text) {
         const node = {lid: D.lidOf(el), kind: 't', depth: Math.min(ctx.depth, 6), tag: t, text: D.cap(text, maxText)};
+        if (text.length > maxText) node.text_cut = true;
+        const passage = !page || told.has(el) ? null : D.passageOf(el, text, maxText, arg.maxPassage, page);
+        // Inside a passage its `text` can lack words that the passage has: see dropPassage.
+        if (told.has(el) && D.leavesOut(el)) node[told.get(el).passage === undefined ? 'text_cut' : '_l'] = true;
+        if (passage?.refused) node.text_cut = true;
+        else if (passage) {
+          node.passage = passage.text;
+          if (passage.cut) node.passage_cut = true;
+          if (paths) node._w = passage.trace;
+          for (const word of passage.words) told.set(word, node);
+        }
         const heading = D.roleOf(el);
         if (heading === 'heading') node.role = 'heading';
         const state = {};
@@ -955,6 +1111,9 @@ function pageCollect(V, D, arg) {
       } else next = {depth: ctx.depth, level: ctx.level + 1, inInteractive: false, struck, group: ctx.group};
     } else next = {depth: ctx.depth, level: ctx.level + 1, inInteractive: ctx.inInteractive, struck, group: ctx.group};
     if (t === 'svg') return;
+    if (!title && !ctx.inInteractive && !(role || clickable) && D.roleOf(el) === 'heading' && !D.ownText(el))
+      title = /^h[1-6]$/.test(t) ? Number(t[1]) : 2;
+    if (title && next.title !== title) next = {...next, title};
     // A closed <details> hides everything but its <summary>.
     const closedDetails = t === 'details' && !el.open;
     let index = 0;
@@ -1085,10 +1244,12 @@ async function collectSnapshot(page, opts = {}) {
   let omitted = 0, walkLimited = false, title = '';
   const shadow = {roots: 0, controls: 0, payment_field: false};
   const formSubmits = [];
+  let passagesLeft = opts.maxPassages ?? MAX_PASSAGES;
 
   async function visit(frame, level, baseDepth, parentOrigin) {
     const fidx = frames.length;
-    const raw = await evaluateWithRetry(frame, collectInPage, {maxNodes: Math.max(maxNodes - nodes.length, 0), maxText: MAX_TEXT, optionLimit: opts.optionLimit ?? OPTION_LIMIT,
+    const raw = await evaluateWithRetry(frame, collectInPage, {maxNodes: Math.max(maxNodes - nodes.length, 0), maxText: MAX_TEXT,
+      maxPassage: MAX_PASSAGE, maxPassages: passagesLeft, optionLimit: opts.optionLimit ?? OPTION_LIMIT,
       redact: redactArg, cardParts: opts.cardParts === true && !patterns.length, paths: !!opts.paths && fidx === 0});
     const doc = documentFor(state, frame, raw.token);
     const url = raw.url;
@@ -1098,6 +1259,7 @@ async function collectSnapshot(page, opts = {}) {
     omitted += raw.omitted;
     walkLimited = walkLimited || raw.walkLimited;
     if (Array.isArray(raw.forms)) for (const form of raw.forms) if (formSubmits.length < 60) formSubmits.push({...form, frame: fidx});
+    const holders = new Map();  // this frame's elements with a passage: lid -> node
     if (raw.shadow) {shadow.roots += raw.shadow.roots; shadow.controls += raw.shadow.controls; shadow.payment_field = shadow.payment_field || raw.shadow.payment_field;}
     for (const item of raw.nodes) {
       if (item.kind === 'frame') {
@@ -1107,13 +1269,23 @@ async function collectSnapshot(page, opts = {}) {
         if (placeholder) nodes.push(placeholder);
         continue;
       }
-      if (nodes.length >= maxNodes) {omitted++; continue;}
-      const {lid, fp, _p, ...rest} = item;  // `fp` (raw fingerprint text) is recorded below and never emitted
+      const holder = holders.get(item.within);
+      if (nodes.length >= maxNodes) {omitted++; if (holder) dropPassage(holder); continue;}
+      const {lid, fp, _p, _w, _l, within, ...rest} = item;  // `fp` (raw fingerprint text) is recorded below and never emitted
       // `clickable`: found by its pointer cursor, which is how it must be described again (label fusion can give it another role).
       const ref = issueRef(state, frame, doc, item.kind, lid, {fingerprint: fingerprintOf(item), submit: !!item.submit,
         role: item.role, clickable: item.clickable === true});
       if (opts.paths && typeof _p === 'string') opts.paths.set(ref, _p);  // snapshot v3's join key, main frame only
-      nodes.push({id: ref, ...rest, depth: Math.min(item.depth + baseDepth, 6), frame: fidx});
+      const node = {id: ref, ...rest, depth: Math.min(item.depth + baseDepth, 6), frame: fidx};
+      if (item.passage) {
+        passagesLeft -= item.passage.length;
+        holders.set(lid, node);
+        lacking.set(node, []);
+        if (typeof _w === 'string') opts.passagePaths?.set(ref, _w);
+      }
+      if (holder) node.within = holder.id;
+      if (holder && _l) lacking.get(holder).push(node);
+      nodes.push(node);
     }
   }
 
@@ -1147,8 +1319,14 @@ async function collectSnapshot(page, opts = {}) {
   let limitedBy = walkLimited || omitted > 0 ? 'nodes' : null;
   const snapshot = {title, url: page.url(), document_id: mainDoc.id, nodes, truncated: false, omitted, frames, limited_by: limitedBy, shadow, form_submits: formSubmits};
   redactSnapshotText(snapshot, redact);
-  // 2,000,000-byte frame cap: drop nodes from the end (document order) until it fits.
+  // 2,000,000-byte frame cap: drop passages from the end, then nodes from the end (document order), until it fits.
   let size = Buffer.byteLength(JSON.stringify(snapshot));
+  for (let i = nodes.length - 1; i >= 0 && size > maxBytes; i--) {
+    if (nodes[i].passage === undefined) continue;
+    size -= Buffer.byteLength(JSON.stringify(nodes[i]));
+    dropPassage(nodes[i]);
+    size += Buffer.byteLength(JSON.stringify(nodes[i]));
+  }
   if (size > maxBytes) {
     const base = size - snapshot.nodes.reduce((sum, node) => sum + Buffer.byteLength(JSON.stringify(node)) + 1, 0);
     let used = base, keep = 0;
@@ -1164,6 +1342,14 @@ async function collectSnapshot(page, opts = {}) {
   snapshot.truncated = snapshot.omitted > 0;
   return snapshot;
 }
+
+// The `text` that stays lacks the words of links, so it says that it is cut. So does the text of an element inside that lacks some too.
+const lacking = new WeakMap();   // node with a passage -> those elements' nodes
+const dropPassage = node => {
+  if (node.passage === undefined) return;
+  delete node.passage; delete node.passage_cut;
+  for (const one of [node, ...lacking.get(node) || []]) one.text_cut = true;
+};
 
 const escapeRe = text => text.replace(/[.*+?^${}()|[\]\\\/-]/g, '\\$&');
 // application/x-www-form-urlencoded: everything but [A-Za-z0-9*-._] is %XX (UTF-8), a space is '+'.
@@ -1237,7 +1423,7 @@ function redactUrl(redact, url) {
 // fields (ids, refs, tags, roles, input types, document ids, frame indexes) are never touched: a one-letter
 // secret must not turn `e41` or `op` into garbage.
 // (frame_host is a hostname the payment-context rule reads: never rewritten.)
-const TEXT_FIELDS = ['name', 'desc', 'text', 'label', 'value', 'own_text', 'field_text'];
+const TEXT_FIELDS = ['name', 'desc', 'text', 'passage', 'label', 'value', 'own_text', 'field_text'];
 const URL_FIELDS = ['href'];
 function redactSnapshotText(snapshot, redact) {
   snapshot.title = redact(snapshot.title);
@@ -1308,6 +1494,6 @@ async function resolveRef(page, ref, opts = {}) {
 }
 
 module.exports = {collectSnapshot, resolveRef, makeRedactor, secretPatterns, secretSources, normalizeText, redactUrl, redactSnapshotText,
-  markSecretElement, stateFor,
-  LIMITS: {MAX_NODES, MAX_TEXT, MAX_FRAMES, MAX_FRAME_DEPTH, MAX_FRAME_BYTES, OPTION_LIMIT},
+  markSecretElement, stateFor, dropPassage,
+  LIMITS: {MAX_NODES, MAX_TEXT, MAX_PASSAGE, MAX_PASSAGES, MAX_FRAMES, MAX_FRAME_DEPTH, MAX_FRAME_BYTES, OPTION_LIMIT},
   inPage: {createDescriber, pageCollect, pageLookup, pageProbe, compose}};

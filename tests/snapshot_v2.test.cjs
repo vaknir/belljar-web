@@ -289,7 +289,8 @@ function fakeDom() {
   document.title = 't';
   const context = vm.createContext({crypto: require('node:crypto').webcrypto, Node: FNode, Element: FElement, DocumentFragment: FFragment, Document: FDocument, HTMLLabelElement: FLabel, HTMLFormElement: FForm, URL,
     document, getComputedStyle: () => ({}), scrollX: 0, scrollY: 0, console});
-  const V = {assess: el => ({rect: {left: 0, top: 0, width: 10, height: 10}, removed: !!el._hidden, struck: false, style: {visibility: 'visible'}, textHidden: () => false})};
+  const V = {assess: el => ({rect: {left: 0, top: 0, width: 10, height: 10}, removed: !!el._hidden, struck: !!el._struck,
+    style: {visibility: 'visible', display: 'inline', ...el._style}, textHidden: () => !!el._blind})};
   const D = vm.runInContext(`(${v2.inPage.createDescriber.toString()})`, context)(V);
   return {D, V, context, document, el, add, root, FElement, FLabel, FForm, FText};
 }
@@ -542,4 +543,351 @@ test('numeric-free long story links retain their two visible fragments only in o
   assert.equal(D.describe(link, {depth: 0}).card_runs, undefined);
   assert.deepEqual(Array.from(D.describe(link, {depth: 0, cardParts: true}).card_runs),
     parts.map(s => s.replace(/ /g, '').length));
+});
+
+// ---- whole passages, for reading only -------------------------------------------------------------------------------------------
+
+// h(tag, attrs, ...kids): an element whose string kids are text nodes; `marks` are the visibility flags of fakeDom's V.
+function passagePage(build) {
+  const dom = fakeDom();
+  const h = (tag, attrs, ...kids) => {
+    const {marks, ...rest} = attrs || {};
+    return Object.assign(dom.el(tag, rest, ...kids.map(kid => (typeof kid === 'string' ? new dom.FText(kid) : kid))), {nodeType: 1}, marks);
+  };
+  dom.document.body = h('body', {marks: {_style: {display: 'block'}}}, ...build(h));
+  const collect = vm.runInContext('(' + v2.inPage.pageCollect.toString() + ')', dom.context);
+  return (arg = {}) => JSON.parse(JSON.stringify(collect(dom.V, dom.D, {maxNodes: 100, maxText: 300, maxPassage: 6000,
+    maxPassages: 300_000, redact: [], ...arg}))).nodes;
+}
+const link = (h, words, attrs = {}) => h('a', {href: '/x', ...attrs}, words);
+
+test('a passage holds the words of links and code where the page has them, and `text` stays what guards and deltas read', () => {
+  const build = h => [h('p', {}, 'The ', h('b', {}, 'ISS'), ' is the ', link(h, 'political product'), ' of ', link(h, h('i', {}, 'co')),
+    link(h, 'operation'), ', see ', h('code', {}, 'foo()'), '.')];
+  const nodes = passagePage(build)();
+  const [p, ...rest] = nodes;
+  assert.equal(p.passage, 'The ISS is the political product of cooperation, see foo().');
+  assert.equal(p.text, 'The ISS is the of , see .', 'the words of links stay out of `text`');
+  assert.deepEqual(rest.map(n => [n.kind, n.name || n.text, n.within === p.lid]),
+    [['e', 'political product', true], ['e', 'co', true], ['e', 'operation', true], ['t', 'foo()', true]]);
+  // Without passages the same nodes come out, field for field.
+  const bare = passagePage(build)({maxPassages: undefined});
+  assert.deepEqual(nodes.map(({passage, within, ...node}) => node), bare);
+});
+
+test('a long paragraph is cut in `text`, says so, and is whole in its passage up to the passage limit', () => {
+  const long = 'word '.repeat(200) + 'END', huge = 'word '.repeat(2000) + 'END';
+  const [a, b, c] = passagePage(h => [h('p', {}, long), h('p', {}, huge), h('p', {}, 'short')])();
+  assert.equal(a.text.length, 300);
+  assert.equal(a.text_cut, true);
+  assert.equal(a.passage, long);
+  assert.equal(a.passage_cut, undefined);
+  assert.equal(b.passage.length, 6000);
+  assert.equal(b.passage_cut, true);
+  assert.deepEqual([c.text, c.text_cut, c.passage], ['short', undefined, undefined], 'nothing is sent twice');
+  // The page's allowance runs out in reading order, and a paragraph without a passage still says it is cut.
+  const [first, second] = passagePage(h => [h('p', {}, long), h('p', {}, long)])({maxPassages: long.length});
+  assert.equal(first.passage, long);
+  assert.deepEqual([second.passage, second.text_cut], [undefined, true]);
+});
+
+test('near the end of the allowance a paragraph has its whole passage or none, and one without says that its text is cut', () => {
+  const build = h => [h('p', {}, 'word '.repeat(100) + 'END'), h('p', {}, 'See ', link(h, 'the long guide'), ' first.'), h('p', {}, 'plain')];
+  for (const maxPassages of [503, 510, 0]) {
+    const [a, b, , c] = passagePage(build)({maxPassages});
+    assert.deepEqual([a.passage?.length, a.text_cut], maxPassages ? [503, true] : [undefined, true]);
+    assert.deepEqual([b.text, b.passage, b.text_cut], ['See first.', undefined, true], `${maxPassages}: no part of it, and it says so`);
+    assert.deepEqual([c.text, c.text_cut], ['plain', undefined]);
+    const bold = passagePage(h => [h('p', {}, 'word '.repeat(100) + 'END'), h('p', {}, h('b', {}, '1229'), '. the keeper')])({maxPassages})[1];
+    assert.deepEqual([bold.text, bold.text_cut], ['1229 . the keeper', undefined], 'no word is missing');
+  }
+  const [, b, link_] = passagePage(build)({maxPassages: 503 + 'See the long guide first.'.length});
+  assert.deepEqual([b.passage, b.text_cut, link_.within], ['See the long guide first.', undefined, b.lid]);
+});
+
+test('a link without words, hidden or not, is no part of a passage; a closed <details> has none', () => {
+  const build = h => [h('p', {}, 'Signature ', link(h, 'str'), h('a', {href: '#x', marks: {_blind: true}}, '\u00b6')),
+    Object.assign(h('details', {}, h('summary', {}, 'More'), 'loose ', link(h, 'CLOSED-LINK')), {open: false}),
+    Object.assign(h('details', {}, h('summary', {}, 'Less'), 'open ', link(h, 'shown')), {open: true})];
+  const nodes = passagePage(build)();
+  assert.equal(nodes[0].passage, 'Signature str');
+  assert.deepEqual(nodes.filter(n => n.within === nodes[0].lid).map(n => n.name), ['str'], 'the permalink points at nothing');
+  assert.deepEqual(nodes.filter(n => n.tag === 'details').map(n => n.passage), [undefined, 'open shown']);
+  assert.ok(!JSON.stringify(nodes).includes('CLOSED-LINK'));
+});
+
+test('where the words of a passage stand is recorded for the layout pass, and never leaves the container', async () => {
+  const build = h => [h('p', {}, 'a ', h('b', {}, ' '), ' ', link(h, h('i', {}, 'b'), {}), h('button', {}, 'No'), ' c', h('code', {marks: {_hidden: true}}, 'x'),
+    h('a', {href: '#p'}, '\u200b'), h('code', {}, 'd'))];
+  const nodes = passagePage(build)({paths: true});
+  assert.equal(nodes[0].passage.replace(/\u200b/g, ''), 'a b cd');
+  // Text children are counted without blank ones, element children all of them. A zero-width space is no word.
+  assert.equal(nodes[0]._w, 't0>1>0t0<<t1>5t0<');
+  assert.equal(passagePage(build)()[0]._w, undefined);
+  const passagePaths = new Map();
+  const sent = await v2.collectSnapshot(fakePage(fakeFrame({pages: [{token: 'a', nodes}]})), {passagePaths});
+  assert.deepEqual([...passagePaths], [[sent.nodes[0].id, 't0>1>0t0<<t1>5t0<']]);
+  assert.ok(!JSON.stringify(sent).includes('_w'));
+});
+
+test('words of an element that gets no node of its own, past the node limit, are in no passage either', async () => {
+  const build = h => [h('p', {}, 'one ', link(h, 'kept')), h('p', {}, 'two ', link(h, 'kept too'), ' ', h('code', {}, 'DROPPED'))];
+  const nodes = passagePage(build)({maxNodes: 4});
+  assert.deepEqual(nodes.filter(n => n.tag === 'p').map(n => [n.passage, n.text_cut]), [['one kept', undefined], [undefined, true]]);
+  assert.ok(!JSON.stringify(nodes).includes('DROPPED'));
+  assert.equal(passagePage(build)({maxNodes: 5})[2].passage, 'two kept too DROPPED');
+  // The same when nodes of another frame have used up the limit on this side.
+  const many = [{...text(1, 'one'), passage: 'one DROPPED'}, {...button(2, 'DROPPED'), within: 1}];
+  const sent = await v2.collectSnapshot(fakePage(fakeFrame({pages: [{token: 'a', nodes: many}]})), {maxNodes: 1});
+  assert.deepEqual([sent.nodes.length, sent.nodes[0].passage, sent.nodes[0].text_cut], [1, undefined, true]);
+});
+
+test('nested code is read once, also after its paragraph was refused', () => {
+  let node = 'x'.repeat(50);
+  const build = h => {for (let i = 0; i < 60; i++) node = h('code', {}, 'w ', node); return [h('p', {}, 'start ', node)];};
+  const dom = passagePage(build);
+  const nodes = dom({maxPassages: 0, maxNodes: 1000});
+  assert.equal(nodes.length, 61);
+  assert.ok(nodes.every((n, i) => n.passage === undefined && n.text_cut === (i < 60 || undefined)), 'all but the innermost say that words are missing');
+});
+
+test('a typed code that an element with only a space splits is still redacted, in text and passage', () => {
+  const redact = v2.secretPatterns(['123456']).map(re => [re.source, re.flags]);
+  const gap = h => h('span', {}, '\u00a0');
+  const [alone, linked] = passagePage(h => [h('p', {}, 'Code 123', gap(h), '456 on 20', gap(h), 'May'),
+    h('p', {}, 'Code 123', gap(h), '456 ', link(h, 'help'))])({redact});
+  assert.equal(alone.text, 'Code [redacted] on 20May', 'without the added spaces, so that nothing of the code is left');
+  assert.ok(!/123|456/.test(JSON.stringify([alone, linked])));
+  const [clean, whole] = passagePage(h => [h('p', {}, 'On 20', gap(h), 'May'), h('p', {}, 'Code 123456 on 20', gap(h), 'May')])({redact});
+  assert.equal(clean.text, 'On 20 May', 'other words keep their spaces');
+  assert.equal(whole.text, 'Code [redacted] on 20 May', 'also next to a code that is in one piece');
+  // Two typed secrets, one of them with a space: what the spaces hide is still found.
+  const two = v2.secretPatterns(['123456', 'blue horse']).map(re => [re.source, re.flags]);
+  const both = passagePage(h => [h('p', {}, 'Code 123', gap(h), '456 and blue', gap(h), 'horse ', link(h, 'help'))])({redact: two});
+  assert.ok(!/123|456/.test(JSON.stringify(both)));
+});
+
+test('a split secret is found whatever the space in it is: a text node of its own, nested, or one of several secrets', () => {
+  const clean = (secrets, ...inner) => {
+    const redact = v2.secretPatterns(secrets).map(re => [re.source, re.flags]);
+    return JSON.stringify(passagePage(h => [h('p', {}, ...inner.map(kid => (typeof kid === 'function' ? kid(h) : kid)))])({redact}));
+  };
+  const gap = h => h('span', {}, '\u00a0'), help = h => link(h, 'help');
+  assert.ok(!/123|456/.test(clean(['123456'], 'Code ', '123', ' ', '456', ' ', help)), 'text nodes side by side, as React leaves them');
+  assert.ok(!/123|456/.test(clean(['123456'], 'Code 123', h => h('b', {}), ' ', h => h('b', {}), '456 ', help)));
+  // Every other secret here is found with its spaces: one more that is not must not count as a tie.
+  assert.ok(!/123|456|blue|horse/.test(clean(['123456', 'blue horse'], 'Code 123', gap, '456 and blue', gap, 'horse blue', gap, 'horse ', help)));
+  assert.ok(!/cor|rect|horse/.test(clean(['correct horse'], 'Word ', h => h('b', {}, 'cor', h('i', {}, ' '), 'rect'), ' horse ', help)));
+});
+
+test('a split secret is found, or the passage left out, where the page\'s allowance ends', () => {
+  const redact = v2.secretPatterns(['123456']).map(re => [re.source, re.flags]);
+  for (const left of [6, 8, 10, 12]) {
+    // Each filler paragraph is read twice because there are secrets; 200,000 children are allowed.
+    const fill = [];
+    for (let rest = (200_000 - left) / 2; rest > 0; rest -= 3990) fill.push(Math.min(rest, 3990));
+    const nodes = passagePage(h => [...fill.map(n => h('p', {}, h('br', {}), ...Array.from({length: n - 2}, () => ' '), 'z')),
+      h('p', {}, 'LAST Code 123', h('span', {}, '\u00a0'), '456 ', link(h, 'help'))])({redact});
+    const last = nodes.find(n => /LAST/.test(n.text));
+    assert.ok(!/123|456/.test(JSON.stringify(last)), `${left}: ${last.passage}`);
+  }
+});
+
+test('a secret drawn apart, struck in part or with a space of its own in one piece is in no passage, and the text says that it is cut', () => {
+  const redact = v2.secretPatterns(['123456', 'hunter2']).map(re => [re.source, re.flags]);
+  const spaced = {_style: {display: 'inline', marginRight: '4px'}}, padded = {_style: {display: 'inline', paddingLeft: '1px'}};
+  for (const [why, build] of [
+    ['a margin', h => [link(h, h('b', {marks: spaced}, '123')), link(h, '456')]],
+    ['a box for each digit', h => [h('a', {href: '/x'}, ...[...'123456'].map(digit => h('span', {marks: spaced}, digit)))]],
+    ['padding', h => ['hunt', h('em', {marks: padded}, 'er'), '2 ', link(h, 'x')]],
+    ['a strike', h => ['123', h('s', {marks: {_struck: true}}, '456'), ' ', link(h, 'x')]],
+    ['a space inside one piece', h => ['123 ', h('code', {}, '456'), ' ', link(h, 'x')]],
+  ]) {
+    const [p] = passagePage(h => [h('p', {}, 'Code ', ...build(h), ' end')])({redact});
+    assert.deepEqual([p.passage, p.text_cut], [undefined, true], why);
+  }
+  // Words that only look a little like one do no harm.
+  assert.equal(passagePage(h => [h('p', {}, 'Code 12 ', link(h, '34'), ' 5')])({redact})[0].passage, 'Code 12 34 5');
+});
+
+test('a secret with a space at its end, or only spaces, leaves other words alone', () => {
+  for (const secret of ['pass ', '  ']) {
+    const redact = v2.secretPatterns([secret]).map(re => [re.source, re.flags]);
+    const [p] = passagePage(h => [h('p', {}, 'Your ', h('b', {}, 'passport'), h('span', {}, '\u00a0'), 'has ', link(h, 'a stamp'))])({redact});
+    assert.equal(p.text.replaceAll('[redacted]', ' ').trim(), 'Your passport has', JSON.stringify(secret));
+  }
+});
+
+test('where reading stops, the start of a secret is not left at the end of a passage', () => {
+  const redact = v2.secretPatterns(['hunter2']).map(re => [re.source, re.flags]);
+  for (let blanks = 11_988; blanks < 12_000; blanks++) {
+    const [p] = passagePage(h => [h('p', {}, link(h, 'some help about this page'), ...Array.from({length: blanks}, () => ' '), 'Code hun', h('i', {}, 'ter'), '2 and more')])({redact});
+    assert.ok(!/hunt/.test(p.passage || ''), `${blanks}: ${p.passage}`);
+  }
+});
+
+test('a paragraph that ends with one long text says that it is cut, and never ends with the start of a secret', () => {
+  for (const build of [h => [h('p', {}, '\n   ' + 'word '.repeat(1300))], h => [h('p', {}, h('b', {}, '\n ' + 'word '.repeat(1300)))],
+    h => [h('p', {}, 'Hi ', link(h, 'x'), ' ' + 'w\u00adord '.repeat(1300))]]) {
+    for (const redact of [[], v2.secretPatterns(['unrelated']).map(re => [re.source, re.flags])]) {
+      const [p] = passagePage(build)({redact});
+      assert.deepEqual([p.passage_cut, p.passage.length > 4_800], [true, true], p.passage.slice(-20));
+    }
+  }
+  const redact = v2.secretPatterns(['Tr0ub4dor3horse']).map(re => [re.source, re.flags]);
+  for (let fill = 5_900; fill < 6_300; fill += 7) {
+    const [p] = passagePage(h => [h('p', {}, link(h, 'x'), ' \u00ad'.repeat(300) + 'Tr0ub4dor3horse '.repeat(20) + 'y'.repeat(fill - 920) + ' Tr0ub4dor3horse')])({redact});
+    assert.ok(!/Tr0/.test(p.passage || ''), `${fill}: ${p.passage?.slice(-30)}`);
+  }
+  // Nor is there a hole where the levels end, with the rest of the secret in it.
+  const [deep] = passagePage(h => {
+    let inner = 'dor3horse';
+    for (let i = 0; i < 155; i++) inner = h('u', {}, inner);
+    return [h('p', {}, 'word '.repeat(80), 'say Tr0ub4', inner, ' and ' + 'more '.repeat(200), link(h, 'x'))];
+  })({redact});
+  assert.ok(!/Tr0/.test(JSON.stringify(deep)), deep.passage);
+});
+
+test('with a typed secret that is not on the page, long texts are as long as without one', () => {
+  const redact = v2.secretPatterns(['hunter2-xyz']).map(re => [re.source, re.flags]);
+  const build = h => [h('pre', {}, ...Array.from({length: 9000}, (_, i) => h('span', {}, `name${i} `))), h('p', {}, 'Closing words with ', link(h, 'a link'), '.')];
+  const [plain] = passagePage(build)(), [listing, closing] = passagePage(build)({redact});
+  assert.equal(plain.passage.length, 6000);
+  assert.ok(plain.passage.startsWith(listing.passage) && listing.passage.length > 5_900 && listing.passage_cut);
+  assert.equal(closing.passage, 'Closing words with a link.');
+});
+
+test('what stands `within` a passage is really in it, also near the limit, struck, spaced or with a typed secret', () => {
+  // The marks and spaces of an element stand before the words inside it.
+  const spread = {_struck: true, _style: {display: 'inline', marginLeft: '3px'}};
+  for (let length = 5_985; length < 6_000; length++) {
+    const [p, , code] = passagePage(h => [h('p', {}, 'Hi', h('s', {marks: spread}, h('code', {}, 'w'.repeat(length - 1) + 'Z'), ' tail'), ' more')])();
+    assert.ok(code.within !== p.lid || p.passage.includes('Z'), `${length}`);
+  }
+  let seed = 7;
+  const random = n => (seed = (seed * 48271) % 2147483647) % n;
+  const marks = [{}, {_struck: true}, {_style: {display: 'inline', marginLeft: '3px'}}, {_style: {display: 'inline-block'}}];
+  for (let round = 0; round < 40; round++) {
+    const tags = ['code', 's', 'cite', 'a', 'span', 'font'], count = 300 + random(900), secret = ['', 'unrelated', 'q12', 'q7'][round % 4];
+    const build = h => [h('p', {}, ...Array.from({length: count}, (_, i) => {
+      const name = tags[random(tags.length)], words = `q${i}z`, more = random(6) ? [] : [' ', h('code', {}, `q${i}y`)];
+      return random(3) ? h(name, {...(name === 'a' ? {href: '/x'} : {}), marks: marks[random(4)]}, words, ...more) : `plain${i}${random(2) ? ' ' : ''}`;
+    }))];
+    const redact = secret ? v2.secretPatterns([secret]).map(re => [re.source, re.flags]) : [];
+    const [p, ...rest] = passagePage(build)({redact, maxNodes: 9000});
+    if (!p.passage) continue;
+    for (const node of rest) if (node.within === p.lid) assert.ok(p.passage.includes(node.name || node.text), `${round} ${secret}: ${node.name || node.text}`);
+    if (!p.passage_cut) assert.ok(rest.every(node => node.within === p.lid), `${round}: nothing of a whole passage is told twice`);
+  }
+});
+
+test('when a passage is taken back, the elements inside it that lack words say so too', async () => {
+  const build = h => [h('p', {}, 'Price: ', h('q', {}, 'the fee is ', link(h, '12 EUR'), ' per month'), ' and ', h('code', {}, 'plain'), ' ', link(h, 'more'))];
+  const marks = nodes => nodes.filter(n => n.tag !== 'a').map(n => [n.tag, n.text_cut]);
+  const nodes = passagePage(build)({paths: true});
+  const sent = await v2.collectSnapshot(fakePage(fakeFrame({pages: [{token: 'a', nodes}]})), {passagePaths: new Map()});
+  assert.ok(!JSON.stringify(sent).includes('_l'));
+  assert.deepEqual(marks(sent.nodes), [['p', undefined], ['q', undefined], ['code', undefined]]);
+  v2.dropPassage(sent.nodes[0]);
+  assert.deepEqual(marks(sent.nodes), [['p', true], ['q', true], ['code', undefined]]);
+  // The same in the page, when one of the links gets no node.
+  assert.deepEqual(marks(passagePage(build)({maxNodes: 4})), [['p', true], ['q', true], ['code', undefined]]);
+});
+
+test('elements nested around a long text do not use up the page\'s allowance, and blanks do not end a passage early', () => {
+  const nodes = passagePage(h => {
+    let inner = 'word '.repeat(2200);
+    for (let i = 0; i < 60; i++) inner = h('font', {}, `w${i} `, inner);
+    return [h('div', {}, inner), h('p', {}, 'Then ', link(h, 'the end'), '.')];
+  })({maxNodes: 1000});
+  assert.equal(nodes.filter(n => n.passage?.length > 5_000).length, 1);
+  assert.equal(nodes.at(-2).passage, 'Then the end.');
+  const [wide] = passagePage(h => [h('p', {}, link(h, 'Link'), ' '.repeat(70_000) + 'plain words ', link(h, 'after'))])();
+  assert.deepEqual([wide.passage, wide.passage_cut], ['Link plain words after', undefined]);
+});
+
+test('words past the passage limit are not recorded, and code there keeps a passage of its own', () => {
+  const nodes = passagePage(h => [h('p', {}, 'before ', h('code', {}, 'one()'), ' ' + 'word '.repeat(1300), link(h, 'PAST'),
+    h('code', {}, 'f(', link(h, 'x'), ')'))])({paths: true});
+  const [p, before, past, code] = nodes;
+  assert.deepEqual([p.passage.length, p.passage_cut, p._w], [6000, true, 't0>0t0<t1'], 'a hidden word past the cut takes nothing away');
+  assert.deepEqual([before.within, past.within, code.within], [p.lid, undefined, undefined]);
+  assert.equal(code.passage, 'f(x)');
+});
+
+test('nested code around a very long text is not read to its end at every level', () => {
+  const words = 'word '.repeat(400_000);
+  for (const maxPassages of [300_000, 0]) {
+    const read = passagePage(h => {
+      let node = words;
+      for (let i = 0; i < 140; i++) node = h('code', {}, 'w ', node);
+      return [h('p', {}, node, 'END')];
+    });
+    const started = Date.now(), nodes = read({maxPassages, maxNodes: 1000});
+    assert.ok(Date.now() - started < 1_500, `${Date.now() - started} ms`);
+    assert.ok(nodes.every(n => (n.passage ? n.passage_cut : n.text_cut)), 'and every level says that it is cut');
+  }
+});
+
+test('a paragraph without a passage says that it is cut only when its text leaves something out', () => {
+  const nodes = passagePage(h => [h('p', {}, 'See ', h('code', {}, 'zip(', h('b', {}, 'x'), ')'), ' and ', h('code', {}, 'f(', link(h, 'y'), ')'))])({maxPassages: 0});
+  assert.deepEqual(nodes.filter(n => n.kind === 't').map(n => [n.tag, n.text, n.text_cut]),
+    [['p', 'See and', true], ['code', 'zip( x )', undefined], ['code', 'f()', true]]);
+});
+
+test('a coloured listing of some thousand pieces is whole; one that is too deep or too long is never shorter than its text', () => {
+  const [listing] = passagePage(h => [h('pre', {}, ...Array.from({length: 5000}, () => h('span', {}, 'x')))])();
+  assert.deepEqual([listing.passage, listing.passage_cut], ['x'.repeat(5000), undefined]);
+  const [deep] = passagePage(h => {
+    let inner = 'deep words';
+    for (let i = 0; i < 200; i++) inner = h('b', {}, inner);
+    return [h('p', {}, 'Seen ', inner, ' end')];
+  })();
+  assert.deepEqual([deep.text, deep.passage, deep.text_cut], ['Seen deep words end', undefined, true]);
+});
+
+test('a passage never says what the page hides, what is typed into it, or what a control says', () => {
+  const [p] = passagePage(h => [h('p', {}, 'Visible ', link(h, 'HIDDEN-LINK', {marks: {_hidden: true}}), link(h, 'BLIND-LINK', {marks: {_blind: true}}),
+    h('code', {marks: {_hidden: true}}, 'HIDDEN-CODE'), link(h, 'TYPED', {contenteditable: 'true'}), h('button', {}, 'Pay now'),
+    link(h, 'LABELLED', {'aria-label': 'NOT-SHOWN'}), h('span', {marks: {_struck: true}}, '$20'), ' $15')])();
+  assert.equal(p.passage, 'Visible LABELLED ~~$20~~ $15');
+});
+
+test('pieces drawn apart stay apart, and a space in an element of its own is kept in text and passage', () => {
+  const apart = {_style: {display: 'inline', marginLeft: '4px'}}, box = {_style: {display: 'inline-block'}};
+  const [a, , b] = passagePage(h => [h('p', {}, 'Price', h('span', {marks: apart}, '$12'), h('span', {marks: box}, 'sale'), link(h, 'more')),
+    h('td', {}, '20', h('span', {}, '\u00a0'), 'November 1998')])();
+  assert.equal(a.passage, 'Price $12 sale more');
+  assert.equal(b.text, '20 November 1998');
+  assert.equal(b.passage, undefined);
+});
+
+test('a secret that a link splits is redacted in the passage, and a passage where it is drawn apart is not sent', () => {
+  const redact = v2.secretPatterns(['hunter2']).map(re => [re.source, re.flags]);
+  const marks = {_style: {display: 'inline', marginLeft: '4px'}};
+  const [joined, apart] = passagePage(h => [h('p', {}, 'pw hun', link(h, 'ter2'), ' end'), h('p', {}, 'pw hun', link(h, 'ter2', {marks}), ' end')])({redact});
+  assert.equal(joined.passage, 'pw [redacted] end');
+  assert.equal(apart.passage, undefined);
+});
+
+test('a heading that is only a link tells its level on the link; a heading with words of its own does not', () => {
+  const nodes = passagePage(h => [h('h2', {}, link(h, 'Linked title')), h('h3', {}, 'Own words ', link(h, '#')), h('p', {}, link(h, 'plain'))])();
+  assert.deepEqual(nodes.map(n => [n.name || n.text, n.title_level]), [['Linked title', 2], ['Own words', undefined], ['#', undefined], ['plain', undefined]]);
+});
+
+test('passages are scrubbed on this side too, go before any node when the snapshot is too big, and point at refs', async () => {
+  const nodes = Array.from({length: 40}, (_, i) => [{...text(2 * i + 1, 'short ' + i), passage: 'hunter2 ' + 'p'.repeat(900)},
+    {...button(2 * i + 2, 'Link ' + i), within: 2 * i + 1}]).flat();
+  const page = () => fakePage(fakeFrame({pages: [{token: 'a', nodes: structuredClone(nodes)}]}));
+  const whole = await v2.collectSnapshot(page(), {secrets: () => ['hunter2']});
+  assert.ok(!JSON.stringify(whole).includes('hunter2') && whole.nodes[0].passage.startsWith('[redacted] '));
+  assert.equal(whole.nodes[1].within, whole.nodes[0].id);
+  const small = await v2.collectSnapshot(page(), {maxBytes: 40_000});
+  assert.ok(small.nodes.filter(n => n.id[0] === 't').every(n => !!n.passage !== !!n.text_cut),
+    'a paragraph that lost its passage says that its text is cut');
+  assert.equal(small.nodes.length, 80, 'every node is still there');
+  assert.deepEqual([small.truncated, small.omitted, small.limited_by], [false, 0, null], 'the guards do not see a cut page');
+  const kept = small.nodes.filter(n => n.passage).length;
+  assert.ok(kept > 0 && kept < 40 && small.nodes[0].passage, 'the first ones are kept');
+  assert.ok(Buffer.byteLength(JSON.stringify(small)) <= 40_000);
 });

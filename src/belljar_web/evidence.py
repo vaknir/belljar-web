@@ -245,12 +245,16 @@ def seal_result(tool: str, result: dict) -> dict:
 
 
 # Keep failed arguments (potentially page text or secrets) out of model-visible corrections.
+_EXTRACT_HELP = ('Where the tool lists extract: use table, article or results alone, or combine text, links and controls. '
+                 'terms needs fields=["text"] and no other filter. At most 100 characters in query, contains and each term, 80 in any_of, 60 in columns.')
 _ARGUMENT_HELP = {
     "research": 'Use url and optional query. For links use action="links", query="chapter".',
     "fetch": 'Use url alone to read a page. Check the active profile before adding optional fields.',
-    "browse_open": 'Use url alone to open an interactive session.',
-    "browse_extract": 'Use session_id and query="phrase", or extract={"fields":["text"],"contains":"phrase"}.',
-    "browse_act": 'Use session_id and actions=[{"type":"click","ref":"e1"}] with the actual visible ref.',
+    "browse_open": 'Use url. Where the tool lists them, read_only and extract are optional. ' + _EXTRACT_HELP,
+    "browse_extract": 'Use session_id with query="phrase", or with extract={"fields":["text","controls"],"contains":"phrase"}. ' + _EXTRACT_HELP,
+    "browse_act": 'Use session_id and actions=[{"type":"click","ref":"e1"}] with the actual visible ref. ' + _EXTRACT_HELP,
+    "browse_batch": 'Use session_id, urls with 1 to 3 same-site HTTPS addresses, and extract={"fields":["text"]}. ' + _EXTRACT_HELP,
+    "browse_site_tool": 'Use session_id, tool_name and arguments that match the listed input_schema.',
 }
 
 

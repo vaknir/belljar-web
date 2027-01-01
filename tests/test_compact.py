@@ -61,7 +61,9 @@ async def test_catalog_ack_refresh_after_dropped_response_and_removal(use_settin
         args = {'session_id': sid, 'catalog_version': version, 'actions': [{'type':'scroll', 'direction':'down'}]}
         unchanged = await call(client, 'browse_act', **args)
         assert unchanged['catalog_version'] == version and 'available_site_tools' not in unchanged
-        refresh = await call(client, 'browse_extract', session_id=sid, extract={'fields':['buttons']})
+        known = await call(client, 'browse_extract', session_id=sid, extract={'fields':['buttons']})
+        assert 'available_site_tools' not in known
+        refresh = await call(client, 'browse_extract', session_id=sid, catalog_version='refresh', extract={'fields':['buttons']})
         assert refresh['available_site_tools'] == opened['available_site_tools']
         changed = await call(client, 'browse_act', **args)
         assert changed['catalog_version'] != version and changed['available_site_tools']
@@ -324,12 +326,12 @@ async def test_brief_actions_invalidate_old_schemas_and_can_refresh(use_settings
         changed = await call(client, 'browse_act', **args)
         assert changed['catalog_version'] != opened['catalog_version']
         assert changed['site_tool_names'] and 'available_site_tools' not in changed
-        assert changed['results'] and changed['remaining'] and changed['content_policy']
+        assert changed['results'] and changed['content_policy']
         read = await call(client, 'browse_extract', session_id=args['session_id'], extract=args['extract'])
         assert read['site_tool_names'] == changed['site_tool_names']
         full = await call(client, 'browse_act', **args, snapshot='full')
         assert [t['name'] for t in full['available_site_tools']] == changed['site_tool_names']
-        assert 'site_tool_names' not in full
+        assert 'site_tool_names' not in full and full['remaining']['requests']
 
 
 async def test_flat_query_and_short_action_correction(use_settings, harness):

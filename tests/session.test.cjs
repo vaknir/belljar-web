@@ -94,6 +94,14 @@ test('capFrame truncates nodes in document order, reports it, and never exceeds 
   assert.ok(out.snapshot.nodes.length > 100, 'keeps as much as fits, not just a stub');
 });
 
+test('capFrame gives up passages before nodes, and that alone is not a cut page', () => {
+  const nodes = Array.from({length: 100}, (_, i) => ({id: 't' + (i + 1), text: 'x', passage: 'p'.repeat(2000), passage_cut: true}));
+  const out = JSON.parse(capFrame({op: 'act_result', outcome: 'done', snapshot: {title: 't', url: 'u', nodes, truncated: false, omitted: 0}}, 100_000));
+  assert.equal(out.snapshot.nodes.length, 100);
+  assert.ok(out.snapshot.nodes.every(n => n.passage === undefined && n.passage_cut === undefined));
+  assert.deepEqual([out.error_kind, out.snapshot.truncated, out.snapshot.omitted], [undefined, false, 0]);
+});
+
 test('capFrame truncates the placeholder html at the real 2,000,000 byte cap', () => {
   const frame = {op: 'session_opened', outcome: 'done', snapshot: {title: 't', url: 'u', nodes: [], truncated: false, omitted: 0, html: 'x'.repeat(3_000_000)}};
   const text = capFrame(frame);

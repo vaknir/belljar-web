@@ -133,7 +133,7 @@ Replace `codex` with your client. Restart the client after setup. Reader inspect
 ### Optional research skill
 
 Belljar includes a short guide for comparing public sources. Run `belljar skills get research`
-to read it. New Reader, Optimized and Advanced entries include it in MCP instructions. Basic and
+to read it. New Reader, Optimized and Advanced entries include a short form of it in MCP instructions. Basic and
 existing entries stay unchanged. Use `--no-research-skill` to opt out. See [research skill setup](docs/session-mode.md#optional-research-skill).
 
 ### Reading and browsing
