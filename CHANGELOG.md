@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 - Shortened the quick start, put installation first in the guide, and said plainly that some sites refuse automated browsers.
+- Updated FastMCP to 4.2.12, which fixes [GHSA-fv6q-rxqh-729h](https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-fv6q-rxqh-729h).
+  The flaw is in FastMCP's OAuth client with saved logins. Belljar does not use that client.
+- Fixed: the dependency audit crashed on an advisory that names one exact version (`= 4.2.11`).
 
 First run:
 

@@ -2,6 +2,7 @@
 
 import importlib.metadata
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -21,6 +22,14 @@ request = urllib.request.Request(
 )
 with urllib.request.urlopen(request, timeout=20) as response:
     advisories = json.load(response)
+
+
+def affects(advisory_range, installed):
+    """Is the installed version in the advisory's range? A range that cannot be read raises, so the audit fails."""
+    python_range = re.sub(r"(?<![<>=!~])=(?!=)", "==", advisory_range)  # GitHub writes one exact version as "= 1.2.3"
+    return any(SpecifierSet(part.strip()).contains(installed, prereleases=True) for part in python_range.split("||"))
+
+
 checks = []
 for advisory in advisories:
     for item in advisory.get("vulnerabilities", []):
@@ -28,8 +37,7 @@ for advisory in advisories:
         if package not in {"fastmcp", "fastmcp-slim"}:
             continue
         ranges = item["vulnerable_version_range"]
-        affected = any(SpecifierSet(part.strip()).contains(version, prereleases=True)
-                       for part in ranges.split("||"))
+        affected = affects(ranges, version)
         checks.append({"id": advisory["ghsa_id"], "cve": advisory.get("cve_id"),
                        "package": package, "range": ranges, "affected": affected,
                        "url": advisory["html_url"]})
