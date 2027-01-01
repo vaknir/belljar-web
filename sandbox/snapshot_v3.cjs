@@ -495,6 +495,33 @@ function skeleton(D, i) {
   return `${D.tagOf(i)}|${a.role || ''}|${[...level1].sort().join(',')}|${[...level2].sort().join(',')}`;
 }
 
+// A page laid out with a table: one cell to a row, such as the header, everything else and the footer. One of its rows holds nearly
+// the whole group, with the page's real rows in a table of their own inside it. Those are the list, not the three parts of the page.
+// A result list with one row opened up looks alike, but there the big row still begins as its neighbours do.
+const LAYOUT_ROW_SHARE = 0.8;
+function isPageLayout(D, group, candidates, nodePaths) {
+  if (!group.items.every(i => isTableRow(D, i) && rowCells(D, i).all.length === 1)) return false;
+  const held = new Array(group.items.length).fill(0);
+  for (const item of group.members.values()) held[item]++;
+  const main = held.indexOf(Math.max(...held));
+  if (held[main] <= LAYOUT_ROW_SHARE * group.coverage) return false;
+  const inside = D.path[group.items[main]] + '.';
+  const inner = candidates.find(c => c.parentPath.startsWith(inside) && c.coverage * 4 >= held[main] && c.items.every(i => isTableRow(D, i)));
+  if (!inner) return false;
+  let table = D.pathOf.get(inner.parentPath);
+  while (D.tagOf(table) !== 'table' && D.path[table].startsWith(inside)) table = D.parent[table];
+  const cut = D.tagOf(table) === 'table' ? D.path[table] : inner.parentPath;
+  const said = group.items.map(() => '');
+  for (const {index, path} of nodePaths) {
+    const item = group.members.get(index);
+    if (item !== undefined && !underPath(path, cut)) said[item] += D.tagOf(D.pathOf.get(path)) + ' ';
+  }
+  const start = tags => tags.split(' ').slice(0, 2).join(' ');
+  const alike = said.filter((tags, item) => item !== main && start(tags) === start(said[main])).length;
+  // Three at least: a header and a footer can begin alike by chance.
+  return said[main] === '' || alike < 3 || alike * 2 < group.items.length - 1;
+}
+
 // `nodePaths`: the main-frame v2 nodes as [{index, path}]. Returns [{parent, items: [elementIndex...], members: Map(v2
 // index -> item number)}], outermost-first, never nested.
 function findGroups(D, nodePaths) {
@@ -542,6 +569,7 @@ function findGroups(D, nodePaths) {
   const chosen = [], taken = new Set();
   for (const c of candidates) {
     if (chosen.length >= MAX_GROUPS) break;
+    if (isPageLayout(D, c, candidates, nodePaths)) continue;
     if ([...c.members.keys()].some(index => taken.has(index))) continue;  // nested in (or overlapping) a chosen group
     chosen.push(c);
     for (const index of c.members.keys()) taken.add(index);

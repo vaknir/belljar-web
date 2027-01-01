@@ -67,6 +67,11 @@ For 30 seconds, a research query or link lookup can reuse a recent read by URL a
   that your own network routes internally is treated as public; a NAT64 gateway that uses a prefix of its own inside
   global address space, and IPv4 addresses embedded in other ways inside it (ISATAP interface identifiers), are not
   recognised. `web_search` talks to one fixed local address (`127.0.0.1:9727`) and follows no redirect from it.
+- **Before the browser is set up, `fetch` and `research` use the static path in its place**, and the result says so in `notice`.
+  Only a version whose browser image was never pinned does this. An outdated or invalid image, a Docker failure, a timeout or
+  a refusal never falls back. There, a default `fetch` accepts only HTTPS, every redirect included. `research` and
+  `mode="auto"` read static HTML first, with or without a browser, and can follow a redirect to HTTP. The other limits of the static path apply: the
+  host reads the page without the container, applies no stylesheet and requests page scripts only where they can be inspected (R-S43).
 - A fake-IP proxy can map a synthetic DNS answer to a different destination after Belljar checks it.
   A DNS-only exception would still leave that destination unknown. Reader and feed downloads refuse
   synthetic benchmark addresses even when the URL uses a hostname. An explicit proxy would need to
@@ -416,7 +421,8 @@ paths" means the browser path and `render=false`. The case names in brackets are
 - **R-S43. `render=false` still makes requests the page chose.** To screen scripts, the host (not a container) sends a
   GET for the `src` of the scripts among the page's first eight `<script>` elements. No JavaScript runs, but whoever
   serves that address, any public host over HTTP or HTTPS, sees your IP address and whatever the page put in the address
-  (`s-beacon`). This path also accepts cleartext `http` on port 80, for the page and for scripts. Such traffic has no
+  (`s-beacon`). Where Node.js or the inspection helpers from `belljar setup` are missing, no script is requested and the
+  report is incomplete. This path also accepts cleartext `http` on port 80, for the page and for scripts. Such traffic has no
   transport security: anyone on the network path can read it and rewrite the page the agent is given.
 - **What the agent sends** (R-S1, R-S7; see also [What it does not promise](#what-it-does-not-promise)). An address the
   agent asks for, with data in it, reaches that host on all three paths, and text the agent types into a search box

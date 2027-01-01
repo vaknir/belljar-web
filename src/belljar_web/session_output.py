@@ -274,7 +274,7 @@ def _matches(snapshot, visible, fields, groups, query, *, skip=0, mark_lists=Fal
         return
     if "results" in fields:
         grouped = set()
-        for group, items in result_groups(visible, groups).items():
+        for group, items in result_groups(snapshot, groups, visible).items():
             for index in sorted(items):
                 grouped.update(n.id for n in items[index])
                 if skip:

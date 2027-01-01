@@ -1279,7 +1279,10 @@ class SessionManager:
             validate_url(url)
             if urlsplit(url).scheme != 'https':
                 raise Blocked('Online browsing requires HTTPS')
-            image = online.pinned_image()
+            try:
+                image = online.pinned_image()
+            except online.InvalidPin:
+                raise SessionUnavailable('image_invalid') from None
             if image is None:
                 raise SessionUnavailable('image_missing')
             if self.session is not None or self._opening:
@@ -1453,7 +1456,10 @@ class SessionManager:
 
     async def sweep(self):
         """Remove orphaned session containers; never touches a live sibling's session."""
-        image = online.pinned_image()
+        try:
+            image = online.pinned_image()
+        except online.InvalidPin:   # browse_open explains it: the server must still start and read
+            image = None
         if image is None:
             return []  # cannot prove a container is ours without the pinned image
         rows = await self.docker.session_containers()

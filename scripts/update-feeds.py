@@ -6,6 +6,8 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+import aiohttp
+
 from belljar_web.guards import (
     PSL_DATA_FILE,
     PSL_HASH_FILE,
@@ -13,7 +15,7 @@ from belljar_web.guards import (
     PslUnavailable,
     PublicSuffixList,
 )
-from belljar_web.network import Blocked, fetch
+from belljar_web.network import UNTRUSTED_CERTIFICATE, Blocked, fetch
 from belljar_web.runtime import WORK
 
 RETIRE_URL = "https://raw.githubusercontent.com/RetireJS/retire.js/master/repository/jsrepository-master.json"
@@ -84,3 +86,5 @@ if __name__ == "__main__":
         asyncio.run(main(selected))
     except Blocked as exc:
         sys.exit(f"Feed update blocked. {exc}")
+    except aiohttp.ClientConnectorCertificateError:
+        sys.exit(f"Feed update failed. {UNTRUSTED_CERTIFICATE}")

@@ -22,7 +22,7 @@ next `browse_act` to get the current list again. The server still checks each ca
 | `page.fill_form`, or `flights.search_form` / `hotels.search_form` / `shop.search_form` when the page is recognised with confidence 0.6 or more | visible form fields outside result lists, from the page's main form: the form with the most fields a tool may fill (fields outside any form count as one), the first one on a tie, so a header search bar does not hide the page's real form | one `fill_controls` for the text and select fields, one `click` per checkbox that must change. Never submits |
 | `page.open_filter` | chips, toggles or options (never links) in a filter region, and every toggle of a folded list that is mostly toggles (a site that repeats its filter sections, such as Booking.com: such a list is filters, never results) (a text saying filter, refine or sort opens one; the next heading or result list closes it), or toggle chips (`aria-pressed`) | one `click` on the chosen label (`choose`, an enum of the live labels) |
 | `page.apply_modal_filter` | a dialog is open (the v3 overlay focus) | like `fill_form`, but only with the dialog's own controls; optional `choose` (a toggle) and `then_press` (a button, pressed last) |
-| `page.read_results` | the page has v3 result lists | Reads rows from the current snapshot without contacting the page. Each response fits 24,000 characters including the evidence wrapper |
+| `page.read_results` | the page has v3 result lists | Reads rows from the current snapshot without contacting the page, result lists before menus and link strips. Each response fits 24,000 characters including the evidence wrapper |
 
 With the setting on, a snapshot shows only the first 10 rows of a list that `page.read_results` covers, each with a bounded
 controls part, then `... +N more rows (call read_results)`: an ordinary action turn stays small and the tool adds the rest.
@@ -38,8 +38,8 @@ For one list with ten preview rows, read rows 11 through 15 with this call.
 
 - `limit` accepts 1–100 rows. With `{}`, the tool still returns as many rows as fit.
 - `offset` skips visible rows from the start, across all covered lists in order. Headers and hidden rows do not count.
-  Multi-node lists come first in document order, followed by strips of single controls such as navigation links.
-  Within each class, list size does not affect order. For a mixed page, use the compact results extraction
+  Lists that look like results come first, then lists of short names with a number, then menus, filters and link strips.
+  Lists of one kind keep the order of the page, whatever their size. For a mixed page, use the compact results extraction
   with a literal filter to select only the rows of interest across lists.
   Each list has its own preview, so an offset of ten skips only the first ten rows overall.
 - `snapshot.rows` counts the returned rows. If `snapshot.next_cursor` is present, pass it as `arguments.cursor`

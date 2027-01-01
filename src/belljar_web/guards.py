@@ -43,7 +43,7 @@ from pathlib import Path
 from urllib.parse import unquote, urljoin, urlsplit, urlunsplit
 
 from . import config
-from .network import Blocked, validate_url
+from .network import CHALLENGE_TITLE, Blocked, validate_url
 from .runtime import ROOT
 
 PSL_DATA_FILE = "public_suffix_list.dat"
@@ -1885,7 +1885,11 @@ CONSENT_HOST_MESSAGE = "A cookie or consent choice is required on another site. 
 DECISION_MESSAGES = {
     "payment": "This page is part of a payment. Payments are never made by the agent. Ask the user to "
                "complete it themselves.",
-    "commit": "The action tried to send data (a form submit or a background POST) and it was stopped. Ask the user whether to proceed.",
+    # No path sends a stopped request later: a grant exists only for login and otp, no handoff starts from this reason, and the
+    # commit guard refuses the same request in every auth mode. So the message never offers an approval.
+    "commit": "Belljar stopped a request that sends data (a form submit or a background request). It was not sent. Belljar cannot "
+              "send a stopped request, even if the user approves, and repeating the action will not help. Tell the user what was "
+              "filled in, if anything, and let them finish this step on the site themselves.",
     "unverified_control": "The control could not be verified as safe. Ask the user before continuing.",
     "login": "A login is required. Do NOT ask the user for the password in chat and never type or "
              "store a credential yourself. Ask the user to confirm, then call your host's secure secret "
@@ -2325,20 +2329,51 @@ def detect_interrupt(page: object) -> Interrupt | None:
         return Interrupt("payment", None)
 
 
-_CHALLENGE_TITLE = re.compile(r"just a moment|attention required|verify.*human|captcha", re.IGNORECASE)
+# A bot wall is shown INSTEAD of the page: it is short and says so at its top. A longer page is content, also when it is about
+# captchas, quotes one or has a "verify you are human" box under its form, and it must read. (Measured 2027-01-01: real articles
+# about captchas have 2,574 characters and more; the longest wall known here, Google's "unusual traffic" page, about 1,700.)
+CHALLENGE_PAGE_CHARS = 2_500
+CHALLENGE_TOP_CHARS = 300      # a wall says it in its first lines, a page with a protected form further down
+_YOU_ARE_HUMAN = r"(?:that )?you(?:'re| are) (?:not a (?:ro)?bot|(?:a )?human|a real (?:human|person))\b(?! by selecting)"
+# One whole part of a title ("Reddit - Prove your humanity"), never words inside a headline.
+_CHALLENGE_TITLE = re.compile(
+    r"(?:just a moment|attention required|human verification|"
+    r"captcha (?:challenge|check|verification|required|interception|page)|(?:shieldsquare|radware) captcha(?: page)?|"
+    r"please (?:solve|complete|enter) the captcha|"
+    r"(?:please )?(?:verify(?:ing)?|confirm|prove) (?:your humanity|" + _YOU_ARE_HUMAN + r"))(?:\W+please)?\W*", re.IGNORECASE)
+# Only as the whole title: "CAPTCHA - Wikipedia", "Are You Human? | The Paper" and "Client Challenge | Agency" are articles.
+_CHALLENGE_BARE_TITLE = re.compile(r"(?:captcha|client challenge|robot or human|are you (?:a )?(?:human|robot)|"
+                                   r"(?:solve|complete|enter) the captcha)\W*", re.IGNORECASE)
+_TITLE_PARTS = re.compile(r"\s+[-\u2013\u2014\u00b7\u2022]\s+|\s*\|\s*")
 _CHALLENGE_TEXT = re.compile(
-    r"verify (?:that )?you(?:'re| are) (?:not a robot|human)|checking your browser|"
-    r"performing security verification|our systems have detected unusual traffic "
-    r"from your computer network", re.IGNORECASE)
+    r"(?:verify|confirm|prove|let us know|make sure) " + _YOU_ARE_HUMAN + r"|prove your humanity|checking your browser|"
+    r"performing security verification|detected unusual traffic from your (?:computer )?network|"
+    r"made us think (?:that )?you (?:are|were|might be) a (?:ro)?bot|"
+    r"solve (?:this|the) captcha to (?:request unblock|continue|proceed)", re.IGNORECASE)
+# The address of a Markdown link, which nobody sees on the page. It stops at every bracket: a page full of "](" must stay cheap.
+_LINK_TARGET = re.compile(r"\]\([^()]*\)")
 _BROWSER_REJECTION_TEXT = re.compile(
     r"there was a problem with verification|error(?: code)?:\s*600010\b|"
     r"unable to verify your browser|this browser is not supported", re.IGNORECASE)
 
 
+def _plain_words(value: object) -> str:
+    """One spelling for the challenge rules: no Markdown escapes, straight apostrophes, single spaces."""
+    return " ".join(value.replace("\\", "").replace("\u2019", "'").split()) if isinstance(value, str) else ""
+
+
 def detect_challenge(title: object, text: object) -> bool:
-    """The ``fetch`` challenge regexes: title, and the first 5,000 chars of snapshot text."""
-    return bool(_CHALLENGE_TITLE.search(title if isinstance(title, str) else "")
-                or _CHALLENGE_TEXT.search((text if isinstance(text, str) else "")[:5000]))
+    """Is this a bot wall and not the page? The one judgement of the browser, static (Reader) and session paths, from the
+    title and the page's visible text."""
+    title = _plain_words(title)
+    if CHALLENGE_TITLE.fullmatch(title):
+        return True
+    text = _LINK_TARGET.sub("]", text) if isinstance(text, str) else ""
+    if len(text.strip()) > CHALLENGE_PAGE_CHARS:
+        return False
+    return bool(_CHALLENGE_BARE_TITLE.fullmatch(title)
+                or any(_CHALLENGE_TITLE.fullmatch(part) for part in _TITLE_PARTS.split(title))
+                or _CHALLENGE_TEXT.search(_plain_words(text)[:CHALLENGE_TOP_CHARS]))
 
 
 def detect_browser_rejection(title: object, text: object) -> bool:

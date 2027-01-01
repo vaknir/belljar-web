@@ -11,15 +11,19 @@ Two layers, and neither relies on the other:
 """
 
 import asyncio
+import functools
 import ipaddress
 import re
 import socket
+import ssl
 from collections.abc import Callable
 from urllib.parse import urljoin, urlsplit
 
 import aiohttp
+import certifi
 import yarl
 
+from .config import operator_trust
 from .headers import request_headers
 from .retry import get_with_retries
 
@@ -31,6 +35,17 @@ PUBLIC_PORTS = frozenset({80, 443})
 # All publicly routed IPv6 unicast space. Everything else (the NAT64, mapped, compatible and translated forms, which
 # carry an IPv4 address inside, site-local, segment routing, and whatever is not assigned yet) is refused.
 GLOBAL_UNICAST_V6 = ipaddress.IPv6Network("2000::/3")
+
+
+# The one explanation for an address that is refused as written: nothing in it says what was found there. It names another tool, so it
+# never goes with a refusal the site caused (a redirect, a DNS answer).
+PUBLIC_ONLY_HINT = ("Belljar opens public websites only. Give the full address, including https://, without a user name or password. "
+                    "For your own dev server, or a localhost, private network address or custom port the user asked for, use "
+                    "another browser tool.")
+CHALLENGE_REASON = "Site returned a verification challenge; interactive verification is required"
+# Titles that only an interstitial has, known without its text. Every other challenge page is judged together with its text
+# (guards.detect_challenge, which reads this rule too), so that an article about captchas is not mistaken for one.
+CHALLENGE_TITLE = re.compile(r"\s*(?:just a moment(?:\.{3}|\u2026)|attention required!?\s*\|\s*cloudflare)\s*", re.IGNORECASE)
 
 
 class Blocked(ValueError):
@@ -234,6 +249,33 @@ class PublicResolver(aiohttp.abc.AbstractResolver):
         pass
 
 
+# A fixed text for every certificate that was refused: nothing from the site or its certificate goes into it.
+UNTRUSTED_CERTIFICATE = (
+    "The site's TLS certificate could not be verified, so nothing was read. It may be expired, self-signed or for "
+    "another name, or this computer does not know its issuer. Behind a company proxy, the user can set SSL_CERT_FILE "
+    "to the company's CA bundle for Belljar."
+)
+
+
+def certifi_context():
+    """A new context that verifies against certifi's CA bundle, or None where this interpreter has trust of its own.
+
+    python.org's macOS build has no CA certificate until its separate install step is run, so it could verify no site.
+    An empty store alone is no evidence: OpenSSL reads a CA directory (Debian) only during a handshake. A choice of the
+    operator is kept, and so is a mistake in it: a path that is not there trusts nobody, never the public CAs instead.
+    """
+    paths = ssl.get_default_verify_paths()
+    if operator_trust() or paths.cafile or paths.capath or ssl.create_default_context().cert_store_stats()["x509_ca"]:
+        return None
+    return ssl.create_default_context(cafile=certifi.where())
+
+
+@functools.cache
+def _page_tls():
+    """aiohttp's ``ssl`` argument, built once. True is aiohttp's own default context, which verifies too."""
+    return certifi_context() or True
+
+
 class DocumentPrefix(str):
     """A bounded, incomplete document. Never use for code, rendering or a security verdict."""
 
@@ -254,18 +296,18 @@ async def _read_body(stream, max_bytes, charge, allow_prefix):
 
 
 async def fetch(url, *, types=("text/html", "application/xhtml+xml", "text/plain"), max_bytes=MAX_BYTES,
-                on_body_bytes: Callable[[int], None] | None = None, allow_prefix=False):
+                on_body_bytes: Callable[[int], None] | None = None, allow_prefix=False, https_only=False):
     try:
-        return await _fetch(url, types, max_bytes, on_body_bytes, allow_prefix)
+        return await _fetch(url, types, max_bytes, on_body_bytes, allow_prefix, https_only)
     except aiohttp.ClientConnectorError as exc:
         if isinstance(exc.os_error, RefusedAddress):  # the connect-time guard: the same answer as a refused URL
             raise Blocked(str(exc.os_error)) from exc
         raise
 
 
-async def _fetch(url, types, max_bytes, on_body_bytes, allow_prefix=False):
+async def _fetch(url, types, max_bytes, on_body_bytes, allow_prefix=False, https_only=False):
     connector = aiohttp.TCPConnector(resolver=PublicResolver(), use_dns_cache=False, limit=4,
-                                     socket_factory=public_socket)
+                                     socket_factory=public_socket, ssl=_page_tls())
     async with asyncio.timeout(40), aiohttp.ClientSession(
         connector=connector, trust_env=False, cookie_jar=aiohttp.DummyCookieJar(),
         timeout=aiohttp.ClientTimeout(total=15, connect=6), auto_decompress=False,
@@ -276,6 +318,8 @@ async def _fetch(url, types, max_bytes, on_body_bytes, allow_prefix=False):
     ) as session:
         for _ in range(5):
             validate_url(url)
+            if https_only and urlsplit(url).scheme != "https":  # every redirect, before it is requested
+                raise Blocked("Online browsing requires HTTPS")
             async with get_with_retries(session, url) as response:
                 if response.status in {301, 302, 303, 307, 308}:
                     location = response.headers.get("Location")
@@ -295,10 +339,7 @@ async def _fetch(url, types, max_bytes, on_body_bytes, allow_prefix=False):
                 if mime not in types:
                     raise Blocked("Response content type is not permitted")
                 content = await _read_body(response.content, max_bytes, on_body_bytes, allow_prefix)
-                if re.search(
-                    r"^\s*(?:just a moment|attention required.*cloudflare|verify (?:you are|you're) human|captcha)",
-                    page_title(content), re.IGNORECASE,
-                ):
-                    raise Blocked("Site returned a verification challenge; interactive verification is required")
+                if CHALLENGE_TITLE.fullmatch(page_title(content)):
+                    raise Blocked(CHALLENGE_REASON)
                 return str(response.url), content, dict(response.headers)
         raise Blocked("Too many redirects")

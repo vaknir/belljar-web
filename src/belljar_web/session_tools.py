@@ -53,7 +53,8 @@ from .human_step import (
     HumanStepGate,
     new_request_code,
 )
-from .network import Blocked
+from .network import PUBLIC_ONLY_HINT, Blocked
+from .online import ADD_BROWSER
 from .outbound import ADDRESS_CHARS, PAGE_ADDRESS_CHARS, clean_line, safe_address
 from .secret_requests import SecretRequests
 from .secret_scrub import SecretScrubber, scrub_snapshot
@@ -393,6 +394,13 @@ DROPPED_STATE_CHANGES_HINT = ("Requests the page had already started were refuse
 BACKGROUND_POSTS_DROPPED_HINT = ("Background requests the page sent to other sites (such as tracking pixels) were refused, and the "
                                  "action was not stopped. If the page does not show the result you expected, something in an embedded "
                                  "frame was not sent: tell the user before you try it another way.")
+# A file link clicked, or a page that started a download by itself (sandbox/session.cjs watchDownloads).
+# The counter does not say who started it, so one text covers both.
+DOWNLOADS_CANCELLED_HINT = ("Belljar cancelled a file download and saved nothing. Repeating the step will not help. If the user asked "
+                            "for this file, tell them to download it in their own browser. If not, the page started it by itself: "
+                            "ignore it and do not recommend the file.")
+# browse_open refused the address: one text for every address, so it says nothing about what is or is not there.
+INVALID_URL_HINT = PUBLIC_ONLY_HINT + " browse_open accepts https only."
 OWN_OPENING_HINT = "A browse_open call in this server is still starting a session. Wait for it to finish."
 BUSY_HINTS = {
     "no_slot": ("No interactive session slot is free: other Belljar processes on this machine are using them. You cannot see or "
@@ -408,6 +416,10 @@ OWN_SIGN_IN_HINT = ("This server is waiting for the user to finish a desktop sig
                     "site after it has finished or been cancelled.")
 OPEN_UNAVAILABLE_HINTS = {
     "protocol_mismatch": PROTOCOL_MISMATCH_HINT,
+    "image_missing": ("No session was started: no isolated browser is set up for this Belljar version. " + ADD_BROWSER +
+                      " Without it, the reading tools still read static HTML."),
+    "image_invalid": ("No session was started: the record of the browser image on this computer is damaged. The user can run "
+                      "`belljar setup --prepare-only` or, from source, `sh scripts/setup-online.sh` to write it again."),
     "lock_unavailable": ("No session was started: Belljar cannot use its own lock files (a wrong file type, owner or permissions). "
                          "Tell the user to check Belljar's per-user lock directory (docs/session-mode.md#two-sessions-on-one-machine). Do not retry in a loop."),
     "insufficient_memory": ("A second interactive session was not started: while another one is open, Docker does not have enough "
@@ -443,6 +455,16 @@ DELIVERY_FINISH_S = 10      # how long a CALL waits for a prompt or elicitation 
 CONFIRM_RETRY_MAX_S = 5     # pause between attempts to confirm that a dialog is gone
 MAX_CONNECT_CODES = 32      # sites whose desktop sign-in code the agent has been given and not used yet
 HANDOFF_MIN_TTL_S = 30      # no handoff shorter than this is worth starting
+
+
+def refused_host_hint(reason: str | None) -> str | None:
+    """browse_open refused a host category. Vendors keep public documentation on the same hosts, and the reading tools open it:
+    only the ones this server has are named."""
+    if reason not in {"payment_host", "sso_host"}:
+        return None
+    tools = "research or fetch" if config.settings().compact else "fetch"
+    return ("Sessions never open payment or sign-in hosts. If you only need public documentation there, read it with "
+            f"{tools} instead.")
 
 
 def secrets_enabled() -> bool:
@@ -526,6 +548,7 @@ class _State:
         # network.stale_state_changes is a total for the session: how much of it the agent has been told in words.
         self.stale_reported = 0
         self.background_reported = 0      # the same for network.background_posts_dropped
+        self.downloads_reported = 0       # the same for network.downloads_cancelled
         # Form groups (frame_origin, form) of one document that a secret was typed into since their last login window:
         # each login window (a submit/Enter) consumes one. {(document_id, group)}
         self.secret_forms: set[tuple] = set()
@@ -1002,10 +1025,13 @@ class SessionService:
             if item.get("status") == "needs_user_decision" or item.get("decision"):
                 if state is not None:
                     state.batch_stopped = True
+                # Said once per session, so this result is the only one that can carry them.
+                said = {k: item[k] for k in ("dropped_state_changes", "dropped_state_changes_hint", "cancelled_downloads",
+                                             "cancelled_downloads_hint") if k in item}
                 return self._base("needs_user_decision", session_id=session_id, decision=item.get("decision"),
                                   stopped_reason=item.get("stopped_reason"),
                                   hint="Stop and ask the user. Do not retry in a new session.",
-                                  completed=index, next_index=index, pages=pages)
+                                  completed=index, next_index=index, pages=pages, **said)
             if item.get("status") != "ok" or item.get("stopped_reason"):
                 return {**item, "pages": pages, "completed": index, "next_index": index}
             if state.research_only:
@@ -1013,7 +1039,8 @@ class SessionService:
             page = compact_result(item, brief=True)
             pages.append({"index": index, **{k: page[k] for k in (
                 "url", "snapshot", "network", "step", "remaining", "dropped_state_changes",
-                "dropped_state_changes_hint", "background_policy", "content_warning") if k in page}})
+                "dropped_state_changes_hint", "cancelled_downloads", "cancelled_downloads_hint", "background_policy",
+                "content_warning") if k in page}})
             await ctx.report_progress(progress=index + 1, total=len(urls), message="Page read")
         return self._base("ok", session_id=session_id, pages=pages, completed=len(pages), next_index=None,
                           **({"plan": plan} if plan else {}))
@@ -1204,7 +1231,8 @@ class SessionService:
             return self._base("session_busy", hint=OWN_DISCONNECT_HINT)
         decision = guards.evaluate_open(url)
         if decision.status == "blocked":
-            return self._base("blocked", reason=decision.reason)
+            hint = INVALID_URL_HINT if decision.reason == "invalid_url" else refused_host_hint(decision.reason)
+            return self._base("blocked", reason=decision.reason, **({"hint": hint} if hint else {}))
         if decision.status != "ok":
             return self._base("unavailable", reason=decision.reason)
         try:
@@ -1258,7 +1286,9 @@ class SessionService:
                                   http_status=exc.frame.get("http_status"),
                                   refusal=exc.frame.get("refusal", "unspecified"),
                                   guidance="Navigation refused before extraction. Stop here. Do not retry via another tool.")
-            return self._base("unavailable", reason="open_failed", error_kind=kind)
+            # The address is a file: the browser started a download and nothing was loaded.
+            hint = {"hint": DOWNLOADS_CANCELLED_HINT} if exc.frame.get("network", {}).get("downloads_cancelled", 0) > 0 else {}
+            return self._base("unavailable", reason="open_failed", error_kind=kind, **hint)
         except SessionBudgetExhausted as exc:
             self.scrubber.clear()
             return self._base("budget_exhausted", budget=exc.kind)
@@ -1270,7 +1300,7 @@ class SessionService:
             return self._base("unavailable", reason=exc.reason, **({"hint": hint} if hint else {}))
         except Blocked:
             self.scrubber.clear()
-            return self._base("blocked", reason="invalid_url")
+            return self._base("blocked", reason="invalid_url", hint=INVALID_URL_HINT)
         if cookies and self.connections.store.revoked(decision.site, revision):
             # Disconnected while the session was opening: nothing of the page is returned.
             await self._terminate_quietly(live, "disconnected")
@@ -1294,6 +1324,7 @@ class SessionService:
         fields = self._page_fields(live, state, "full", None if stop else extract)
         result = self._base(stop.status if stop else "ok", **fields)
         result.update({"results": [], "stopped_reason": None, "decision": None})
+        self._say_cancelled_downloads(state, result)
         if read_only and not stop and (plan := _read_plan(result, 1)):
             result["plan"] = plan
         if cookies:
@@ -2248,6 +2279,7 @@ class SessionService:
                    **blocks, guard_state={"login": state.login, "auth_mode": state.auth_mode,
                                           "payment_context": state.payment_context,
                                           "commit_guard_armed": bool(summary.get("commit_guard_armed"))})
+        self._say_cancelled_downloads(state, out)
         if name_blocked and stop and stop.status == "blocked":
             out["reason"] = stop.reason
         if stop:
@@ -2612,6 +2644,7 @@ class SessionService:
             out["reason"] = stopped_reason
         out.update(extra)
         self._say_dropped_state_changes(state, out)
+        self._say_cancelled_downloads(state, out)
         if state.research_only and not state.batch_stopped and (plan := _read_plan(out, 1 + state.navigations)):
             out["plan"] = plan
         return out
@@ -2630,6 +2663,15 @@ class SessionService:
         if new_background > 0 and new_stale <= 0 and out.get("status") == "ok" and not out.get("decision"):
             out["background_policy"] = "Request blocked. Read-only research may continue. Do not retry the submission."
         out.update(dropped_state_changes=max(0, new_stale) + max(0, new_background), dropped_state_changes_hint=hint)
+
+    @staticmethod
+    def _say_cancelled_downloads(state: _State, out: dict) -> None:
+        """Downloads the container cancelled since the last result, said once each. An older image does not send the counter."""
+        total = out["network"].get("downloads_cancelled", 0)
+        new = total - state.downloads_reported
+        if new > 0:
+            state.downloads_reported = total
+            out.update(cancelled_downloads=new, cancelled_downloads_hint=DOWNLOADS_CANCELLED_HINT)
 
     def _judge_navigate(self, live, state: _State, action: dict, entry: dict):
         """Where a same-site navigate may go, decided on the host before anything is sent (design note, section 2): the host

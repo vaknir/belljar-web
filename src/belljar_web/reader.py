@@ -102,9 +102,14 @@ def _brief(result):
     result.pop("timings", None)
 
 
+def has_text(page):
+    """Anything a person could read: a letter or a digit, not only list marks or table lines."""
+    return re.search(r"\w", page["markdown"]) is not None
+
+
 def needs_render(page, links, find):
     """A requested passage or destination can be absent even on a text-rich shell."""
-    if page.get("_dynamic"):
+    if page.get("_dynamic") or not (has_text(page) or page.get("partial_document")):
         return True
     if not page.get("_scripted"):
         return False

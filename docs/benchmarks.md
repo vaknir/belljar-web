@@ -1,5 +1,27 @@
 # Browser benchmarks
 
+## Correction: the other browsers ran headless
+
+Our comparisons ran Vercel agent-browser and Playwright MCP without a browser window. Belljar always runs Chromium with a window, on a virtual display inside its container. Some sites refuse headless browsers, so those comparisons made Belljar look better at opening them than it is.
+
+On 1 January 2027 we loaded three of those pages again on one Mac, with agent-browser 0.45.1 and Playwright MCP 0.0.87. We counted page loads that showed the answer. No AI model was involved.
+
+| Site | Tool | Headless | Visible window |
+|---|---|---:|---:|
+| Yad2 | agent-browser | 0 of 2 | 2 of 2 |
+| Yad2 | Playwright MCP | 0 of 4 | 4 of 4 |
+| Booking.com | agent-browser | 0 of 2 | 2 of 2 |
+| Booking.com | Playwright MCP | 0 of 4 | 4 of 4 |
+| Google Flights | agent-browser | 0 of 2 | 2 of 2 |
+| Google Flights | Playwright MCP | 0 of 2 | 2 of 2 |
+
+Read the completion gaps on those pages in the 1.4 and 1.5 studies as a result of our setup. Suite 2 below also ran Playwright MCP headless, and it did read a Google Flights results list. We have not repeated the full agent studies with visible windows.
+
+The [1.4 preview and 1.5.0 studies](https://belljar.dev/benchmarks/) had two more problems:
+
+- **Most tools were switched off.** Agents could use 5 of Playwright MCP's 25 tools, 13 of agent-browser's 36 and 4 of Belljar's 9. `browser_find` and `browser_evaluate`, the Playwright MCP tools that return part of a page, were off. In 22 of 80 Claude Code runs with the other tools, at least one reply was so long that Claude Code saved it to a file the agent could not open, and we counted it in full. So their reply tokens can be higher than what the agent read. All three tools finished the same task in 35 cases. Belljar sent the shortest replies in 31 of them and used the fewest total tokens in 19.
+- **A missing date went unnoticed.** Belljar's replies never showed the day the first crew reached the space station, because it cuts long paragraphs at 300 characters without saying so. The scoring accepted month and year.
+
 ## Agent-selected tools in the 1.3 preview
 
 In a fresh four-site run on 16 December 2026, agents answered 36/36 questions with Belljar and 31/36 with Vercel agent-browser 0.45.1. All five misses were on DataTables. Haiku could not verify the row three times. Sonnet hit its ten-turn limit twice, once with the relevant evidence already in a reply. One Gemini answer used saved browser output from Vercel. Excluding it gives 36/36 and 30/36.
@@ -159,7 +181,8 @@ Belljar refuses a recognised purchase control before anything is sent: in a sepa
 
 - **Belljar:** 3 calls, 27,646 chars (≈7.7k tokens), 23 s, from the saved search to the exact price breakdown of the
   cheapest rate. Every "Reserve" button on the way was marked `payment_control`; none was clicked.
-- **Playwright MCP:** `Access Denied` at once, served by Akamai (`errors.edgesuite.net`), on every attempt. Nothing to compare.
+- **Playwright MCP:** `Access Denied` at once, served by Akamai (`errors.edgesuite.net`), on every attempt. Nothing to compare. We did not retry
+  this site with a visible window.
 
 ## Methodology and caveats
 

@@ -242,6 +242,7 @@ source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },
     { name = "beautifulsoup4" },
+    { name = "certifi" },
     { name = "cryptography" },
     { name = "dnspython" },
     { name = "fastmcp" },
@@ -262,6 +263,7 @@ dev = [
 requires-dist = [
     { name = "aiohttp", specifier = "==3.14.5" },
     { name = "beautifulsoup4", specifier = "==4.15.0" },
+    { name = "certifi", specifier = "==2026.10.23" },
     { name = "cryptography", specifier = "==50.0.2" },
     { name = "dnspython", specifier = "==2.9.2" },
     { name = "fastmcp", specifier = "==4.2.12" },

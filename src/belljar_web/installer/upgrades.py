@@ -86,38 +86,49 @@ def stage(version):
 
 
 def prepare(name, extra=()):
-    subprocess.run(
-        [
-            interpreter(name),
-            "-I",
-            "-m",
-            "belljar_web.installer.cli",
-            "setup",
-            "--prepare-only",
-            *extra,
-        ],
-        check=True,
-        timeout=1800,
-    )
+    from .setup import step
+
+    try:
+        step(
+            [
+                interpreter(name),
+                "-I",
+                "-m",
+                "belljar_web.installer.cli",
+                "setup",
+                "--prepare-only",
+                *extra,
+            ],
+            # That setup has already printed its own reason.
+            "Preparing the release did not finish. Follow the message above and run the command again",
+            timeout=1800,
+        )
+    except ValueError as error:
+        if not isinstance(error.__cause__, FileNotFoundError):
+            raise
+        # Nothing was started, so nothing was printed.
+        version = name.split("-")[0]
+        command = f"belljar update {version}" + (" --reader" if "reader" in extra else "")
+        raise ValueError(f"The installed release {version} is missing or damaged. Install it again with {command}") from error
 
 
 def check_local(*, reader=False):
     from ..guards import load_psl
     from ..online import pinned_image
-    from .setup import probe
+    from .setup import node_ready, probe
 
     load_psl()
     if reader:
         from .. import config
 
         config.load({config.READER: "1"})
-        if (
+        # Without Node.js there is no script inspection to verify, and reading does not need it.
+        if node_ready() and (
             not (rt.WORK / "node_modules/acorn/package.json").is_file()
             or not (rt.WORK / "scripts/inspect-js.mjs").is_file()
         ):
-            raise ValueError("Reader helpers missing for this release")
-        if not shutil.which("node"):
-            raise ValueError("Reader requires Node.js")
+            # Damaged, or set up before Node.js was installed here.
+            raise ValueError(f"Reader helpers missing for this release. Install it again with belljar update {rt.VERSION} --reader")
         return
     image = pinned_image()
     if not image:
