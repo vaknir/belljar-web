@@ -343,7 +343,7 @@ test('a dialog that stands in or below a web component, or came after the list o
   const title = el('h2', {box: [310, 210, 300, 30], text: {value: 'Delete account?'}, paint: 51});
   const warning = el('p', {box: [310, 250, 300, 20], text: {value: 'No undo.'}, paint: 51}), button = el('button', {box: [320, 340, 80, 30], paint: 51});
   const menu = Array.from({length: 3}, (_, k) => el('a', {box: [10 + 60 * k, 0, 50, 20], text: {value: `menu ${k}`}, paint: 1}));
-  for (const [why, last, more] of [
+  for (const [why, last, more, options] of [
     ['the dialog is a layer of the component', el('x-dialog', {box, shadow: {children: [el('dialog', {attrs, box, style, paint: 50}, title, warning, button)]}}),
       [['t80', 'h2', '60.0', {text: 'Delete account?'}], ['t81', 'p', '60.1', {text: 'No undo.'}], ['e82', 'button', '60.2', {name: 'Delete'}]]],
     ['the dialog is slotted into an app shell', el('app-shell', {box: [0, 0, 1200, 800], shadow: {children: [el('header', {box: [0, 0, 1200, 20]})]}},
@@ -351,9 +351,17 @@ test('a dialog that stands in or below a web component, or came after the list o
       [['e80', 'a', '60.1.0', {name: 'menu 0'}], ['t81', 'h2', '60.0.0', {text: 'Delete account?'}]]],
     ['the dialog was put in front of the footer in between', [el('dialog', {attrs, box, style, paint: 50}, title, button), el('footer', {box: [0, 1900, 900, 30]}, ...menu)],
       menu.map((_, k) => [`e${80 + k}`, 'a', `60.${k}`, {name: `menu ${k}`}])],
+    ['the same, and a component stands in the dialog', [el('dialog', {attrs, box, style, paint: 50}, el('x-c', {box, shadow: true}, title, button)),
+      el('footer', {box: [0, 1900, 900, 30]}, el('div', {box: [0, 1900, 900, 30]}, ...menu)), el('p', {box: [10, 1950, 300, 20], text: {value: 'end'}})],
+      [['e80', 'a', '60.0.0', {name: 'menu 0'}], ['t81', 'p', '61', {text: 'end'}]]],
+    ['the same, in front of a frame', [el('dialog', {attrs, box, style, paint: 50}, title, button), el('div', {box: [0, 1900, 900, 30]}, el('iframe', {box: [0, 1900, 900, 30]}))],
+      [['t80', 'iframe', '', {text: '', frame_host: 'ads.test'}]], {markerPaths: new Map([['t80', '60.0']])}],
+    ['a line was put into the dialog in between', el('dialog', {attrs, box, style, paint: 50}, el('p', {box: [310, 250, 300, 20], text: {value: 'Wrong password'}, paint: 51}), title, button,
+      el('button', {box: [420, 340, 80, 30], paint: 51})),
+      [['t80', 'h2', '60.0', {text: 'Delete account?'}], ['e81', 'button', '60.1', {name: 'Delete'}], ['e82', 'button', '60.2', {name: 'Cancel'}]]],
   ]) {
     const {snapshot, paths} = v2snap([...entries, ...more]);
-    const layout = v3.annotate(snapshot, paths, dom([...lines, ...[last].flat()]), {nodes: []});
+    const layout = v3.annotate(snapshot, paths, dom([...lines, ...[last].flat()]), {nodes: []}, options);
     assert.deepEqual([layout.overlay, snapshot.nodes.filter(n => n.ov).map(n => n.id)], [null, []], why);
   }
 });

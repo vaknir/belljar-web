@@ -693,9 +693,15 @@ function annotate(snapshot, paths, dom, ax, {redact = value => value, framePaths
     const light = D.walk(D.isHost);
     const prefixes = light.path[overlay.i] === null ? [] : [overlay.i, ...overlay.also].map(i => light.path[i]).filter(p => p !== null);
     const within = path => prefixes.some(prefix => underPath(path, prefix));
-    // What a web component in the overlay holds counts too, although it cannot be joined. Nothing else that is not joined does.
-    const hosts = [...light.barriers].filter(within), held = new Set(joined.map(j => j.index));
-    const known = (index, path) => held.has(index) || hosts.some(host => host === '' || path.startsWith(host + '.'));
+    // What a web component in the overlay holds counts too, although it cannot be joined.
+    const all = [...light.barriers], hosts = all.filter(within), held = new Set(joined.map(j => j.index));
+    const below = (path, some) => some.some(host => host === '' || path.startsWith(host + '.'));
+    // A node outside every component that is not where v2 saw it: the page changed in between, and no path proves anything. Then
+    // nothing is marked either.
+    const moved = snapshot.nodes.some((node, index) => node.frame === 0 && !node.frame_host && !held.has(index) &&
+      typeof paths.get(node.id) === 'string' && !below(paths.get(node.id), all));
+    const known = (index, path) => held.has(index) || below(path, hosts);
+    const isFrame = path => below(path, hosts) || ['iframe', 'frame'].includes(D.tagOf(light.pathOf.get(path)));
     let inside = 0;
     // What a frame inside the overlay holds (a sign-in form in a same-site iframe, a CAPTCHA's frame marker) belongs to
     // it too: judged by the path of the main-frame <iframe> it sits in. Never for a cross-site frame's content (v2 does
@@ -704,7 +710,7 @@ function annotate(snapshot, paths, dom, ax, {redact = value => value, framePaths
       if (drop.has(index)) return;
       const own = node.frame === 0 && !node.frame_host;
       const path = own ? paths.get(node.id) : node.frame_host ? markerPaths.get(node.id) : framePaths.get(node.frame);
-      if (typeof path === 'string' && within(path) && (!own || known(index, path))) {node.ov = true; inside++;}
+      if (!moved && typeof path === 'string' && within(path) && (own ? known(index, path) : isFrame(path))) {node.ov = true; inside++;}
     });
     // A node marked `ov` without an overlay makes the host reject the snapshot, so a frame's content counts too.
     if (inside) overlayOut = {role: overlay.kind, name: String(redact(String(overlay.name))).slice(0, 200)};

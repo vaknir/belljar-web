@@ -253,6 +253,20 @@ def test_from_heading_prefers_the_heading_that_says_exactly_this():
     assert lines(read(page, fields=['article'], from_heading='Setup')) == ['## Setup #', 'Run it.']
 
 
+@pytest.mark.parametrize('first,kept,second,wanted', [
+    ('string[]', 'string[]', 'string', 'string'), ('§ 5 Copy link', '§ 5', '5 Copy link', '5'), ('#1 rule', '#1 rule', '1 rule', '1 rule'),
+    ('C#', 'C', 'C##', 'C#')])   # the last one: "C" and "C#", each with a link "#" behind it, as the Node.js documentation has them
+def test_from_heading_tells_headings_apart_that_differ_by_a_sign(first, kept, second, wanted):
+    page = validate_snapshot(snap([para('t1', first, kept=kept, role='heading', state={'level': 2}), text('t2', 'First.'),
+                                   para('t3', second, kept=wanted, role='heading', state={'level': 2}), text('t4', 'Second.')]))
+    assert lines(read(page, fields=['article'], from_heading=wanted))[1] == 'Second.'
+
+
+def test_an_edit_link_is_taken_off_and_empty_brackets_are_not():
+    page = validate_snapshot(snap([heading('t1', 'string[]'), text('t2', 'A list.')]))
+    assert read(page, fields=['article'], from_heading='string')['rows'] == 0
+
+
 def test_from_heading_prefers_a_whole_heading_to_a_part_of_an_earlier_one():
     """Only "Python" of the first heading is its own text, "2.7" is a link or code."""
     page = validate_snapshot(snap([para('t1', 'Python 2.7', kept='Python', role='heading', state={'level': 2}), text('t2', 'Support ended in 2020.'),
@@ -339,6 +353,31 @@ def test_a_link_with_a_struck_price_is_not_repeated_after_its_sentence():
     assert lines(read(page, fields=['table']))[1:] == [f'Hotel {k} | From ~~$ 7{k}0~~ $ 5{k}0 per night' for k in range(1, 4)]
 
 
+def test_the_label_of_a_link_is_not_taken_for_said_because_its_letters_run_across_two_words():
+    """The page shows ↗, and the label says "Map". "from April" and "maps" do not say it."""
+    page = grid([[{**text(f't{k}0', f'Tower {k}'), 'cell': 0}, {**para(f't{k}1', f'Open from April {k} ↗', kept=f'Open from April {k}'), 'cell': 1},
+                  {**link(f'e{k}2', 'Map', f't{k}1'), 'cell': 1}] for k in range(1, 4)], ['Name', 'Hours'])
+    assert lines(read(page, fields=['table']))[1:] == [f'Tower {k} | Open from April {k} ↗ · Map' for k in range(1, 4)]
+    assert read(page, fields=['table'], contains='map')['rows'] == 3
+    page = validate_snapshot(snap([para('t1', 'Anna created it, see maps ↗', kept='Anna created it, see maps'), link('e2', 'Edit', 't1')]))
+    out = read(page, fields=['text'], terms=['edit'])
+    assert any('"Edit"' in line for line in lines(out)) and 'missing_term_indexes' not in out
+
+
+@pytest.mark.parametrize('name,sentence', [('港', '新しい港の開館時間'), ('Lantern', 'The Lantern’s crew'), ('$ 70 $ 50', 'From ~~$ 70~~ $ 50 a night'), ('1', 'the crew[1] left')])
+def test_a_link_whose_words_stand_in_the_sentence_is_not_repeated(name, sentence):
+    page = validate_snapshot(snap([para('t1', sentence, kept='short'), link('e2', name, 't1')]))
+    assert lines(read(page, fields=['text'], terms=[sentence[:6]])) == [f'[t1] {sentence}']
+
+
+def test_a_table_is_searched_as_the_ordinary_view_shows_it_too():
+    page = grid([[{**text(f't{k}0', f'Inn {k}'), 'cell': 0}, {**para(f't{k}1', f'Breakfast costs $ {k} per person', kept='Breakfast costs per person'), 'cell': 1},
+                  {**link(f'e{k}2', f'$ {k}', f't{k}1'), 'cell': 1}] for k in range(1, 4)], ['Name', 'Meals'])
+    assert lines(read(page, fields=['table'], contains='costs per person'))[1:] == [f'Inn {k} | Breakfast costs $ {k} per person' for k in range(1, 4)]
+    rows = grid([[para(f't{k}', f'Lost to Harbour {k} in the final', kept='Lost to in the final')] for k in range(1, 4)], [])
+    assert read(rows, fields=['table'], contains='lost to in')['rows'] == 3
+
+
 def test_a_row_is_shown_once_when_its_link_has_a_label_in_other_letters():
     page = grid([[para(f't{k}0', f'Lamp {name} $1{k}', kept=f'$1{k}'), {**link(f'e{k}1', f'Lamp {name.lower()}', f't{k}0'), 'cell': 0}]
                  for k, name in enumerate(['One', 'Two', 'Three'], 1)], ['Name', 'Price'])
@@ -422,6 +461,20 @@ def test_a_tilde_of_the_page_beside_a_mark_does_not_hide_it():
     assert line.startswith('[t1] … ~~') and line.endswith('~~ …')
     line, = lines(read(page, fields=['text'], contains='free now'))
     assert line.startswith('[t1] … ~~') and 'From $ 3,000~~~ Lamps are free now.' in line
+
+
+def test_a_phrase_of_the_ordinary_view_is_shown_where_it_stands_or_reported():
+    """It can stand far from the beginning, because the whole paragraph also has the words of its links."""
+    names = ' '.join(f'Lantern-keeper-{k:03}' for k in range(60))
+    kept = 'Present were and others. It was the tallest in the world until the spire was finished.'
+    whole = f'Present were {names} and others. It was the tallest lighthouse in the world until the spire was finished. {HOURS}Solar panels came later. {HOURS}'
+    page = validate_snapshot(snap([para('t1', whole, kept=kept), link('e2', 'lighthouse', 't1')]))
+    for query in ({'contains': 'tallest in the world'}, {'terms': ['tallest in the world', 'solar panels']}, {'any_of': ['tallest in the world']}):
+        out = read(page, fields=['text'], **query)
+        assert 'the tallest lighthouse in the world' in lines(out)[0] and 'omitted_term_indexes' not in out, query
+    far = validate_snapshot(snap([para('t1', f'It was the tallest {names} in the world. {HOURS}', kept='It was the tallest in the world.')]))
+    out = read(far, fields=['text'], terms=['tallest in the world'])
+    assert 'in the world' in lines(out)[0] or out['omitted_term_indexes'] == [0]
 
 
 def test_words_read_in_the_ordinary_view_are_found_although_a_link_stands_between_them():

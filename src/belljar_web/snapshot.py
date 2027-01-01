@@ -816,9 +816,15 @@ def whole_text(node: Node) -> Node:
     return replace(node, text=node.passage, text_cut=node.passage_cut, passage="") if node.passage else node
 
 
-def bare_words(text: str) -> str:
-    """Words as they compare with the same words elsewhere, whatever stands between them: spaces, or the marks of struck-out text."""
-    return re.sub(r"[\s~]+", "", text.casefold())
+# A word of a script that puts spaces between words, or else one character: Thai, Chinese, Japanese and Korean links end inside a run.
+_WORD = re.compile(r"[^\W\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u2e80-\U0003ffff]+|[^\s~]")
+
+
+def whole_words(text: str) -> str:
+    """Text to look for other text in with ``in``: only whole words match ("Map" does not stand in "from April"), whatever spaces or
+    marks of struck-out text are between them."""
+    words = _WORD.findall(text.casefold())
+    return f"\0{chr(0).join(words)}\0" if words else ""
 
 
 def reading_nodes(nodes: Iterable[Node], *, links: bool = True, cells: bool = False) -> list[Node]:
@@ -826,9 +832,9 @@ def reading_nodes(nodes: Iterable[Node], *, links: bool = True, cells: bool = Fa
     passage is not repeated. ``links=False`` leaves out such links too, unless their name says more than the page shows. ``cells=True``
     is for a table: words that stand in another column, or in a row that has no column itself, are kept in their own cell."""
     nodes = list(nodes)
-    whole = {(n.id, cells and n.cell): bare_words(n.passage) for n in nodes if n.passage}
+    whole = {(n.id, cells and n.cell): whole_words(n.passage) for n in nodes if n.passage}
     return [whole_text(n) for n in nodes if (holder := whole.get((n.within, cells and n.cell))) is None
-            or (n.kind == "e" and (links or bare_words(n.name) not in holder))]
+            or (n.kind == "e" and (links or whole_words(n.name) not in holder))]
 
 
 def _cut(text: str, limit: int) -> str:
