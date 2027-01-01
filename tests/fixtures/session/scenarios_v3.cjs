@@ -88,6 +88,30 @@ const scenarios = {
   },
   // Dense result rows (the whole itinerary in the link's aria-label, about 330 characters) and a listbox with a nested toggle button.
   flight_rows: captured('v3-flight-rows.html'),
+  // A long paragraph with links, code and a struck price, and paragraphs with a hidden link or code in them.
+  passage: captured('v3-passage.html'),
+  // The same hidden words on a page with web components.
+  component: captured('v3-component.html'),
+  async passage_limits(browser) {
+    const read = async html => {
+      const page = await newPage(browser);
+      await page.setContent(html);
+      const started = Date.now();
+      const snapshot = await v3.collectGlassView(page, sessionFor(page), {sameSite, secrets: () => []});
+      return {snapshot, ms: Date.now() - started};
+    };
+    const hidden = `<s style="display:none">${'q '.repeat(20)}</s>`;
+    const decoys = await read(`<p>${'q'.repeat(300_000)}${hidden.repeat(1000)}<a href="/x">z</a></p>`);
+    const code = '<code>w '.repeat(140) + '<i>a</i>'.repeat(3800) + '</code>'.repeat(140);
+    const nested = await read(`<p>${'word '.repeat(1190)}</p>`.repeat(52) + `<div>${code}</div>`.repeat(12));
+    const deep = await read(`<p>${'<code>w '.repeat(140)}${'word '.repeat(400_000)}${'</code>'.repeat(140)}</p>`);
+    const line = '<span>def</span> <span>f</span><span>(</span><span>a</span><span>):</span> <span>return</span> <span>a</span>\n';
+    const listing = await read(`<pre>${line.repeat(1200)}</pre>`);
+    const last = await read('<p>x</p>'.repeat(1499) + '<p>SEEN-LAST <a href="/x" style="position:absolute;left:-600px">HIDDEN-LAST</a> end</p>');
+    const node = last.snapshot.nodes.at(-1);
+    return {decoys: {ms: decoys.ms}, nested: {ms: nested.ms}, deep: {ms: deep.ms}, listing: {length: (listing.snapshot.nodes[0].passage || '').length},
+      past_limit: {count: last.snapshot.nodes.length, text: node.text, text_cut: node.text_cut, passage: node.passage}};
+  },
   async v2_unchanged(browser) {
     // Without v3 the hook is plain v2: same refs, no marks, no layout report.
     const page = await open(browser, 'v3-cards.html');

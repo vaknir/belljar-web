@@ -20,7 +20,31 @@ Read the completion gaps on those pages in the 1.4 and 1.5 studies as a result o
 The [1.4 preview and 1.5.0 studies](https://belljar.dev/benchmarks/) had two more problems:
 
 - **Most tools were switched off.** Agents could use 5 of Playwright MCP's 25 tools, 13 of agent-browser's 36 and 4 of Belljar's 9. `browser_find` and `browser_evaluate`, the Playwright MCP tools that return part of a page, were off. In 22 of 80 Claude Code runs with the other tools, at least one reply was so long that Claude Code saved it to a file the agent could not open, and we counted it in full. So their reply tokens can be higher than what the agent read. All three tools finished the same task in 35 cases. Belljar sent the shortest replies in 31 of them and used the fewest total tokens in 19.
-- **A missing date went unnoticed.** Belljar's replies never showed the day the first crew reached the space station, because it cuts long paragraphs at 300 characters without saying so. The scoring accepted month and year.
+- **A missing date went unnoticed.** Belljar's replies never showed the day the first crew reached the space station, because it cut long paragraphs at 300 characters without saying so. This is fixed in the version after 1.6.2. The scoring accepted month and year.
+
+## Total tokens, with every Playwright MCP tool on
+
+Short replies do not always mean fewer tokens overall. The agent reads the whole conversation again at each step, so the tool list and every extra step count too. On 1 January 2027, Claude Sonnet 5.6 (low effort) answered questions on 16 public pages on one Mac. Each run was a fresh Claude Code session. Belljar and Playwright MCP 0.0.87 answered the same question at the same moment, with all their tools on. Playwright MCP ran headless.
+
+| Belljar version | Runs per page | Belljar tokens | Playwright MCP tokens | Difference |
+|---|---:|---:|---:|---:|
+| 1.6.2 with the first-run fixes | 3 to 5 | 3.02M | 2.31M | +30% |
+| Whole paragraphs and shorter replies, first build | 3 to 5 | 2.04M | 2.31M | -12% |
+| The same, after a first round of fixes | 3 | 2.23M | 2.33M | **-4%** |
+
+The first two rows come from the same rounds. Each total is the sum of every page's median and includes what the client reads again from its cache. More fixes, to dialogs, tables and searches, came after the last row. We checked most of them with one more round of Belljar alone: 2.22M tokens, and every answer was right.
+
+With the later build the two are close. In those rounds:
+
+- Belljar needed 68 steps and Playwright MCP 73. The cost was about the same, at $0.98 and $0.96.
+- **Playwright MCP was faster**, at 179s against 222s.
+- Each had one run that ended before the agent wrote its answer. All other answers were right.
+- Belljar used fewer tokens on 12 pages, mostly documents and plain lists.
+- Playwright MCP used fewer on the four that need clicks, a search or several pages: a book catalogue (Belljar +88%), a table with a search box (+64%), a searchable results table (+35%) and a film list that opens on a click (+23%).
+
+The gap between the last two rows is probably mostly chance. On the searchable results table, for example, the agent can read the address directly or open the browser, and the browser costs twice as much. This is one model on one Mac, and we chose the pages. Ten of them were also used while we made the changes. The other six were new.
+
+In two extra rounds without Playwright MCP, Wikipedia refused four runs with "too many requests". Those rounds are not in the table.
 
 ## Agent-selected tools in the 1.3 preview
 
@@ -208,7 +232,8 @@ separate from the live comparisons above. See [result paging](site-tools.md#read
 ## Local session measurements
 
 On the 38-flight Chromium fixture, one open followed by three five-row reads at offsets 10, 15 and 20 produced
-the following totals. Each compact call acknowledged the preceding catalog version.
+the following totals. Each compact call acknowledged the preceding catalog version. This was measured before replies after the
+first one became shorter.
 
 | View | Open | Three reads | Total returned tokens |
 |---|---:|---:|---:|

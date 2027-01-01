@@ -7,7 +7,7 @@ import pytest
 
 from belljar_web import config
 from belljar_web.installer import cli, clients
-from belljar_web.research_skill import research_guide
+from belljar_web.research_skill import SHORT_GUIDE, research_guide
 
 
 def test_print_skill_without_touching_client_state(tmp_path, monkeypatch, capsys):
@@ -79,7 +79,7 @@ asyncio.run(manifest())
 
     original, tools = start(False)
     guided, after = start(True)
-    assert original + "\n\n" + research_guide() == guided
+    assert original + "\n\n" + SHORT_GUIDE == guided and len(guided) < 2048
     assert tools == after
 
 

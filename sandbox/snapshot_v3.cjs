@@ -12,7 +12,8 @@
 //          order at its own centre, and marks the nodes inside it (`ov`);
 //       3. finds repeated cards (>= 3 sibling elements with the same structural skeleton and similar width) and marks
 //          each node with its card (`cg: [group, item]`);
-//       4. marks interactive nodes the layout shows are invisible (`lh`).
+//       4. marks interactive nodes the layout shows are invisible (`lh`);
+//       5. takes back a paragraph's `passage` (reading only) when it says words the layout shows nowhere.
 //   Interactive nodes are only ever MARKED, never dropped: the host's payment and login guards must keep seeing every
 //   control and frame. Modal focus, card folding and row text are drawn by the host renderer (snapshot.py) from these
 //   marks.
@@ -71,25 +72,31 @@ function indexDocument(dom, docIndex = 0) {
   const isElement = i => type[i] === 1 && !pseudo.has(i);
   const children = Array.from({length: n}, () => []);
   for (let i = 0; i < n; i++) if (parent[i] >= 0 && parent[i] < n) children[parent[i]].push(i);
+  // Chromium lists no shadow root. It marks the nodes that stand in one, and their host is the first node above them that does not.
+  const inShadow = new Set(doc.nodes.shadowRootType?.index || []);
+  const isHost = i => inShadow.size > 0 && !inShadow.has(i) && children[i].some(c => inShadow.has(c));
   // The layout object of each node, and the layout objects of its direct text children.
   const layout = doc.layout || {};
   const layoutOf = new Map();
   (layout.nodeIndex || []).forEach((nodeIdx, l) => layoutOf.set(nodeIdx, l));
-  // <body>: the element child of <html> that v2 walks from.
-  let body = -1;
-  for (let i = 0; i < n && body < 0; i++) if (tagOf(i) === 'body' && tagOf(parent[i]) === 'html') body = i;
+  // <body>: the element child of the document's <html> that v2 walks from. A script can put another pair of them elsewhere.
+  // It can also put an element called "body" in front of the real one: with two, nothing here says which of them v2 walks.
+  const bodies = [];
+  for (let i = 0; i < n; i++) if (tagOf(i) === 'body' && tagOf(parent[i]) === 'html' && type[parent[parent[i]]] === 9) bodies.push(i);
+  const body = bodies.length ? bodies[0] : -1;
   // Element-child paths from <body>, exactly as snapshot_v2.cjs counts them (element children only: no text, comment,
   // pseudo-element or shadow-root node). Shadow content is under a shadow root, so it gets no path. A SHADOW HOST is a join
   // barrier: Blink lists its children in composed order (shadow content first, light children under their <slot>), so
   // v2's light-DOM paths below it cannot be matched. Its path is kept in `barriers`; nothing below it is joined.
-  const pathOf = new Map(), path = new Array(n).fill(null), barriers = new Set();
-  if (body >= 0) {
+  const walk = isBarrier => {
+    const pathOf = new Map(), path = new Array(n).fill(null), barriers = new Set();
+    if (body < 0) return {path, pathOf, barriers};
     path[body] = '';
     pathOf.set('', body);
     const stack = [body];
     while (stack.length) {
       const at = stack.pop();
-      if (children[at].some(c => type[c] === 11)) {barriers.add(path[at]); continue;}
+      if (isBarrier(at)) {barriers.add(path[at]); continue;}
       let k = 0;
       for (const child of children[at]) {
         if (!isElement(child)) continue;
@@ -100,12 +107,14 @@ function indexDocument(dom, docIndex = 0) {
         stack.push(child);
       }
     }
-  }
+    return {path, pathOf, barriers};
+  };
+  const {path, pathOf, barriers} = walk(i => children[i].some(c => type[c] === 11));
   const bounds = l => (l === undefined ? null : (layout.bounds || [])[l] || null);
   const style = (l, name) => (l === undefined ? '' : str(((layout.styles || [])[l] || [])[S[name]]));
   const paint = l => (l === undefined ? -1 : (layout.paintOrders || [])[l] ?? -1);
   const textOpacity = l => (layout.textColorOpacities || [])[l];
-  return {n, parent, type, backend, children, attrs, tagOf, valueOf, isElement, layoutOf, path, pathOf, body, barriers,
+  return {n, parent, type, backend, children, isHost, attrs, tagOf, valueOf, isElement, layoutOf, path, pathOf, body, bodies, barriers, walk,
     bounds, style, paint, textOpacity, layoutCount: (layout.nodeIndex || []).length, layout,
     contentWidth: doc.contentWidth, contentHeight: doc.contentHeight};
 }
@@ -190,6 +199,13 @@ function textBoxes(D, i, depth = 0, out = []) {
   return out;
 }
 
+// Why a laid-out text box cannot be read, or null. `owner` is the element that holds the text.
+function textBoxHidden(D, owner, l) {
+  const box = D.bounds(l), opacity = D.textOpacity(l);
+  if (!box || box[2] <= 1 || box[3] <= 1) return 'zero_area';
+  return Number.isFinite(opacity) && opacity < 0.05 ? 'transparent' : boxHidden(D, owner, box);
+}
+
 // A v2 text node (an element with its own text): hidden only on POSITIVE evidence, i.e. every non-blank text box it shows
 // is laid out and unreadable (empty, transparent, off the document, clipped). No laid-out text box at all is "unknown":
 // kept (v2's own checks already removed what is not rendered).
@@ -198,14 +214,72 @@ function textHidden(D, i) {
   if (!boxes.length) return null;
   let reason = null;
   for (const {owner, l} of boxes) {
-    const box = D.bounds(l);
-    const opacity = D.textOpacity(l);
-    const why = !box || box[2] <= 1 || box[3] <= 1 ? 'zero_area'
-      : (Number.isFinite(opacity) && opacity < 0.05) ? 'transparent' : boxHidden(D, owner, box);
+    const why = textBoxHidden(D, owner, l);
     if (!why) return null;  // one readable box is enough
     reason = reason || why;
   }
   return reason;
+}
+
+// Does a passage hold words that the layout shows nowhere? `trace` says which text nodes v2 took them from (snapshot_v2.cjs passageText),
+// and exactly those are judged. One that is not where v2 found it counts as hidden.
+function wordsHidden(D, i, trace) {
+  if (typeof trace !== 'string') return true;
+  // `around`: the boxes of the paragraph's own elements that can clip the words, from the inside out. boxHidden stops at a fixed or
+  // scrolling ancestor and after MAX_ANCESTORS, and a small icon link can be any of these.
+  const enter = (at, above) => {
+    const kids = D.children[at], l = D.layoutOf.get(at), position = D.style(l, 'position');
+    const [x, y = x] = D.style(l, 'overflow').split(/\s+/), own = parseFloat(D.style(l, 'opacity'));
+    let around = position === 'fixed' ? null : above?.around ?? null;
+    if (position === 'absolute') while (around && !around.positioned) around = around.next;   // it escapes up to its containing block
+    return {at, alpha: (above ? above.alpha : effectiveOpacity(D, D.parent[at])) * (Number.isFinite(own) ? own : 1),
+      around: {box: D.bounds(l), x, y, positioned: !!position && position !== 'static', next: around},
+      // Below a shadow host Blink lists the children in another order: nothing there can be looked up.
+      shadow: D.isHost(at), elements: kids.filter(D.isElement), texts: kids.filter(c => D.type[c] === 3 && D.valueOf(c).trim())};
+  };
+  const clips = value => value === 'hidden' || value === 'clip', scrolls = value => value === 'auto' || value === 'scroll';
+  const clipped = (box, around) => {
+    let x = true, y = true;   // until an element that scrolls that way: its words can be scrolled into view
+    for (let by = around; by && (x || y); by = by.next) {
+      if (by.box && (x && clips(by.x) && !overlaps(box, by.box, 'x') || y && clips(by.y) && !overlaps(box, by.box, 'y'))) return true;
+      x = x && !scrolls(by.x);
+      y = y && !scrolls(by.y);
+    }
+    return false;
+  };
+  const stack = [enter(i)];
+  for (const [, move, n] of trace.matchAll(/([>t<])(\d*)/g)) {
+    if (move === '<') {stack.pop(); continue;}
+    const here = stack.at(-1), c = (move === 't' ? here.texts : here.elements)[n];
+    if (c === undefined || here.shadow) return true;
+    if (move === '>') {stack.push(enter(c, here)); continue;}
+    const l = D.layoutOf.get(c);
+    if (l === undefined || here.alpha < 0.05 || textBoxHidden(D, here.at, l) || clipped(D.bounds(l), here.around)) return true;
+  }
+  return false;
+}
+
+// Takes back every passage that holds hidden words, and every one whose element is not where the layout has it. The plain text stays.
+// This has its own look at where the elements are, apart from the join in annotate(): a web component on the page can end that one.
+function judgePassages(snapshot, paths, D, passagePaths) {
+  const {pathOf, barriers} = D.walk(D.isHost), held = [];
+  let known = 0, lost = 0;
+  for (const node of snapshot.nodes) {
+    const path = paths.get(node.id);
+    if (node.frame !== 0 || node.frame_host || typeof path !== 'string') continue;
+    // Below a shadow host Blink lists the elements in another order. Its paragraphs stay as they are, unjudged.
+    if (barriers.size && path !== '') {
+      let below = barriers.has('');
+      for (let dot = path.indexOf('.'); dot > 0 && !below; dot = path.indexOf('.', dot + 1)) below = barriers.has(path.slice(0, dot));
+      if (below) continue;
+    }
+    const i = pathOf.get(path), found = i !== undefined && D.tagOf(i) === node.tag.toLowerCase();
+    if (found) known++; else lost++;
+    if (node.passage) held.push([node, found ? i : -1]);
+  }
+  const unsure = D.bodies.length > 1;
+  if (!unsure && lost > MAX_DRIFT * (known + lost)) return;   // the page changed in between: nothing here is about these words
+  for (const [node, i] of held) if (unsure || i < 0 || wordsHidden(D, i, passagePaths.get(node.id))) v2.dropPassage(node);
 }
 
 // An interactive v2 node: only strong evidence marks it (an inline element can have a zero-area box of its own while its
@@ -581,10 +655,13 @@ function findGroups(D, nodePaths) {
 // Joining and annotating
 // ---------------------------------------------------------------------------------------------
 
-// Mutates `snapshot` (a v2 snapshot) and returns its `layout`. `paths`: Map(ref -> path) from collectSnapshot.
-function annotate(snapshot, paths, dom, ax, {redact = value => value, framePaths = new Map(), markerPaths = new Map()} = {}) {
+// Mutates `snapshot` (a v2 snapshot) and returns its `layout`. `paths`: Map(ref -> path) from collectSnapshot, `passagePaths`: Map(ref
+// -> where the words of its passage stand).
+function annotate(snapshot, paths, dom, ax, {redact = value => value, framePaths = new Map(), markerPaths = new Map(),
+  passagePaths = new Map()} = {}) {
   const D = indexDocument(dom, 0);
   if (D.body < 0) throw new Degraded('no_body');
+  judgePassages(snapshot, paths, D, passagePaths);
   const joined = [];
   let mismatched = 0;
   snapshot.nodes.forEach((node, index) => {
@@ -594,7 +671,7 @@ function annotate(snapshot, paths, dom, ax, {redact = value => value, framePaths
     // Below a shadow host the two trees are ordered differently: not joinable, and not drift either.
     for (const barrier of D.barriers) if (barrier === '' || path.startsWith(barrier + '.')) return;
     const i = D.pathOf.get(path);
-    if (i === undefined || D.tagOf(i) !== node.tag) {mismatched++; return;}
+    if (i === undefined || D.tagOf(i) !== node.tag.toLowerCase()) {mismatched++; return;}
     joined.push({index, path, i});
   });
   if (joined.length + mismatched > 0 && mismatched / (joined.length + mismatched) > MAX_DRIFT) throw new Degraded('drift');
@@ -611,20 +688,30 @@ function annotate(snapshot, paths, dom, ax, {redact = value => value, framePaths
   let overlayOut = null;
   if (overlay) {
     // The overlay's subtree, plus (for a listbox) the combobox that opened it: the agent keeps seeing what it types into.
-    const prefixes = [overlay.i, ...overlay.also].map(i => D.path[i]).filter(p => p !== null);
+    // An overlay that stands in or below a shadow host has no path that v2 knows: the same path is another element there. Then
+    // nothing is marked, and the agent sees the whole page.
+    const light = D.walk(D.isHost);
+    const prefixes = light.path[overlay.i] === null ? [] : [overlay.i, ...overlay.also].map(i => light.path[i]).filter(p => p !== null);
     const within = path => prefixes.some(prefix => underPath(path, prefix));
+    // What a web component in the overlay holds counts too, although it cannot be joined.
+    const all = [...light.barriers], hosts = all.filter(within), held = new Set(joined.map(j => j.index));
+    const below = (path, some) => some.some(host => host === '' || path.startsWith(host + '.'));
+    // A node or frame outside every component that is not where v2 saw it: the page changed in between, and no path proves anything.
+    // Then nothing is marked either, and the agent sees the whole page.
+    const moved = snapshot.nodes.some((node, index) => node.frame === 0 && !node.frame_host && !held.has(index) &&
+      typeof paths.get(node.id) === 'string' && !below(paths.get(node.id), all)) ||
+      [...framePaths.values(), ...markerPaths.values()].some(path => typeof path === 'string' && !below(path, all) &&
+        !['iframe', 'frame'].includes(D.tagOf(light.pathOf.get(path))));
+    const known = (index, path) => held.has(index) || below(path, hosts);
     let inside = 0;
-    for (const {index, path} of joined) {
-      if (drop.has(index)) continue;
-      if (within(path)) {snapshot.nodes[index].ov = true; inside++;}
-    }
     // What a frame inside the overlay holds (a sign-in form in a same-site iframe, a CAPTCHA's frame marker) belongs to
     // it too: judged by the path of the main-frame <iframe> it sits in. Never for a cross-site frame's content (v2 does
     // not inline it), only for its one marker node.
     snapshot.nodes.forEach((node, index) => {
       if (drop.has(index)) return;
-      const path = node.frame_host ? markerPaths.get(node.id) : node.frame !== 0 ? framePaths.get(node.frame) : undefined;
-      if (typeof path === 'string' && within(path)) {node.ov = true; inside++;}
+      const own = node.frame === 0 && !node.frame_host;
+      const path = own ? paths.get(node.id) : node.frame_host ? markerPaths.get(node.id) : framePaths.get(node.frame);
+      if (!moved && typeof path === 'string' && within(path) && (!own || known(index, path))) {node.ov = true; inside++;}
     });
     // A node marked `ov` without an overlay makes the host reject the snapshot, so a frame's content counts too.
     if (inside) overlayOut = {role: overlay.kind, name: String(redact(String(overlay.name))).slice(0, 200)};
@@ -729,8 +816,8 @@ async function capture(cdp, ms = CAPTURE_MS) {
 // GlassView: the semantic (v3) snapshot, what the agent sees through the glass.
 // Drop-in for hooks.snapshot when the session asked for v3. `opts` are collectSnapshot's (sameSite, secrets).
 async function collectGlassView(page, session, opts = {}) {
-  const paths = new Map(), framePaths = new Map(), markerPaths = new Map();
-  const snapshot = await v2.collectSnapshot(page, {...opts, paths, framePaths, markerPaths});
+  const paths = new Map(), framePaths = new Map(), markerPaths = new Map(), passagePaths = new Map();
+  const snapshot = await v2.collectSnapshot(page, {...opts, paths, framePaths, markerPaths, passagePaths});
   try {
     // A node-clipped table can still be annotated within the same CDP limits.
     // Never extend the captured node set or clear its truncation flags.
@@ -746,7 +833,7 @@ async function collectGlassView(page, session, opts = {}) {
     if (!counters || !Number.isFinite(counters.nodes) || counters.nodes > MAX_DOM_COUNTER_NODES) throw new Degraded('size');
     const [dom, ax] = await capture(cdp, opts.captureMs ?? CAPTURE_MS);
     const redact = opts.secrets ? v2.makeRedactor(opts.secrets) : (value => value);
-    snapshot.layout = annotate(snapshot, paths, dom, ax, {redact, framePaths, markerPaths});
+    snapshot.layout = annotate(snapshot, paths, dom, ax, {redact, framePaths, markerPaths, passagePaths});
   } catch (error) {
     // Undo whatever annotate() had marked on the nodes before it threw: the v2 snapshot stands as it was.
     for (const node of snapshot.nodes) {delete node.lh; delete node.ov; delete node.cg; delete node.cell; delete node.page_group;}

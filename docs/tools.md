@@ -105,7 +105,8 @@ running.
 ### `browse_open(url: str)` / `browse_close(session_id: str)` (session mode)
 
 `browse_open` starts the server's one session on a public HTTPS page and returns `session_id`, `status`, a **full snapshot** by default, the
-network counters and the remaining budgets. `browse_close` ends it (idempotent).
+network counters and the remaining budgets. `browse_close` ends it (idempotent). In the Optimized and Advanced profiles,
+[later replies are shorter](session-mode.md#compact-responses-and-targeted-reads).
 
 ### `browse_act(session_id, actions, snapshot="delta")` (session mode)
 

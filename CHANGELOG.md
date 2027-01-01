@@ -28,6 +28,31 @@ Clearer results:
 - A stopped form submission no longer suggests asking the user for approval, because Belljar cannot send the request afterwards.
 - Addresses refused up front, including localhost, come with one fixed explanation. Refused payment and sign-in hosts say that public documentation there can be read with the reading tools.
 
+Whole paragraphs (needs the new browser image):
+
+- `extract` on `browse_open`, `browse_act`, `browse_extract` and `browse_batch` returns whole paragraphs, with the words of links and code in place. The ordinary page view still shows up to 300 characters of each, with the links on lines of their own, and now marks the cut. Before, a paragraph was cut at 300 characters without any sign of it, and the words of its links were missing: “the American and the Soviet .” A date at the end of a long paragraph could not be found at all.
+- A cut text is marked with `…`, also in a table cell. Column headers (60 characters) and labels of links and buttons (500) are still cut without a mark. Pass the ref in `refs` to get the rest, as far as the snapshot holds it: up to 6,000 characters per paragraph. Article and table lines have no refs. Read the same words with `fields=["text"]` to get one.
+- A search shows a long paragraph around the words searched for. `terms` shows up to three places per term. It no longer lists the links inside a paragraph on lines of their own: use `fields=["links"]` with `contains` to get the ref of one. `article` returns up to 50 lines by default. A reply holds up to 12,000 characters, 8,000 per page in `browse_batch`.
+- A space that stands in an element of its own is kept: `20 November`, not `20November`.
+- A table row also shows the words that stand in no column, after the last one. Before, they were left out without a sign.
+- `from_heading` finds headings that are links or end in an edit or anchor sign, and says so when there is no such heading. `fields=["headings"]` lists headings that are links.
+- Words that the page hides inside links or code are left out of whole paragraphs. Where only the layout shows that they are hidden, such as text pushed out of a small icon link, Belljar keeps only the first 300 characters of the paragraph, without the words of its links, and ends it in `…`. It does not analyse the layout of very large pages, of same-site frames or of content inside web components, so such words can appear there (R-S47).
+- `omitted_term_indexes` also names a term that is on the page but not in the text shown. A record longer than a reply is shortened instead of ending the list.
+
+Fewer tokens (Optimized and Advanced):
+
+- After the first reply of a session, replies leave out what has not changed: the long policy text, routine counters, budgets that are not low and the definitions of site tools already sent. `catalog_version="refresh"` on `browse_extract` returns the definitions again. Omitting `catalog_version` no longer does.
+- The Optimized tool list and server instructions are 43% shorter, and Reader's instructions 74%. The instructions of Reader, Optimized and Advanced now stay under 2,048 characters. The old ones of Optimized and Advanced were longer than the 4,096 characters Claude Code documents as its limit, and their last safety rule came at the end.
+
+- When a click is refused because the session was opened with `read_only`, the reply now says so and that the page can be opened again without it. It does not offer this after a decision, at a payment or on a human verification page.
+- A refused action value names its limit. When refs give nothing, the reply says which field to use.
+
+Safety:
+
+- The Optimized instructions now say that Belljar can miss a purchase button. They and `browse_act` say that the agent must never click anything that may buy, order or book. Only the long help text said so before.
+- A site tool that changes the page runs only after a reply has shown its current definition. Before, a call written for an older form could fill the wrong field.
+- A wrong argument to `browse_batch` or `browse_site_tool` is no longer quoted back in the error, and errors name the rule for combining `extract` fields.
+
 Documentation:
 
 - Corrected the benchmarks: the other browsers ran headless, which explains the completion gaps we reported on Yad2, Booking.com and Google Flights. Most of their tools were switched off, and a date that Belljar left out went unnoticed. See [the correction](docs/benchmarks.md#correction-the-other-browsers-ran-headless).

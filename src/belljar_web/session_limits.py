@@ -110,6 +110,33 @@ SESSION_MAX_REQUESTS_RANGE = (SESSION_MAX_REQUESTS_DEFAULT, CEILINGS.requests)
 NAVIGATE_LIMIT = 60
 NAVIGATE_INTERVAL_S = 2
 
+# When a budget is worth repeating to the agent (``low_budgets``): about two full calls before it ends the session.
+LOW_LEFT = {"actions": 16, "navigations": 6, "secrets": 1, "wall_s": 180}
+TYPED_PER_CALL = 2048   # eight actions of 256 characters: with less than this left, the next call may be refused
+SHORT_IDLE_S = 120      # an idle limit under this is always shown; a longer one restarts with every valid call
+
+
+def low_budgets(remaining: dict, limits: ShelfLife) -> dict:
+    """The entries of ``remaining`` that can end this session soon. What the network spends is judged by its share of the limit and by
+    what the pages so far cost: fewer than three more such pages, with the 35% reserve of a batch estimate. An entry this function
+    does not know is always kept."""
+    pages = 1 + NAVIGATE_LIMIT - remaining.get("navigations", NAVIGATE_LIMIT)
+
+    def low(key, left):
+        if key in LOW_LEFT:
+            return left <= LOW_LEFT[key]
+        if key == "typed_chars":
+            return left < min(limits.typed_chars, TYPED_PER_CALL + 1)
+        if key == "idle_s":
+            return limits.idle_s < SHORT_IDLE_S
+        if key in ("requests", "wire_bytes", "connections"):
+            limit = getattr(limits, key)
+            return left * 5 <= limit or left * pages * 20 < 3 * (limit - left) * 27
+        return True
+
+    return {key: left for key, left in remaining.items() if low(key, left)}
+
+
 # Human handoff (docs/design/session-mode-addendum-handoff-sso.md).
 # A handoff may extend a session's ceiling up to max(that ceiling, HANDOFF_WALL_FLOOR_S): never shorten a long session.
 HANDOFF_WALL_FLOOR_S = 1_500

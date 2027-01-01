@@ -10,6 +10,7 @@ from fastmcp import FastMCP
 
 from . import config, reader
 from .analysis import html_checks, inspect, off_loop, to_markdown
+from .discovery import brief_instructions, brief_profile, register_help, rules
 from .evidence import CLOSE_TAG, VacuumSeal, open_tag
 from .guards import detect_challenge
 from .network import (
@@ -24,7 +25,7 @@ from .network import (
 from .network import fetch as network_fetch
 from .online import ADD_BROWSER, browser_pinned
 from .outbound import MARK, PAGE_ADDRESS_CHARS, clean_line, safe_address
-from .research_skill import research_guide
+from .research_skill import SHORT_GUIDE
 from .retry import HTTPFailure, get_with_retries
 from .session_tools import register_session_tools, session_lifespan
 
@@ -59,10 +60,14 @@ SECRET_PROMPT_INSTRUCTIONS = (
     " A login or otp decision with secret_prompt_available lets the user enter their password or code directly in a "
     "private native prompt: prefer ask_secret over handoff for plain credentials, and never ask for credentials in chat."
 )
+# Optimized and Reader describe themselves briefly: these texts are repeated in every request of the agent (discovery.py). The other
+# compact setups, which can also sign in or pay, start with the same rules and keep their own routes and steps.
+BRIEF = brief_profile(SETTINGS)
 mcp = FastMCP("Belljar Web",
-              instructions=INSTRUCTIONS + (
+              instructions=brief_instructions(sessions=SESSIONS, guide=SETTINGS.research_skill) if BRIEF or SETTINGS.reader
+              else (rules(sessions=True) + "web_search finds URLs." if SETTINGS.compact and SESSIONS else INSTRUCTIONS) + (
                   " Start with research(url) for reading. Use query for a phrase or action=links for destinations."
-                  if SETTINGS.reader or SETTINGS.compact else ""
+                  if SETTINGS.compact else ""
               ) + (
                   " Use browse_open only for interactive pages." if SESSIONS and SETTINGS.compact else ""
               ) + (
@@ -70,7 +75,7 @@ mcp = FastMCP("Belljar Web",
                   + (SECRET_PROMPT_INSTRUCTIONS if SETTINGS.login_prompt else "")
                   + (HANDOFF_INSTRUCTIONS if SETTINGS.login_handoff else "")
                   if SESSIONS else ""
-              ) + ("\n\n" + research_guide() if SETTINGS.research_skill else ""),
+              ) + ("\n\n" + SHORT_GUIDE if SETTINGS.research_skill else ""),
               **({"lifespan": session_lifespan} if SESSIONS else {}))
 # Every result and error of every tool, whenever it is registered, leaves through this seal (evidence.py).
 if SETTINGS.session_stats:
@@ -324,7 +329,7 @@ async def research(url: str, query: str = "", action: Literal["read", "find", "l
     if action == "follow":
         target = reader.follow_target(url, snapshot, query)
         if not target or offset:
-            return {"status": "blocked", "reason": "Use action=links, then read the selected URL directly. "
+            return {"status": "blocked", "reason": "Use action=links with a word of the label as query, then read the selected URL directly. "
                     "Follow needs the original url, snapshot and one exact same-origin link label."}
         url, snapshot, query = target, "", ""
     reused = False
@@ -450,11 +455,7 @@ async def web_search(query: str, limit: int = 5) -> dict:
 
 if SESSIONS:
     register_session_tools(mcp)
-    if (SETTINGS.compact and SETTINGS.site_navigate and SETTINGS.site_tools and SETTINGS.adaptive_ready
-            and not any((SETTINGS.connections, SETTINGS.login_handoff, SETTINGS.login_prompt,
-                         SETTINGS.secret_dir, SETTINGS.pack_dir, SETTINGS.handoff_payment))):
-        from .discovery import register_help
-
+    if BRIEF:
         register_help(mcp)
 
 

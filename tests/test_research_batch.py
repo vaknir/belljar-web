@@ -155,8 +155,69 @@ async def test_observation_rejects_interaction_before_any_action(use_settings, h
         result = await service.act(sid, [{'type':'scroll','direction':'down'}, {'type':'click','ref':'e1'}])
         assert result['reason'] == 'research_read_only'
         assert not container.acts()
+        # Read-only was the agent's own choice. It gave up here as if a guard had refused.
+        assert 'open the page without read_only' in result['hint'] and 'does not buy, order, book, sign in' in result['hint']
+        for stop in ('batch_stopped', 'payment_context'):
+            state = service._states[sid]
+            setattr(state, stop, True)
+            result = await service.act(sid, [{'type':'click','ref':'e1'}])
+            assert result['reason'] == 'research_read_only' and 'without' not in result['hint'] and 'Do not open a new session' in result['hint']
+            setattr(state, stop, False)
         result = await service.act(sid, [{'type':'navigate','url':URL+'next'}])
         assert result['status'] == 'ok' and len(container.acts()) == 1
+
+
+@pytest.mark.parametrize('title,words', [('Just a moment...', 'Please verify that you are not a robot'),
+                                         ('Hotels', 'There was a problem with verification. Error code: 600010')])
+@pytest.mark.parametrize('later', [False, True])
+async def test_a_page_that_wants_a_human_is_never_offered_again_without_read_only(use_settings, harness, title, words, later):
+    """No handoff here, so this stop is no decision. The way on that read-only offers must not be a way around it."""
+    use_settings(BELLJAR_COMPACT='1', BELLJAR_SESSIONS='1', BELLJAR_SITE_NAVIGATE='1')
+    wall = snap([text('t1', words), node('e1', 'button', 'button', 'Verify')], title=title)
+    service, container = harness(**({'script': [{'snapshot': wall}]} if later else {'opened': wall}))
+    async with client_for(service) as client:
+        out = await call(client, 'browse_open', url=URL, read_only=True)
+        sid = out['session_id']
+        if later:
+            out = await service.act(sid, [{'type': 'navigate', 'url': URL + 'next'}])
+        assert out['status'] == 'blocked' and out['reason'] in ('captcha', 'browser_rejected')
+        sent = len(container.acts())
+        refused = await service.act(sid, [{'type': 'click', 'ref': 'e1'}])
+        assert refused['reason'] == 'research_read_only' and 'Do not open a new session' in refused['hint']
+        assert 'without read_only' not in refused['hint'] and len(container.acts()) == sent
+
+
+async def test_the_matches_after_a_query_can_be_reached_with_what_the_texts_say(use_settings, harness):
+    """The correction named fields that counted differently, so following it skipped matches without a word."""
+    use_settings(BELLJAR_COMPACT='1', BELLJAR_SESSIONS='1')
+    nodes = [item for i in range(1, 13) for item in (node(f'e{2 * i - 1}', 'a', 'link', f'hotel link {i}', href=f'/{i}'), text(f't{2 * i}', f'hotel text {i}'))]
+    service, _ = harness(opened=snap(nodes))
+    async with client_for(service) as client:
+        sid = (await call(client, 'browse_open', url=URL))['session_id']
+        first = (await call(client, 'browse_extract', session_id=sid, query='hotel'))['snapshot']
+        both = await call(client, 'browse_extract', session_id=sid, query='hotel', extract={'fields': ['text'], 'offset': 10})
+        said = json.loads(both['reason'].split('extract=')[1].rstrip('.'))
+        assert said == {'fields': ['text', 'controls'], 'contains': 'x'}
+        refs, offset = [], first['next_offset']
+        refs += [line.split(']')[0] for line in first['text'].split('\n')[1:-1]]
+        while offset:
+            more = (await call(client, 'browse_extract', session_id=sid, extract={**said, 'contains': 'hotel', 'offset': offset}))['snapshot']
+            refs += [line.split(']')[0] for line in more['text'].split('\n')[1:-1]]
+            offset = more.get('next_offset')
+        assert sorted(refs) == sorted(f'[{n["id"]}' for n in nodes)
+
+
+def test_a_refused_value_names_its_limit_and_never_the_value():
+    from belljar_web.session_tools import InvalidRequest, validate_actions
+    typed = 'without tabs, line breaks'
+    for action, wanted in (({'type': 'type', 'ref': 'e1', 'text': 'q' * 257}, '1 to 256 characters'), ({'type': 'type', 'ref': 'e1', 'text': 'qq\tqq'}, typed),
+                           ({'type': 'select', 'ref': 'e1', 'option': 'q' * 201}, '1 to 200 characters'), ({'type': 'click', 'ref': 'tqq'}, 'such as e41'),
+                           ({'type': 'wait_for_text', 'text': 'x', 'timeout_ms': 50}, '100 to 20000'),
+                           ({'type': 'fill_controls', 'fields': [{'ref': 'e1', 'value': 'q' * 257}]}, 'each value 1 to 256 characters'),
+                           ({'type': 'navigate', 'url': '/qqq'}, 'https'), ({'type': 'navigate', 'url': 'https://example.com/AC%2FqqDC'}, 'path')):
+        with pytest.raises(InvalidRequest) as refusal:
+            validate_actions([action], navigate=True)
+        assert wanted in str(refusal.value) and 'qq' not in str(refusal.value), refusal.value
 
 
 def test_plan_limits_next_batch_and_never_grants_a_retry():
