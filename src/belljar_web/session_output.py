@@ -25,6 +25,7 @@ from .snapshot import (
     MAX_NODES,
     NAME_RENDER_CHARS,
     Snapshot,
+    _icon_groups,
     _is_heading,
     _wrap,
     escape_text,
@@ -211,12 +212,42 @@ def _folded(text):
     return "".join(folded), origin
 
 
-def _struck(text, start, stop):
-    """One window of a passage, with the marks of deleted text (~~) closed on both sides: without them it would read as valid."""
-    words = text[start:stop].strip()
-    if text.count("~~", 0, start) % 2:
-        words = f"~~{words}"
-    return f"{words}~~" if words.count("~~") % 2 else words
+def _deleted(text):
+    """Where text is struck out: (start, stop) of each part with its marks. They stand with a space outside and none inside, as the
+    collector writes them (" ~~old~~ "). Any other ~~ is the page's own, as in "10:00~~18:00". In a passage that was cut the last
+    mark can be missing."""
+    parts, opened = [], None
+    for mark in re.finditer("~~", text):
+        start, stop = mark.span()
+        before, after = text[start - 1:start] if start else " ", text[stop:stop + 1] or " "
+        if before.isspace() and not after.isspace():
+            opened = start
+        elif opened is not None and after.isspace() and not before.isspace():
+            parts.append((opened, stop))
+            opened = None
+    if opened is not None and text.endswith(CUT):
+        parts.append((opened, len(text) + 3))   # no window reaches its end
+    return parts
+
+
+def _whole_marks(start, stop, deleted):
+    """The window without a part of a ~~ mark at either end, and without a mark that has none of its words in the window."""
+    for a, b in deleted:
+        if a < start < a + 2:
+            start = a
+        elif b - 2 <= start < b:
+            start = b
+        if a < stop <= a + 2:
+            stop = a
+        elif b - 2 < stop < b:
+            stop = b
+    return start, stop
+
+
+def _window(text, start, stop, deleted):
+    """One window of a passage, with the marks of deleted text closed on both sides: without them it would read as valid."""
+    opening, closing = ("~~" if any(a < at < b for a, b in deleted) else "" for at in (start, stop))
+    return opening + text[start:stop].strip() + closing
 
 
 def _excerpt(text, needles, room):
@@ -229,18 +260,19 @@ def _excerpt(text, needles, room):
     room = max(room, EXCERPT_WORD * len(spots))
     if len(text) <= room:
         return text
+    deleted = _deleted(text)
     for around in (250, 120, 60):
         windows = []
         for at in spots:
             start, stop = max(0, at - around), min(len(text), at + 2 * around)
             start = text.rfind(" ", max(0, start - 40), start) + 1 or start   # whole words at both ends
             end = text.find(" ", stop, stop + 40)
-            stop = end if end >= 0 else stop
+            start, stop = _whole_marks(start, end if end >= 0 else stop, deleted)
             if windows and start <= windows[-1][1]:
                 windows[-1][1] = max(windows[-1][1], stop)
             else:
                 windows.append([start, stop])
-        out = f" {CUT} ".join(_struck(text, a, b) for a, b in windows)
+        out = f" {CUT} ".join(_window(text, a, b, deleted) for a, b in windows)
         out = (f"{CUT} " if windows[0][0] else "") + out + (f" {CUT}" if windows[-1][1] < len(text) else "")
         if len(out) <= room:
             break
@@ -262,21 +294,24 @@ _ANCHOR = re.compile(r"\s*(?:[#¶§🔗]|\[edit\])\s*$", re.IGNORECASE)
 
 
 def _headed(nodes, heading):
-    """The nodes from the heading that says exactly this, or None. A heading can be a link, hold one, or end in its own anchor sign."""
-    wanted, close = _spaces(heading.casefold()), None
+    """The nodes from the heading that says exactly this, or None. A heading can be a link, hold one, or end in its own anchor sign.
+    One that only says it without its links, code or sign ("Python" of "Python 2.7", "C" of "C#") counts where no other one does."""
+    wanted, best, first = _spaces(heading.casefold()), 3, None
     for i, node in enumerate(nodes):
         if _is_heading(node):
-            said = (node.text, node.passage)
+            shown, plain = node.passage or node.text, node.text
         elif node.title_level:
-            said = (node.name,)
+            shown = plain = node.name
         else:
             continue
-        said = [_spaces(words.casefold()) for words in said if words]
-        if wanted in said:
-            return nodes[i:]
-        if close is None and any(_ANCHOR.sub("", words) == wanted for words in said):   # "C#" is "C" only where no heading says "C"
-            close = i
-    return None if close is None else nodes[close:]
+        shown, plain = _spaces(shown.casefold()), _spaces(plain.casefold())
+        bare = _ANCHOR.sub("", shown)
+        rank = (0 if shown == wanted else 1 if plain == bare == wanted else 2 if wanted in (plain, bare, _ANCHOR.sub("", plain)) else 3)
+        if rank < best:
+            best, first = rank, i
+        if not rank:
+            break
+    return None if first is None else nodes[first:]
 
 
 def _cell_piece(node):
@@ -296,7 +331,14 @@ def _cell_piece(node):
     return escape_text(raw).replace("|", "/")
 
 
-def _table_rows(snapshot, visible, *, table_groups=frozenset(), header_map=None, wanted_columns=(), match=None):
+def _said_by_row(nodes):
+    """The refs in a column whose words also stand in the text of their row. Cells that are spans have no column: their words, and those
+    of the links in them, are the row's own."""
+    rows = {n.id: _spaces(n.text.casefold()) for n in nodes if n.kind == "t" and n.card is not None and n.cell is None}
+    return frozenset(n.id for n in nodes if n.cell is not None and n.within in rows and _spaces(n.name.casefold()) in rows[n.within])
+
+
+def _table_rows(snapshot, visible, *, table_groups=frozenset(), header_map=None, wanted_columns=(), match=None, said=frozenset()):
     header_map = header_map or {}
     wanted = [c.casefold() for c in wanted_columns]
     # Never infer rows across frame, layout group or card boundaries.
@@ -309,11 +351,16 @@ def _table_rows(snapshot, visible, *, table_groups=frozenset(), header_map=None,
         if semantic:
             by_col: dict[int, list[str]] = {}
             unindexed: list[str] = []
+            uncut = {}   # the same words without our own cut mark, for a search. An ellipsis of the page stays.
+            only_said = True
             for n in nodes:
                 piece = _cell_piece(n)
                 if not piece:
                     continue
+                if n.kind == "t" and n.text_cut:
+                    uncut[piece] = piece.removesuffix(CUT)
                 if n.cell is not None:
+                    only_said = only_said and n.id in said
                     bucket = by_col.setdefault(n.cell, [])
                     if not bucket or bucket[-1] != piece:
                         bucket.append(piece)
@@ -323,8 +370,8 @@ def _table_rows(snapshot, visible, *, table_groups=frozenset(), header_map=None,
             if not by_col and not unindexed:
                 continue
             headers = header_map.get(group_id, ())
-            # Cells that are spans have no column: their words belong to the row. Where the row says every cell, show it as it reads.
-            if not wanted and unindexed and all(any(piece in words for words in unindexed) for cell in by_col.values() for piece in cell):
+            # Where the row's own text says every cell, show it as it reads.
+            if not wanted and unindexed and only_said:
                 by_col = {}
             if by_col:
                 col_count = max(max(by_col) + 1, len(headers))
@@ -334,6 +381,8 @@ def _table_rows(snapshot, visible, *, table_groups=frozenset(), header_map=None,
                     if picked:
                         indices = picked
                 parts = [by_col.get(i, ()) for i in indices]
+                if unindexed and not wanted:
+                    parts.append(unindexed)   # words without a column stand after the last one, never under a header
                 if not any(parts):
                     continue
                 line = " | ".join(" · ".join(cell) for cell in parts)
@@ -341,7 +390,7 @@ def _table_rows(snapshot, visible, *, table_groups=frozenset(), header_map=None,
                     # A name can span a link and a text node. Treat only our own
                     # intra-cell delimiters as spaces, after redaction and projection,
                     # and leave out our own cut marks.
-                    alias = (" | ".join(" ".join(piece.removesuffix(CUT) for piece in cell) for cell in parts)
+                    alias = (" | ".join(" ".join(uncut.get(piece, piece) for piece in cell) for cell in parts)
                              if any(len(c) > 1 for c in parts) else "")
                     if not match(line, alias):
                         continue
@@ -390,13 +439,13 @@ def _article_lines(visible, *, skip_to_h1=True):
 
 
 def _matches(snapshot, visible, fields, groups, query, *, skip=0, mark_lists=False, table_groups=frozenset(),
-             header_map=None, table_filter=None):
+             header_map=None, table_filter=None, said=frozenset()):
     if "article" in fields:
         yield from _article_lines(visible, skip_to_h1=not query.from_heading)
         return
     if "table" in fields:
         yield from _table_rows(snapshot, visible, table_groups=table_groups, header_map=header_map,
-                               wanted_columns=query.columns, match=table_filter)
+                               wanted_columns=query.columns, match=table_filter, said=said)
         return
     if "results" in fields:
         grouped = set()
@@ -590,6 +639,8 @@ def extract_snapshot(snapshot: Snapshot, query: Extract, *, groups: tuple[int, .
             meta["label_may_be_clipped"] = True
     elif "results" not in fields:
         visible = reading_nodes(visible, links=not fields.intersection({"article", "table"}), cells=table)
+    said = _said_by_row(visible) if table else frozenset()
+    marks = {n.id: "".join(f" {group}" for group in _icon_groups(n)) for n in visible if n.kind == "t"}
     # Keep literal matching on the original names for filters spanning fragments.
     if card_parts and not needle and not terms:
         visible = [_card_view(n) for n in visible]
@@ -606,7 +657,7 @@ def extract_snapshot(snapshot: Snapshot, query: Extract, *, groups: tuple[int, .
     needles = [_spaces(word) for word in (needle, *terms) if word]
     for line in _matches(snapshot, visible, fields, groups, query, skip=skipped, mark_lists=card_parts and not filtered,
                          table_groups=table_groups, header_map=header_map,
-                         table_filter=matches_filter if filtered and table else None):
+                         table_filter=matches_filter if filtered and table else None, said=said):
         if filtered and not table and not matches_filter(line):
             continue
         if skipped < query.offset:
@@ -616,7 +667,8 @@ def extract_snapshot(snapshot: Snapshot, query: Extract, *, groups: tuple[int, .
         words_only = "article" in fields or not table and line.startswith("[t")   # a result row starts with "- " or "[list"
         if filtered and words_only and not query.refs and len(line) > EXCERPT_CHARS:
             lead = _LEAD.match(line).group()
-            line = lead + _excerpt(line[len(lead):], needles, EXCERPT_CHARS)
+            end = marks.get(lead[1:-2], "")   # {state: sold-out} after the words is not one of them
+            line = lead + _excerpt(line[len(lead):len(line) - len(end)], needles, EXCERPT_CHARS) + end
         if not lines:
             while links and len(line) + 1 > remaining:   # what was asked for comes before the extra links
                 remaining += len(links.pop()) + 1

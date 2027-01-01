@@ -366,7 +366,7 @@ def test_chromium_paragraphs_arrive_whole_and_without_their_hidden_words(chromiu
 def test_chromium_a_web_component_does_not_switch_off_the_check_for_hidden_words(chromium):
     result = chromium['component']
     nodes = {n['text'].split()[0]: n for n in result['raw']['nodes'] if n['id'][0] == 't' and n['tag'] == 'p'}
-    assert result['layout']['degraded'] is None
+    assert result['layout']['degraded'] == 'drift', 'the component ends the rest of the layout pass, and only that'
     for key in ('SEEN-HOURS', 'SEEN-HOST'):
         assert 'passage' not in nodes[key] and nodes[key]['text_cut'] is True and 'HIDDEN' not in nodes[key]['text'], key
     assert nodes['SEEN-PLAIN']['passage'] == 'SEEN-PLAIN words with a link in them.'

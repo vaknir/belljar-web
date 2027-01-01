@@ -253,6 +253,14 @@ def test_from_heading_prefers_the_heading_that_says_exactly_this():
     assert lines(read(page, fields=['article'], from_heading='Setup')) == ['## Setup #', 'Run it.']
 
 
+def test_from_heading_prefers_a_whole_heading_to_a_part_of_an_earlier_one():
+    """Only "Python" of the first heading is its own text, "2.7" is a link or code."""
+    page = validate_snapshot(snap([para('t1', 'Python 2.7', kept='Python', role='heading', state={'level': 2}), text('t2', 'Support ended in 2020.'),
+                                   heading('t3', 'Python'), text('t4', 'Use version 3.13.')]))
+    assert lines(read(page, fields=['article'], from_heading='Python')) == ['## Python', 'Use version 3.13.']
+    assert lines(read(page, fields=['article'], from_heading='Python 2.7', limit=2)) == ['## Python 2.7', 'Support ended in 2020.']
+
+
 def test_a_table_cell_says_its_sentence_once():
     row = {'cg': [0, 0], 'tag': 'td'}
     raw = {**snap([{**para('t1', 'Opened by the Lantern crew', kept='Opened by the crew'), **row, 'cell': 0},
@@ -283,8 +291,8 @@ def test_a_link_cell_stays_in_its_column_when_the_row_itself_holds_the_words():
     """<div role=row> with <span role=cell>: the words of the spans belong to the row, which has no column. Its links and buttons do."""
     page = grid([[para(f't{k}0', f'Lamp{k} $1{k}', kept=f'$1{k}'), {**link(f'e{k}1', f'Lamp{k}', f't{k}0'), 'cell': 0},
                   {**node(f'e{k}2', 'button', 'button', 'Details'), 'cell': 2}] for k in range(1, 5)], ['Name', 'Price', 'Action'])
-    assert lines(read(page, fields=['table']))[1:] == [f'Lamp{k} |  | Details' for k in range(1, 5)]
-    assert lines(read(page, fields=['table'], contains='Lamp3'))[1:] == ['Lamp3 |  | Details']
+    assert lines(read(page, fields=['table']))[1:] == [f'Lamp{k} |  | Details | Lamp{k} $1{k}' for k in range(1, 5)], 'the price is never left out'
+    assert lines(read(page, fields=['table'], contains='$13'))[1:] == ['Lamp3 |  | Details | Lamp3 $13']
     names = read(page, fields=['table'], columns=['Name'])
     assert lines(names) == ['Name', *(f'Lamp{k}' for k in range(1, 5))] and names['captured_rows'] == names['total_rows'] == 4
     assert read(page, fields=['table'], columns=['Price'])['captured_rows'] == 0, 'a cell without a column of its own is never called read'
@@ -298,6 +306,28 @@ def test_a_row_whose_own_words_say_every_cell_is_shown_in_those_words():
     assert lines(read(page, fields=['table']))[1:] == [f'role{k} the role {k} element' for k in range(1, 4)]
     roles = read(page, fields=['table'], columns=['Role'])
     assert lines(roles) == ['Role', 'role1', 'role2', 'role3'] and roles['coverage'] == 'complete'
+
+
+def test_a_cell_is_never_left_out_because_its_words_stand_inside_another_word():
+    """A button "$50" in the last column, and "$500" in the text of the row."""
+    page = grid([[text(f't{k}1', f'{city} {before}'), {**node(f'e{k}2', 'button', 'button', now), 'cell': 2}]
+                 for k, (city, before, now) in enumerate([('Lisbon', '$500', '$50'), ('Madrid', '$480', '$48'), ('Porto', '$420', '$42')], 1)],
+                ['City', 'Before', 'Now'])
+    assert lines(read(page, fields=['table']))[1:] == [' |  | $50 | Lisbon $500', ' |  | $48 | Madrid $480', ' |  | $42 | Porto $420']
+    assert lines(read(page, fields=['table'], columns=['Now'])) == ['Now', '$50', '$48', '$42']
+
+
+def test_a_row_is_shown_once_when_its_link_has_a_label_in_other_letters():
+    page = grid([[para(f't{k}0', f'Lamp {name} $1{k}', kept=f'$1{k}'), {**link(f'e{k}1', f'Lamp {name.lower()}', f't{k}0'), 'cell': 0}]
+                 for k, name in enumerate(['One', 'Two', 'Three'], 1)], ['Name', 'Price'])
+    assert lines(read(page, fields=['table']))[1:] == ['Lamp One $11', 'Lamp Two $12', 'Lamp Three $13']
+    assert lines(read(page, fields=['table'], contains='$12'))[1:] == ['Lamp Two $12']
+
+
+def test_an_ellipsis_of_the_page_is_not_taken_for_a_cut_mark():
+    page = grid([[{**text(f't{k}1', f'{name}…'), 'cell': 0}, {**node(f'e{k}2', 'button', 'button', 'Show all'), 'cell': 0}, {**text(f't{k}3', 'Ready'), 'cell': 1}]
+                 for k, name in enumerate(['notes', 'plan', 'draft'], 1)], ['Name', 'State'])
+    assert lines(read(page, fields=['table'], contains='notes… Show all'))[1:] == ['notes… · Show all | Ready']
 
 
 def test_a_cut_mark_does_not_split_a_name_that_is_searched_for():
@@ -327,6 +357,47 @@ def test_an_excerpt_after_deleted_text_is_not_marked_deleted(fields):
     line, = lines(read(page, fields=fields, contains='fee is 40'))
     shown = line.index('fee is 40')
     assert line.count('~~', 0, shown) % 2 == 0 and line.count('~~') % 2 == 0, line
+
+
+HOURS = 'The harbour office answers letters on weekdays. ' * 30
+
+
+def test_the_page_s_own_tildes_are_not_marks_of_deleted_text():
+    """Opening hours are often written "10:00~~18:00"."""
+    open_daily = f'Open daily 10:00~~18:00. {HOURS}'
+    page = validate_snapshot(snap([
+        para('t1', f'{open_daily}The entry fee is 50 euros. {HOURS}'),
+        para('t2', f'{open_daily}~~{HOURS}The old fee is 60 euros. {HOURS.strip()}~~ Entry is free now. {HOURS}')]))
+    valid, = lines(read(page, fields=['text'], contains='fee is 50'))
+    assert '~~' not in valid
+    gone, = lines(read(page, fields=['text'], contains='fee is 60'))
+    assert gone.startswith('[t2] … ~~') and gone.endswith('~~ …') and gone.count('~~') == 2
+    after, = lines(read(page, fields=['text'], contains='free now'))
+    assert after.startswith('[t2] … ~~The') and after.count('~~') == 2 and '~~ Entry is free now. The' in after
+
+
+@pytest.mark.parametrize('shift', range(-4, 5))
+def test_an_excerpt_never_begins_or_ends_inside_a_mark(shift):
+    """Without spaces to end at, as in Japanese, a window can begin between the two signs."""
+    page = validate_snapshot(snap([para('t1', f'~~{"旧" * (246 + shift)}fee is 50{"旧" * (486 + shift)}~~ {"新" * 2000}')]))
+    line, = lines(read(page, fields=['text'], contains='fee is 50'))
+    body = line.removeprefix('[t1] ').strip('… ')
+    assert body.startswith('~~旧') and body.count('~~') == 2 and '~' not in body.replace('~~', ''), line
+    assert '新' not in body or body.index('~~', 2) < body.index('新')
+
+
+def test_deleted_text_that_the_paragraph_was_cut_in_stays_marked():
+    """The closing mark stood in the part that the snapshot does not hold."""
+    page = validate_snapshot(snap([{**para('t1', f'Section 4. ~~{HOURS}The entry fee is 50 euros. {HOURS}'), 'passage_cut': True}]))
+    line, = lines(read(page, fields=['text'], contains='fee is 50'))
+    assert line.startswith('[t1] … ~~') and line.endswith('~~ …')
+
+
+@pytest.mark.parametrize('query', [{'contains': 'Room Lantern'}, {'terms': ['Room Lantern']}])
+def test_an_excerpt_keeps_the_state_of_its_paragraph(query):
+    page = validate_snapshot(snap([{**para('t1', f'Room Lantern with sea view. {HOURS}{HOURS}'), 'cls_state': ['sold-out']}]))
+    line, = lines(read(page, fields=['text'], **query))
+    assert len(line) < 1_000 and line.endswith(' … {state: sold-out}')
 
 
 @pytest.mark.parametrize('fields', [['table'], ['article']])

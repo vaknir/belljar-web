@@ -33,6 +33,7 @@ function dom(bodyChildren, {contentWidth = 1200, contentHeight = 4000} = {}) {
     const index = add(parent, 1, node.tag.toUpperCase(), node.attrs);
     if (node.box !== null) addLayout(index, node.box || [0, 0, 100, 20], node.style, node.paint);
     node.index = index;
+    if (node.fragment) add(index, 11, '#document-fragment');   // a shadow root in the list, as Chromium does not write it
     if (!node.shadow) {inner(node, index); return index;}
     // A shadow host. Chromium lists no shadow root: the content of it comes first, each node of it marked in shadowRootType, and the
     // element's own children stand below the <slot> that shows them.
@@ -299,13 +300,53 @@ test('words under a shadow host are not judged by what the component shows in th
 });
 
 test('a web component elsewhere on the page does not stop the check of the other paragraphs', () => {
-  const tree = dom([...Array.from({length: 8}, (_, k) => at('p', 10, `line ${k}`)), el('p', {box: [10, 10, 400, 20], text: {value: 'Hours '}}, at('a', -9000, BAD)),
-    el('site-card', {box: [0, 0, 300, 100], shadow: true}, at('p', 10, 'one'), at('p', 10, 'two'))]);
-  const {snapshot, paths} = v2snap([...Array.from({length: 8}, (_, k) => [`t${k + 1}`, 'p', String(k), {text: `line ${k}`}]),
-    ['t9', 'p', '8', {text: 'Hours', passage: 'Hours ' + BAD}], ['t10', 'p', '9.0', {text: 'one'}], ['t11', 'p', '9.1', {text: 'two'}]]);
-  const layout = v3.annotate(snapshot, paths, tree, {nodes: []}, {passagePaths: new Map([['t9', 't0>0t0<']])});
-  assert.deepEqual([layout.degraded, snapshot.nodes[8].passage, snapshot.nodes[8].text_cut], [null, undefined, true]);
-  assert.deepEqual(texts(snapshot).slice(-2), ['one', 'two'], 'the words of the component stay, unjudged');
+  const more = count => Array.from({length: count}, (_, k) => k);
+  for (const count of [3, 60]) {   // few paragraphs around the component: the layout pass gives up; many: it does not
+    const tree = dom([...more(count).map(k => at('p', 10, `line ${k}`)), el('p', {box: [10, 10, 400, 20], text: {value: 'Hours '}}, at('a', -9000, BAD)),
+      el('site-card', {box: [0, 0, 300, 100], shadow: true}, at('p', 10, 'one'), at('p', 10, 'two', {children: [at('a', 60, 'link')]}))]);
+    const {snapshot, paths} = v2snap([...more(count).map(k => [`t${k + 1}`, 'p', String(k), {text: `line ${k}`}]),
+      ['t90', 'p', String(count), {text: 'Hours', passage: 'Hours ' + BAD}], ['t91', 'p', `${count + 1}.0`, {text: 'one'}],
+      ['t92', 'p', `${count + 1}.1`, {text: 'two', passage: 'two link'}]]);
+    const annotated = () => v3.annotate(snapshot, paths, tree, {nodes: []}, {passagePaths: new Map([['t90', 't0>0t0<'], ['t92', 't0>0t0<']])});
+    if (count === 3) assert.throws(annotated, {kind: 'drift'}); else annotated();
+    const [hours, one, two] = snapshot.nodes.slice(-3);
+    assert.deepEqual([hours.passage, hours.text_cut, one.text, two.passage], [undefined, true, 'one', 'two link'], 'the words of the component stay, unjudged');
+  }
+});
+
+test('a page that changed during the capture loses no passage: nothing in the layout is about its words', () => {
+  const tree = dom(Array.from({length: 5}, (_, k) => at('div', 10, `line ${k}`)));
+  const {snapshot, paths} = v2snap(Array.from({length: 5}, (_, k) => [`t${k}`, 'p', String(k), {text: `line ${k}`, passage: `line ${k} more`}]));
+  assert.throws(() => v3.annotate(snapshot, paths, tree, {nodes: []}), {kind: 'drift'});
+  assert.ok(snapshot.nodes.every(n => n.passage));
+});
+
+test('a dialog shows what a web component in it holds', () => {
+  const tree = dom([...Array.from({length: 60}, (_, k) => el('p', {box: [10, 30 * k, 300, 20], text: {value: `page ${k}`}, paint: 1})),
+    el('dialog', {attrs: {open: ''}, box: [300, 200, 400, 400], style: {position: 'fixed'}, paint: 50},
+      el('h2', {box: [310, 210, 300, 30], text: {value: 'Delete account?'}, paint: 51}),
+      // The component paints a layer of its own in the middle of the dialog.
+      el('x-form', {box: [310, 300, 380, 200], paint: 50, shadow: {children: [el('div', {box: [310, 300, 380, 200], style: {position: 'relative'}, paint: 52})]}},
+        el('p', {box: [320, 310, 300, 20], text: {value: 'No undo.'}, paint: 53}), el('button', {box: [320, 340, 80, 30], paint: 53})))]);
+  const {snapshot, paths} = v2snap([...Array.from({length: 60}, (_, k) => [`t${k}`, 'p', String(k), {text: `page ${k}`}]),
+    ['t80', 'h2', '60.0', {text: 'Delete account?'}], ['t81', 'p', '60.1.0', {text: 'No undo.'}], ['e82', 'button', '60.1.1', {name: 'Delete'}]]);
+  const layout = v3.annotate(snapshot, paths, tree, {nodes: []});
+  assert.equal(layout.overlay?.role, 'dialog');
+  assert.deepEqual(snapshot.nodes.filter(n => n.ov).map(n => n.id), ['t80', 't81', 'e82']);
+});
+
+test('words clipped by a fixed, half scrolling or far outer link are hidden; words that escape or can be scrolled to are not', () => {
+  const icon = (style, ...inner) => el('a', {box: [60, 10, 20, 20], style}, ...inner), far = at('span', 200, BAD);
+  const nested = (node, count, style) => Array.from({length: count}).reduce(inner => el('b', {box: [200, 10, 50, 20], style}, inner), node);
+  for (const [why, want, inner] of [
+    ['a fixed link', 'gone', icon({overflow: 'hidden', position: 'fixed'}, far)],
+    ['a link that scrolls only down', 'gone', icon({overflow: 'hidden auto'}, far)],
+    ['forty elements between', 'gone', icon({overflow: 'hidden'}, nested(far, 41))],
+    ['a transparent link forty elements up', 'gone', el('a', {box: [200, 10, 50, 20], style: {opacity: '0'}}, nested(far, 41))],
+    ['an absolute element in a link that is not positioned', 'kept', icon({overflow: 'hidden'}, el('span', {box: [200, 10, 50, 20], style: {position: 'absolute'}, text: {value: 'shown'}}))],
+    ['an absolute element in a positioned link', 'gone', icon({overflow: 'hidden', position: 'relative'}, el('span', {box: [200, 10, 50, 20], style: {position: 'absolute'}, text: {value: BAD}}))],
+    ['a scroller inside the clipping element', 'kept', icon({overflow: 'hidden'}, el('code', {box: [60, 10, 20, 20], style: {overflow: 'auto'}}, far))],
+  ]) assert.equal(paragraph(inner), want, why);
 });
 
 test('a passage stays when all its words are shown, whatever else the paragraph hides', () => {
@@ -351,6 +392,18 @@ test('the page is the one under the document, not a second <html> that a script 
   assert.deepEqual([snapshot.nodes[0].passage, snapshot.nodes[0].text_cut], [undefined, true]);
 });
 
+test('an element called body in front of the real one does not decide which words are checked', () => {
+  const tree = dom([el('p', {box: [10, 10, 400, 20], text: {value: 'Seen '}}, at('a', -9000, BAD))]), {nodes, layout} = tree.documents[0];
+  const shift = i => (i > 1 ? i + 1 : i);   // createElementNS('urn:x', 'body') as the first child of <html>
+  nodes.parentIndex = nodes.parentIndex.map(shift);
+  layout.nodeIndex = layout.nodeIndex.map(shift);
+  for (const [list, value] of [['parentIndex', 1], ['nodeType', 1], ['nodeName', tree.strings.push('body') - 1], ['nodeValue', -1], ['backendNodeId', 9000],
+    ['attributes', []]]) nodes[list].splice(2, 0, value);
+  const {snapshot, paths} = v2snap([['t1', 'p', '0', {text: 'Seen', passage: 'Seen ' + BAD}]]);
+  assert.throws(() => v3.annotate(snapshot, paths, tree, {nodes: []}, {passagePaths: new Map([['t1', 't0>0t0<']])}), {kind: 'drift'});
+  assert.deepEqual([snapshot.nodes[0].passage, snapshot.nodes[0].text_cut], [undefined, true]);
+});
+
 test('text v2 merged from inline children is judged by THEIR boxes; blank 0x0 text never hides it (CAPTCHA text survives)', () => {
   const tree = dom([el('h1', {box: [0, 0, 600, 40], whitespace: ['\n  ', '\n']},
     el('span', {box: [0, 0, 300, 40], text: {value: 'Verify you are human'}}))]);
@@ -367,7 +420,7 @@ test('a display:contents wrapper (no box of its own) keeps its text', () => {
 });
 
 test('below a shadow host nothing is joined, and that is not drift', () => {
-  const tree = dom([el('x-card', {box: [0, 0, 300, 100], shadow: true}, el('p', {box: [0, 0, 1, 1], text: {value: 'light', opacity: 0}}))]);
+  const tree = dom([el('x-card', {box: [0, 0, 300, 100], fragment: true}, el('p', {box: [0, 0, 1, 1], text: {value: 'light', opacity: 0}}))]);
   const entries = [['t1', 'p', '0.0', {text: 'light'}], ['t2', 'p', '0.1', {text: 'light 2'}], ['t3', 'p', '0.2', {text: 'x'}]];
   const {snapshot, paths} = v2snap(entries);
   const layout = v3.annotate(snapshot, paths, tree, {nodes: []});

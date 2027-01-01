@@ -509,6 +509,7 @@ To read only matching content on open or after a batch, supply an optional `extr
 - Sometimes only the first 300 characters of a paragraph are kept, without the words of its links and ending in `…`. This can happen
   when the page hides words inside it, when a typed secret stands in it in pieces, and on very large pages, which keep about 300,000
   characters of whole paragraphs. Its links are still listed with `fields=["links"]`.
+- In `table`, words of a row that stand in no column come after the last one. They are left out when you ask for `columns`.
 - `article` and `table` do not mark a paragraph or cell whose whole text is struck out, such as an old price. `fields=["text"]`
   shows it as `~~$20~~`.
 - Words hidden inside a link can appear in a paragraph where the layout pass does not check it: in same-site frames, inside web
