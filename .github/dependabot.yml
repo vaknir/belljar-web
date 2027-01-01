@@ -7,6 +7,11 @@
 # `cooldown` waits a week before proposing a freshly published version, so a malicious release that is yanked within
 # days never reaches a PR. Security updates ignore the cooldown.
 #
+# `rebase-strategy: disabled`: every rebase is a push, and every push runs the full CI and security workflows, Docker
+# matrix included. An update PR is therefore tested when it opens and again when someone means to merge it: comment
+# `@dependabot rebase` on it then (main requires an up-to-date branch anyway).
+# It covers security update PRs too: they still open at once, but need that comment if main has moved since.
+#
 # Labels must exist in the repository (Issues > Labels): dependencies, python, javascript, docker, github_actions.
 # Dependabot creates its default ones on first use if they are missing.
 #
@@ -22,6 +27,7 @@ updates:
     schedule:
       interval: monthly
     open-pull-requests-limit: 1
+    rebase-strategy: disabled
     cooldown:
       default-days: 7
     labels: [dependencies, python]
@@ -38,6 +44,7 @@ updates:
     schedule:
       interval: monthly
     open-pull-requests-limit: 1
+    rebase-strategy: disabled
     cooldown:
       default-days: 7
     labels: [dependencies, javascript]
@@ -61,6 +68,7 @@ updates:
     schedule:
       interval: monthly
     open-pull-requests-limit: 1
+    rebase-strategy: disabled
     cooldown:
       default-days: 7
     labels: [dependencies, docker]
@@ -73,6 +81,7 @@ updates:
     schedule:
       interval: monthly
     open-pull-requests-limit: 1
+    rebase-strategy: disabled
     cooldown:
       default-days: 7
     labels: [dependencies, github_actions]
