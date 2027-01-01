@@ -380,6 +380,9 @@ def test_a_table_is_searched_as_the_ordinary_view_shows_it_too():
     page = grid([[{**text(f't{k}0', f'Inn {k}'), 'cell': 0}, {**para(f't{k}1', f'Breakfast costs $ {k} per person', kept='Breakfast costs per person'), 'cell': 1},
                   {**link(f'e{k}2', f'$ {k}', f't{k}1'), 'cell': 1}] for k in range(1, 4)], ['Name', 'Meals'])
     assert lines(read(page, fields=['table'], contains='costs per person'))[1:] == [f'Inn {k} | Breakfast costs $ {k} per person' for k in range(1, 4)]
+    ships = grid([[para(f't{k}', 'Ships to France, never to Spain', kept='Ships to , never to'), link(f'e{k}1', 'France', f't{k}'), link(f'e{k}2', 'Spain', f't{k}')]
+                  for k in range(1, 4)], [])
+    assert [read(ships, fields=['table'], contains=phrase)['rows'] for phrase in ('never to France', 'never to Spain', 'never to', 'France')] == [0, 3, 3, 3]
     rows = grid([[para(f't{k}', f'Lost to Harbour {k} in the final', kept='Lost to in the final')] for k in range(1, 4)], [])
     assert read(rows, fields=['table'], contains='lost to in')['rows'] == 3
 
@@ -505,7 +508,7 @@ def test_everything_the_page_view_shows_is_found(label):
 
 @pytest.mark.parametrize('phrase,right,tail', [
     ('returns the list', 'returns the sorted list', 'Calling refresh() returns the cached list again.'),
-    ('of the class', 'of the list class', 'Then call close().'), ('in cinemas in May', 'in Norwegian cinemas in May', 'It won "two" prizes.')])
+    ('of the class', 'of the list class', 'Then call close().'), ('not able', 'not at this time able', 'It is a notable lighthouse.'), ('in cinemas in May', 'in Norwegian cinemas in May', 'It won "two" prizes.')])
 def test_a_phrase_behind_a_link_in_brackets_is_shown_where_it_stands(phrase, right, tail):
     """The page view shows only "()" or "" of such a link."""
     page = validate_snapshot(snap([para('t1', f'The method (new in version 3.8) and "The Keepers" {right}. {HOURS}{tail} {HOURS}',

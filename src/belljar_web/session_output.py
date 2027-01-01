@@ -261,11 +261,12 @@ def _stretch(folded, short, needle):
     pieces = _PIECE.findall(needle)
     if not pieces or needle not in short:
         return None
-    if loose := re.search(r"[\s~]*".join(map(re.escape, pieces)), folded):
-        return loose.span()
     own = short.partition("\n")[0]
+    if needle not in own:   # the name of a link: its words stand together
+        loose = re.search(r"[\s~]*".join(map(re.escape, pieces)), folded)
+        return loose.span() if loose else None
     at = 0
-    for word in _PIECE.findall(own[:max(0, own.find(needle))]):
+    for word in _PIECE.findall(own[:own.find(needle)]):
         found = folded.find(word, at)
         at = found + len(word) if found >= 0 else at
     first = None
@@ -418,7 +419,7 @@ def _table_rows(snapshot, visible, *, table_groups=frozenset(), header_map=None,
                 if n.kind == "t" and n.text_cut:
                     uncut[piece] = piece.removesuffix(CUT)
                 if n.id in short_texts:
-                    short[piece] = escape_text(" ".join(short_texts[n.id])).replace("|", "/")
+                    short[piece] = "\0".join(escape_text(words).replace("|", "/") for words in short_texts[n.id])   # no phrase spans two
                 if n.cell is not None:
                     only_said = only_said and n.id in said
                     bucket = by_col.setdefault(n.cell, [])

@@ -32,7 +32,7 @@ Short replies do not always mean fewer tokens overall. The agent reads the whole
 | Whole paragraphs and shorter replies, first build | 3 to 5 | 2.04M | 2.31M | -12% |
 | The same, after a first round of fixes | 3 | 2.23M | 2.33M | **-4%** |
 
-The first two rows come from the same rounds. Each total is the sum of every page's median and includes what the client reads again from its cache. More fixes, to dialogs, tables and searches, came after the last row. We checked them with one more round of Belljar alone: 2.22M tokens, and every answer was right.
+The first two rows come from the same rounds. Each total is the sum of every page's median and includes what the client reads again from its cache. More fixes, to dialogs, tables and searches, came after the last row. We checked most of them with one more round of Belljar alone: 2.22M tokens, and every answer was right.
 
 With the later build the two are close. In those rounds:
 
