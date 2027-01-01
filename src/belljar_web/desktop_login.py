@@ -3,11 +3,14 @@ import asyncio
 import contextlib
 import json
 import sys
+import time
+from collections import deque
 from pathlib import Path
 
 from . import config, guards, locks, runtime
 from .connections import ConnectionError, ConnectionStore, connection_site
 from .human_step import (
+    BUSY_WINDOW_S,
     HUMAN_STEP_HINTS,
     UNAVAILABLE,
     HumanStepGate,
@@ -26,6 +29,20 @@ ACCESS_STILL_IN_USE_HINT = (
 DISCONNECTING_HINT = 'This site is being disconnected right now. Try again in a moment.'
 _REVOKED = object()
 
+# The approval of one open of a saved sign-in. The dialog and its cleanup fit in 45 s, so that a client does not time out.
+OPEN_DIALOG_S = 40
+OPEN_APPROVAL_WAIT_S = 45
+OPEN_REFUSALS_MAX = 2   # cancelled or unanswered dialogs in BUSY_WINDOW_S: after that the agent cannot make another appear
+OPEN_REFUSAL_HINTS = {
+    'approval_cancelled': 'The user chose Cancel. Nothing was opened. Do not ask again unless the user tells you to.',
+    'approval_timeout': 'Nobody answered the dialog. Nothing was opened. Ask the user to tell you when they are at the Mac, then try once.',
+    'approval_unavailable': 'The dialog could not be shown on this Mac. Nothing was opened. Tell the user, and do not retry.',
+    'user_declined': 'The user cancelled or did not answer this dialog twice. Nothing was opened, and this server shows no more of '
+                     'them for up to ten minutes. Tell the user, and do not retry.',
+}
+# Refusals of an open for which no dialog appeared: the request code the agent has shown is still good.
+NO_OPEN_DIALOG_SHOWN = {*HUMAN_STEP_HINTS, 'user_declined', 'lock_unavailable'}
+
 
 def _default_step_gate():
     directory = locks.user_lock_dir()
@@ -40,13 +57,16 @@ def _default_store():
 
 
 class Connections:
-    def __init__(self, store=None, *, login=None, human_lock=None, steps=None):
+    def __init__(self, store=None, *, login=None, ask_to_open=None, human_lock=None, steps=None):
         """``steps``: the server's own `HumanStepGate` (one per process, shared with the session tools)."""
         self.steps = steps or (HumanStepGate(human_lock) if human_lock else _default_step_gate())
         self.disconnect_wait_s = DISCONNECT_WAIT_S
         self._revision = None  # revocation value under which the last 'connected' result was saved
         self.store = store or _default_store()
         self.login = login or desktop_login
+        self.ask_to_open = ask_to_open or ask_to_open_dialog
+        self.open_dialog = None  # the task showing the approval dialog of one open, while there is one
+        self._open_refusals = deque()  # when the user cancelled or did not answer one
         self.task = None
         self.cleanup_task = None
         self.site = None
@@ -76,11 +96,9 @@ class Connections:
             return {'status': 'blocked', 'reason': 'invalid_connection_site'}
         site = decision.site
         request_code = request_code or new_request_code()
-        step, refusal = self.steps.acquire()
-        if step is None:
-            if refusal == UNAVAILABLE:
-                return {'status': 'unavailable', 'reason': 'lock_unavailable'}
-            return {'status': 'unavailable', 'reason': refusal, 'hint': HUMAN_STEP_HINTS[refusal]}
+        step, refusal = self._take_human_step()
+        if refusal is not None:
+            return refusal
         use = None
         try:
             use = self.store.hold(site)
@@ -112,10 +130,63 @@ class Connections:
         self.task.add_done_callback(release)
         return self.status()
 
+    def _take_human_step(self):
+        """(step, None), or (None, the refusal to return)."""
+        step, reason = self.steps.acquire()
+        if step is not None:
+            return step, None
+        if reason == UNAVAILABLE:
+            return None, {'status': 'unavailable', 'reason': 'lock_unavailable'}
+        return None, {'status': 'unavailable', 'reason': reason, 'hint': HUMAN_STEP_HINTS[reason]}
+
+    # -- approving one open of a saved sign-in ------------------------------------------------
+
+    async def approve_open(self, site, revision, request_code, client_name):
+        """Ask the user whether this one open may use the site's saved sign-in. None if they chose Open, else the refusal.
+
+        The approval is this return value and is stored nowhere, so it cannot be reused or go stale."""
+        if self._too_many_open_refusals():
+            return self._open_refused('user_declined')
+        step, refusal = self._take_human_step()
+        if refusal is not None:
+            return refusal
+        dialog = self.open_dialog = asyncio.ensure_future(self.ask_to_open(site, request_code, client_name))
+        dialog.add_done_callback(lambda _: step.release())  # not before the dialog has left the screen
+        step.shown()
+        self._open_refusals.append(time.monotonic())  # counted now, so that a client that gives up waiting counts too
+        try:
+            async with asyncio.timeout(OPEN_APPROVAL_WAIT_S):
+                answer = await self._answer_unless_revoked(dialog, site, revision)
+        except TimeoutError:
+            answer = 'Timed out'
+        except Exception:  # noqa: BLE001 - a dialog that fails approves nothing and shows no error detail
+            answer = 'Unavailable'
+        if answer not in ('Cancel', 'Timed out'):
+            self._open_refusals.pop()
+        if answer is _REVOKED:
+            return {'status': 'unavailable', 'reason': 'disconnected'}
+        if answer == 'Open':
+            return None
+        return self._open_refused({'Cancel': 'approval_cancelled', 'Timed out': 'approval_timeout'}.get(answer, 'approval_unavailable'))
+
+    def _too_many_open_refusals(self):
+        now = time.monotonic()
+        while self._open_refusals and now - self._open_refusals[0] >= BUSY_WINDOW_S:
+            self._open_refusals.popleft()
+        return len(self._open_refusals) >= OPEN_REFUSALS_MAX
+
+    @staticmethod
+    def _open_refused(reason):
+        return {'status': 'unavailable', 'reason': reason, 'hint': OPEN_REFUSAL_HINTS[reason]}
+
+    # -- signing in ---------------------------------------------------------------------------
+
     async def _run(self, url, site, revision, request_code, windows):
         try:
             async with asyncio.timeout(600):
-                result = await self._login_unless_revoked(url, site, revision, request_code, windows)
+                window = asyncio.ensure_future(self.login(url, site, request_code))
+                windows.append(window)
+                result = await self._answer_unless_revoked(window, site, revision)
                 if result is _REVOKED:
                     self.result = {'status': 'unavailable', 'reason': 'disconnected', 'site': site}
                     return
@@ -133,10 +204,8 @@ class Connections:
         except Exception:  # noqa: BLE001 - never expose browser errors, URLs or credential values
             self.result = {'status': 'unavailable', 'reason': 'desktop_login_failed', 'site': site}
 
-    async def _login_unless_revoked(self, url, site, revision, request_code, windows):
-        """The human sign-in, abandoned (window closed) if any process disconnects the site meanwhile."""
-        window = asyncio.ensure_future(self.login(url, site, request_code))
-        windows.append(window)
+    async def _answer_unless_revoked(self, window, site, revision):
+        """What the user answered in `window`, or _REVOKED (window closed) if any process disconnects the site meanwhile."""
         try:
             while True:
                 done, _ = await asyncio.wait({window}, timeout=REVOCATION_POLL_S)
@@ -193,6 +262,9 @@ class Connections:
 
     async def aclose(self):
         await self._cancel_login()
+        if self.open_dialog is not None and not self.open_dialog.done():
+            self.open_dialog.cancel()
+            await asyncio.wait({self.open_dialog})
         if self.cleanup_task is not None:
             self.cleanup_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -279,24 +351,51 @@ async def _stop(proc):
 
 
 async def _dialog(message, *, finish=False):
+    answer = await _show_dialog(message, ('Cancel', 'Use once', 'Remember') if finish else ('Cancel', 'Connect'),
+                                default='Use once' if finish else 'Connect', seconds=580)
+    return answer if answer in {'Connect', 'Use once', 'Remember'} else 'Cancel'
+
+
+async def _show_dialog(message, buttons, *, default, seconds):
+    """The button the user chose, 'Timed out', or 'Unavailable' if macOS could not show the dialog."""
     # Fixed AppleScript; untrusted site/URL never interpolated into executable source.
-    buttons = '{"Cancel", "Use once", "Remember"}' if finish else '{"Cancel", "Connect"}'
-    default = 'Use once' if finish else 'Connect'
+    button_list = ', '.join(f'"{button}"' for button in buttons)
     script = ('on run argv\n'
               'try\n'
-              f'set response to display dialog (item 1 of argv) with title "Belljar connection" buttons {buttons} '
-              f'default button "{default}" cancel button "Cancel" giving up after 580\n'
-              'if gave up of response then return "Cancel"\n'
+              f'set response to display dialog (item 1 of argv) with title "Belljar connection" buttons {{{button_list}}} '
+              f'default button "{default}" cancel button "Cancel" giving up after {seconds}\n'
+              'if gave up of response then return "Timed out"\n'
               'return button returned of response\n'
-              'on error\nreturn "Cancel"\nend try\nend run')
+              'on error number errorNumber\n'
+              'if errorNumber is -128 then return "Cancel"\n'
+              'return "Unavailable"\n'
+              'end try\nend run')
     proc = await asyncio.create_subprocess_exec('/usr/bin/osascript', '-e', script, message,
                                               stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
     try:
         output, _ = await proc.communicate()
         answer = output.decode().strip()
-        return answer if answer in {'Cancel', 'Connect', 'Use once', 'Remember'} else 'Cancel'
+        return answer if answer in {*buttons, 'Timed out'} else 'Unavailable'
     finally:
         await _stop(proc)
+
+
+async def ask_to_open_dialog(site, request_code, client_name):
+    if sys.platform != 'darwin':
+        raise ConnectionError('unsupported_desktop')
+    # Cancel is the default: a Return meant for another window must not approve.
+    return await _show_dialog(f'{dialog_code_lines(request_code)}\n\n'
+                              f'Open {site} with your saved sign-in?\n\n'
+                              'The agent can read any page of this website as you, until its session closes. '
+                              'Buttons and forms stay blocked.\n\n'
+                              f'The app asking calls itself “{_plain_name(client_name)}”. Belljar cannot check that name.',
+                              ('Cancel', 'Open'), default='Cancel', seconds=OPEN_DIALOG_S)
+
+
+def _plain_name(client_name):
+    """The client chose this name: one short line with no quotes or colons, so it cannot imitate the rest of the dialog."""
+    name = ''.join(ch if ch.isalnum() or ch in '._-' else ' ' for ch in client_name or '')
+    return ' '.join(name.split())[:40] or 'unnamed'
 
 
 async def desktop_login(url, site, request_code):

@@ -48,7 +48,8 @@ reject automated Chrome launches. There is no bypass.
 4. Switch back to the Belljar dialog after the website confirms sign-in. **Use once** keeps the site's
    cookies in this MCP process's memory until exit or seven days, whichever comes first.
    **Remember** saves encrypted cookies for up to seven days. **Cancel** imports nothing.
-5. The agent calls `browse_connection_status()` and then `browse_open` for that site. It receives
+5. The agent calls `browse_connection_status()` and then `browse_open` for that site. You
+   [approve the open](#approving-each-open) in a dialog. The agent then receives
    the ordinary guarded snapshot. It never receives a cookie value or the login browser's history.
 6. `browse_close` discards the current container, preserving an approved connection.
    `browse_disconnect({"site":"booking.com"})` deletes the site's stored and in-memory cookies, cancels
@@ -57,6 +58,36 @@ reject automated Chrome launches. There is no bypass.
 
 `connected` means the user approved importing cookies, **not** that authentication was verified.
 The agent must inspect the website for an authenticated state. Cookies alone cannot prove that.
+
+## Approving each open
+
+Belljar asks you every time an agent opens a site with a saved sign-in, for **Remember** and **Use once** alike. No setting
+turns this off.
+
+1. The first `browse_open` opens nothing. It returns `needs_user_decision`, `reason: request_code`: the agent writes the
+   [request code](session-mode.md#request-codes) in the chat and calls again.
+2. The second call shows one **Belljar connection** dialog with the code, the site, what the agent will be able to do, and the
+   name the MCP client gives itself. That name is not verified. **Compare the code**, then choose **Open** or **Cancel**.
+   Cancel is the default button, so a Return meant for another window does not approve.
+3. **Open** approves this one open. The agent can then read any page of the site, subdomains included, until the session
+   closes. The next `browse_open` asks again, with a new code.
+
+Nothing opens in any other case. `browse_open` then returns `unavailable` with one of these reasons:
+
+| `reason` | What happened |
+|---|---|
+| `approval_cancelled` | You chose Cancel. |
+| `approval_timeout` | Nobody answered. The dialog closes after 40 seconds. |
+| `approval_unavailable` | macOS could not show the dialog, for example because nobody is logged in at the screen. |
+| `human_step_busy`, `human_step_limit` | [Another human step](session-mode.md#two-sessions-on-one-machine) was on screen. |
+| `user_declined` | Two dialogs in 10 minutes were cancelled or not answered. This server shows no more until the 10 minutes are over. |
+| `disconnected` | The site was disconnected while the dialog was up. The dialog closes and its answer no longer counts. |
+
+If the approved open then fails (for example `session_busy` because every session slot is in use), the approval is used up.
+
+**What the dialog does not stop:** an agent with a shell, or any other program running as your macOS user. It can read the
+saved cookies and their key from disk, click the dialog, change Belljar's code or imitate the dialog. The dialog limits an
+agent that has only Belljar's tools. For the rest, run the MCP backend [under a separate OS user](#enforcement-and-limits).
 
 ## More than one agent
 
@@ -73,8 +104,9 @@ Several Belljar servers share one vault. `browse_disconnect` in any of them:
 
 Any of these agents can therefore end another's connected session; this is accepted
 ([R-S35](security-model.md#session-mode)). A dead server holds nothing: the kernel drops its hold. A server from before
-this change takes no part ([R-S27](security-model.md#session-mode)); restart all of them after upgrading. Only one human
-step, the sign-in window included, runs at a time (`browse_connect` answers `unavailable`, `reason: human_step_busy`, and
+this change takes no part ([R-S27](security-model.md#session-mode)); restart all of them after upgrading. Each server asks for
+its own approval: what you approve in one opens nothing in another. Only one human
+step, the sign-in window and the approval dialog included, runs at a time (`browse_connect` answers `unavailable`, `reason: human_step_busy`, and
 after repeated refusals `human_step_limit`).
 
 ## What transfers, and what does not
@@ -128,7 +160,7 @@ Next to the records are lock files and, for a disconnected site, a random revoca
 of the site. They are created only for a site that was connected or had a sign-in started; disconnecting a site that
 never was writes nothing. The encryption key is a separate
 local file, **not an OS Keychain item**. Encryption helps with accidental disclosure of a vault file;
-it does not protect against someone who can also read the key. Keep both out of backups shared with
+it does not protect against someone who can also read the key, and neither does the approval dialog. Keep both out of backups shared with
 others. Cookie access expires after seven days or the cookie's own expiry, whichever is sooner.
 Expired records are removed on access, at MCP startup and hourly while the MCP runs; when it is off,
 cleanup waits until next startup. Disconnect removes the active record, not external backups or
@@ -143,13 +175,14 @@ connections exist. After recovering/removing affected records, reconnect on the 
 ## Verification
 
 ```sh
-uv run pytest -q tests/test_connections.py tests/test_session_tools.py
+uv run pytest -q tests/test_connections.py tests/test_open_approval.py tests/test_session_tools.py
 node --test tests/desktop_login.test.cjs tests/session.test.cjs
-BELLJAR_TEST_DESKTOP=1 uv run pytest -q tests/test_connections.py -k real_native_companion
+BELLJAR_TEST_DESKTOP=1 uv run pytest -q tests/test_connections.py -k "real_native_companion or dialog_scripts"
 BELLJAR_TEST_ONLINE=1 uv run pytest -q tests/test_session_e2e.py -k connection_cookie
 ```
 
-The native smoke test opens and closes a real Chrome window on example.com with no credentials.
+The native smoke tests open and close a real Chrome window on example.com with no credentials, and compile the dialog
+scripts without showing them. That the approval dialog appears and that its buttons work needs a person at a Mac.
 The container test uses synthetic cookies to verify import before first load, redaction, blocked
 background POSTs, reuse and disconnect. An end-to-end Google login still needs a person and is not
 claimed by these automated tests.

@@ -224,6 +224,8 @@ async def test_native_dialog_scripts_compile_without_displaying_them(tmp_path, m
     monkeypatch.setattr(asyncio, 'create_subprocess_exec', compile_dialog)
     await desktop_login._dialog('Connect example.com?')
     await desktop_login._dialog('Finish example.com', finish=True)
+    await desktop_login.ask_to_open_dialog('example.com', 'ABC-DEF', 'test client')
+    assert len(outputs) == 3
     for proc, path in outputs:
         assert proc.returncode == 0 and path.exists()
 

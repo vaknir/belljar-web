@@ -24,9 +24,11 @@ from test_session_tools import (
     CAPTCHA_PAGE,
     URL,
     begin,
+    choose_open,
     finish_with_viewer,
     handoff_service,
     harness,  # noqa: F401 - fixture
+    open_approved,
     reason_action,
 )
 from test_session_transport import spawn_lock_holder
@@ -332,7 +334,7 @@ async def test_every_end_of_a_desktop_login_frees_the_step_and_the_site(tmp_path
 
 def connected_service(harness, tmp_path, *, saved=True, **connection_kwargs):
     service, container = harness()
-    service.connections = connections_at(tmp_path, **connection_kwargs)
+    service.connections = connections_at(tmp_path, **{'ask_to_open': choose_open, **connection_kwargs})
     if saved:
         service.connections.store.save(SITE, [COOKIE], remember=True)
     return service, container
@@ -341,7 +343,7 @@ def connected_service(harness, tmp_path, *, saved=True, **connection_kwargs):
 async def test_disconnect_closes_a_siblings_browser_before_it_reports_success(harness, tmp_path):
     other, other_container = connected_service(harness, tmp_path)
     mine, _ = connected_service(harness, tmp_path, saved=False)
-    opened = await other.open(URL)
+    opened = await open_approved(other)
     assert opened['connection']['site'] == SITE and other_container.frames[0]['connection_cookies'] == [COOKIE]
     name = other.manager.session.name
     result = await mine.disconnect(SITE)
@@ -359,7 +361,7 @@ async def test_success_is_not_reported_while_a_siblings_container_is_not_confirm
     other, _ = connected_service(harness, tmp_path)
     mine, _ = connected_service(harness, tmp_path, saved=False)
     mine.connections.disconnect_wait_s = 0.5
-    await other.open(URL)
+    await open_approved(other)
     release = asyncio.Event()
     original = other.manager.docker.remove
 
@@ -393,7 +395,7 @@ async def test_a_sibling_that_is_still_opening_is_stopped_and_returns_no_page(ha
             answer(data)
 
     container.write = write
-    opening = asyncio.create_task(other.open(URL))
+    opening = asyncio.create_task(open_approved(other))
     await until(lambda: hold)
     assert (await mine.disconnect(SITE))['status'] == 'disconnected'
     result = await asyncio.wait_for(opening, 2)
@@ -409,7 +411,7 @@ async def test_a_disconnect_between_loading_and_starting_is_not_missed(harness, 
     mine, _ = connected_service(harness, tmp_path, saved=False)
     mine.connections.disconnect_wait_s = 0.4
     gate = locks.try_lock(other.manager.admission_path)
-    opening = asyncio.create_task(other.open(URL))
+    opening = asyncio.create_task(open_approved(other))
     await asyncio.sleep(0.15)
     assert (await mine.disconnect(SITE))['reason'] == 'access_still_in_use', 'it holds the cookies in memory'
     gate.release()
@@ -423,7 +425,7 @@ async def test_a_disconnect_between_loading_and_starting_is_not_missed(harness, 
 
 async def test_a_revoked_session_does_nothing_more_even_before_the_watcher_notices(harness, tmp_path):
     service, container = connected_service(harness, tmp_path)
-    opened = await service.open(URL)
+    opened = await open_approved(service)
     vault_at(tmp_path).disconnect(SITE)
     frames = len(container.frames)
     result = await service.act(opened['session_id'], [{'type': 'scroll', 'direction': 'down'}])
@@ -800,7 +802,7 @@ def test_the_open_description_does_not_blame_every_busy_answer_on_other_agents()
 async def test_an_unusable_lock_is_a_fixed_result_with_no_path_and_no_leftovers(harness, tmp_path, name):
     (tmp_path / name).mkdir()
     service, container = connected_service(harness, tmp_path)
-    result = await service.open(URL)
+    result = await open_approved(service)
     assert result == {'status': 'unavailable', 'content_policy': result['content_policy'], 'reason': 'lock_unavailable',
                       'hint': session_tools.OPEN_UNAVAILABLE_HINTS['lock_unavailable']}, result
     assert str(tmp_path) not in json.dumps(result) and name not in json.dumps(result)

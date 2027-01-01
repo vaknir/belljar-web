@@ -35,7 +35,14 @@ from pydantic import Field, WithJsonSchema
 from . import config, guards, locks, secret_file, secret_prompt, tool_synth
 from . import packs as site_packs
 from .connections import ConnectionError, connection_site
-from .desktop_login import DISCONNECTING_HINT, REVOCATION_POLL_S, Connections
+from .desktop_login import (
+    DISCONNECTING_HINT,
+    NO_OPEN_DIALOG_SHOWN,
+    OPEN_APPROVAL_WAIT_S,
+    OPEN_DIALOG_S,
+    REVOCATION_POLL_S,
+    Connections,
+)
 from .evidence import defuse
 from .handoff import ApprovalGate, HandoffError, HandoffManager
 from .handoff_engine import TransportHandoffEngine
@@ -49,6 +56,7 @@ from .human_step import (
     HUMAN_STEP_BUSY_HINT,  # noqa: F401 - tests read it through this module
     HUMAN_STEP_HINTS,
     HUMAN_STEP_LIMIT,
+    OPEN_CODE_MESSAGE,
     BusyBudget,
     HumanStepGate,
     new_request_code,
@@ -431,6 +439,8 @@ BUSY_HINTS = {
 OWN_DISCONNECT_HINT = "A browse_disconnect call in this server is still running. Try again when it has returned."
 OWN_SIGN_IN_HINT = ("This server is waiting for the user to finish a desktop sign-in. Check browse_connection_status, and open the "
                     "site after it has finished or been cancelled.")
+OWN_APPROVAL_HINT = ("This server is asking the user, in a dialog on the Mac, to approve a browse_open. Nothing else was started. Wait "
+                     "for that call to return.")
 OPEN_UNAVAILABLE_HINTS = {
     "protocol_mismatch": PROTOCOL_MISMATCH_HINT,
     "image_missing": ("No session was started: no isolated browser is set up for this Belljar version. " + ADD_BROWSER +
@@ -765,6 +775,14 @@ def client_supports_url_elicitation(ctx) -> bool:
         return False
 
 
+def client_name(ctx) -> str | None:
+    """What the MCP client called itself at initialize. Unverified."""
+    try:
+        return ctx.session.client_params.client_info.name
+    except AttributeError:  # no context, or a client that gave no name
+        return None
+
+
 def choose_delivery(ctx=None, *, prefer: bool | None = None, allow_native: bool = True,
                     on_cancel=None) -> HandoffDelivery:
     prefer = config.settings().prefer_elicitation if prefer is None else prefer
@@ -902,6 +920,8 @@ class SessionService:
         self.human_steps = HumanStepGate(human_lock, prepare=getattr(self.manager, "prepare_lock_dir", None))
         self.connections = Connections(steps=self.human_steps) if config.settings().connections else None
         self._connect_codes: dict[str, str] = {}  # site -> the desktop sign-in code the agent has already been given
+        self._open_code: tuple[str, str] | None = None  # (site, code) the agent was given for opening a saved sign-in
+        self._approving_open = False  # the approval dialog of a browse_open is on screen
         self._background: set[asyncio.Task] = set()  # step guards and withdrawals: nothing else may refer to them
         # Two agents may share one secret directory: who was waiting when (secret_requests.py).
         self.secret_requests = SecretRequests(Path(human_lock).with_name("secret-requests.json"),
@@ -1257,9 +1277,11 @@ class SessionService:
 
     # -- browse_open --------------------------------------------------------------------------
 
-    async def open(self, url: str, *, extract: Extract | None = None, read_only: bool = False) -> dict:
+    async def open(self, url: str, *, extract: Extract | None = None, read_only: bool = False, ctx: Context | None = None) -> dict:
         if read_only and (not self.navigate_flag or self.connections is not None):
             return self._base("blocked", reason="anonymous_navigation_required")
+        if self._approving_open:
+            return self._base("session_busy", hint=OWN_APPROVAL_HINT)
         if self._disconnecting:
             return self._base("session_busy", hint=OWN_DISCONNECT_HINT)
         decision = guards.evaluate_open(url)
@@ -1294,6 +1316,10 @@ class SessionService:
                 if loaded is None:
                     return self._base("session_busy", hint=DISCONNECTING_HINT)
                 cookies, use, revision = loaded
+            if cookies:
+                refusal = await self._ask_before_saved_sign_in(decision.site, use, revision, ctx)
+                if refusal is not None:
+                    return self._base(**refusal)
             self.scrubber.clear()
             self.scrubber.add_many((cookie["value"] for cookie in cookies), in_urls=False)
             kwargs = {"read_only": True} if read_only else {}
@@ -1391,6 +1417,28 @@ class SessionService:
                 use.release()
         return (cookies, use, revision) if cookies else ([], None, None)
 
+    async def _ask_before_saved_sign_in(self, site: str, use, revision: str, ctx) -> dict | None:
+        """None once the user has approved THIS open in the native dialog; otherwise what browse_open returns, with the site let
+        go. The first call only hands out the request code, so the agent can show it before the dialog appears."""
+        approved = False
+        try:
+            if self._open_code is None or self._open_code[0] != site:
+                code = new_request_code()
+                self._open_code = (site, code)
+                return {"status": "needs_user_decision", "reason": "request_code", "site": site, "request_code": code,
+                        "message": OPEN_CODE_MESSAGE.format(code=code, site=site, seconds=OPEN_DIALOG_S)}
+            announced, self._open_code = self._open_code, None  # one code per dialog
+            self._approving_open = True
+            refusal = await self.connections.approve_open(site, revision, announced[1], client_name(ctx))
+            if refusal is not None and refusal["reason"] in NO_OPEN_DIALOG_SHOWN:
+                self._open_code = announced
+            approved = refusal is None
+            return refusal
+        finally:
+            self._approving_open = False
+            if not approved:
+                use.release()
+
     def _watch_connection(self, site: str, revision: str, use) -> None:
         """While a browser holds the site's cookies (open included): end it as soon as ANY process disconnects
         the site. The lease, and with it the other side's "disconnected", lasts until the container is gone."""
@@ -1411,6 +1459,8 @@ class SessionService:
     async def connect(self, url: str) -> dict:
         if self.connections is None:
             return self._base("unavailable", reason="connections_disabled")
+        if self._approving_open:
+            return self._base("session_busy", hint=OWN_APPROVAL_HINT)
         if self._disconnecting or self.manager.session is not None or self.manager._opening:
             return self._base("session_busy")
         pending = self.connections.task is not None and not self.connections.task.done()
@@ -2958,7 +3008,9 @@ def open_description(limits=None, *, connections: bool = False, compact: bool = 
     carries = "The first result carries `remaining`, later ones only what runs low" if compact else "Every result carries `remaining`"
     limits = limits or config.session_limits()
     persistence = (
-        "A user-approved connection for this site is reused with read-only browsing. "
+        "A user-approved connection for this site is reused with read-only browsing, and the user approves every open of it in a "
+        "dialog on the Mac: the first call only returns needs_user_decision with reason request_code; tell the user the code, then "
+        "call again. If the user cancels, nothing opens: do not ask again unless they tell you to. "
         "browse_close discards the container; browse_disconnect removes saved access."
         if connections else "Nothing persists after browse_close."
     )
@@ -3123,9 +3175,9 @@ def register_session_tools(mcp, service: SessionService | None = None) -> None:
     def svc() -> SessionService:
         return service or get_service()
 
-    async def bounded(coro) -> dict:
+    async def bounded(coro, *, approval_s: float = 0) -> dict:
         try:
-            async with asyncio.timeout(TOOL_TIMEOUT_S):
+            async with asyncio.timeout(TOOL_TIMEOUT_S + approval_s):
                 return await coro
         except TimeoutError:
             return {"status": "unavailable", "content_policy": CONTENT_POLICY, "reason": "tool_timeout"}
@@ -3161,6 +3213,7 @@ def register_session_tools(mcp, service: SessionService | None = None) -> None:
         async def browse_disconnect(site: str) -> dict:
             return await svc().disconnect(site)
 
+    approval_s = OPEN_APPROVAL_WAIT_S if connections else 0  # the user's time to answer does not shorten the page's
     compact = service.compact if service is not None else config.settings().compact
     description = open_description(connections=connections, compact=compact)
     nav = service.navigate_flag if service is not None else config.settings().site_navigate
@@ -3178,8 +3231,9 @@ def register_session_tools(mcp, service: SessionService | None = None) -> None:
             mode_help + 'For paginated tables start here with extract={"fields":["table"],"brief":true}. '
             'Returns visible rows and unambiguous table-linked Next/Previous refs when available. For documents start with research(url). '
             + description + extract_help))
-        async def browse_open(url: str, extract: Extract | None = None, read_only: bool = False) -> dict:
-            return svc().shorten(await bounded(svc().open(url, extract=extract, read_only=read_only)), brief=bool(extract and extract.brief))
+        async def browse_open(url: str, ctx: Context, extract: Extract | None = None, read_only: bool = False) -> dict:
+            opening = svc().open(url, extract=extract, read_only=read_only, ctx=ctx)
+            return svc().shorten(await bounded(opening, approval_s=approval_s), brief=bool(extract and extract.brief))
 
         @session_tool(annotations={"readOnlyHint": True, "openWorldHint": False}, description=(
             "Read selected visible fields of the last snapshot without contacting the page. "
@@ -3198,8 +3252,8 @@ def register_session_tools(mcp, service: SessionService | None = None) -> None:
             return svc().shorten(await svc().extract(session_id, extract), catalog_version, brief=extract.brief)
     else:
         @session_tool(annotations=annotations, description=description)
-        async def browse_open(url: str) -> dict:
-            return await bounded(svc().open(url))
+        async def browse_open(url: str, ctx: Context) -> dict:
+            return await bounded(svc().open(url, ctx=ctx), approval_s=approval_s)
 
     pay = handoff and (service.payment_flag if service is not None else config.settings().handoff_payment)
     # The action schema and the description follow the settings in force. The annotations are set on the function itself (this
