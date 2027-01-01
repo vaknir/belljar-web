@@ -3,9 +3,9 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "acorn": "8.19.0",
-    "patchright": "1.64.3",
-    "playwright": "1.65.1",
-    "retire": "6.1.1"
+    "acorn": "8.19.2",
+    "patchright": "1.66.1",
+    "playwright": "1.66.1",
+    "retire": "6.1.3"
   }
 }
