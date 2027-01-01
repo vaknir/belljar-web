@@ -1,6 +1,7 @@
 """The Optimized tool list and instructions. An agent carries them in every request, so they stay small; and they must never say less than
 what an agent needs to stay safe, or rule out a call the server takes. One spelling is left out on purpose: null for an optional argument,
 which the server still takes and the list no longer offers."""
+import functools
 import json
 import os
 import random
@@ -11,7 +12,7 @@ import sys
 import jsonschema
 import pytest
 
-from belljar_web import discovery
+from belljar_web import config, discovery
 from belljar_web.installer import clients
 from belljar_web.session_output import Extract
 from belljar_web.session_tools import REQUIRED, action_fields, validate_actions
@@ -19,7 +20,9 @@ from tests.test_compact import client_for
 from tests.test_session_tools import harness as harness  # noqa: PLC0414
 
 PRINT_LISTING = """
-import asyncio, json
+import asyncio, functools, json, sys
+from belljar_web import config
+config.load = functools.partial(config.load, platform=sys.argv[1])
 from belljar_web import server
 tools = asyncio.run(server.mcp.list_tools())
 print(json.dumps([server.mcp.instructions, [{"name": t.name, "description": t.description, "inputSchema": t.parameters} for t in tools]]))
@@ -28,8 +31,12 @@ print(json.dumps([server.mcp.instructions, [{"name": t.name, "description": t.de
 
 def listing(tmp_path, name, **options):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("BELLJAR_", "PHYLAX_", "MCP_BELLJAR"))}
-    env.update(clients.profile(name, **options), HOME=str(tmp_path))
-    instructions, tools = json.loads(subprocess.check_output([sys.executable, "-c", PRINT_LISTING], env=env, timeout=30))
+    # The sign-in prompt and saved connections are macOS settings. Their texts are the same wherever this runs.
+    platform = "darwin" if options.get("prompt") or options.get("connections") else sys.platform
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(config, "load", functools.partial(config.load, platform=platform))
+        env.update(clients.profile(name, **options), HOME=str(tmp_path))
+    instructions, tools = json.loads(subprocess.check_output([sys.executable, "-c", PRINT_LISTING, platform], env=env, timeout=30))
     return instructions, {tool["name"]: tool for tool in tools}
 
 
